@@ -169,8 +169,9 @@ type Todo struct {
 	Lineage []LineageStep `json:"lineage,omitempty"`
 	// Images are metadata and private media URLs only. The storeless service keeps their bytes separately; a database
 	// reload reconstructs the same metadata without reading those bytes in the to-do list.
-	Images    []TodoImage `json:"images,omitempty"`
-	imageData map[string][]byte
+	Images     []TodoImage `json:"images,omitempty"`
+	imageData  map[string][]byte
+	mergeTrain map[string]mergeTrainTiming
 }
 
 // todoStore is what the todos keep in the database (internal/db). A Store without it (the unit tests' memStore) keeps
@@ -1118,15 +1119,12 @@ func (s *Service) todoRoutes() {
 		writes := s.trevision.writes.Load()
 		ctx := r.Context()
 		isExtension := r.Header.Get(RoleHeader) == roleExtension
-		var cfg Settings
-		if !isExtension {
-			cfg, _ = s.settingsLastGood(ctx)
-		}
-		list, p, err := s.todosViewed(ctx, true)
+		snapshot, err := s.readTodoList(ctx, true)
 		if err != nil {
 			apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)
 			return
 		}
+		list, p, cfg := snapshot.rows, snapshot.projection, snapshot.settings
 		var counts assistantwire.TodoCounts
 		if !paged {
 			counts = p.counts()
@@ -1148,6 +1146,7 @@ func (s *Service) todoRoutes() {
 				directions = s.todoDirectionLabels(ctx, cfg)
 			}
 			if prefs.V2 {
+				populateTodoParentTitles(list)
 				s.populateTodoEffectiveDirections(list, directions)
 				if !paged {
 					// The board is the same complete projection as Counts. The closed_limit option bounds the rows a list
@@ -1156,7 +1155,7 @@ func (s *Service) todoRoutes() {
 				}
 			}
 			if !paged {
-				s.tagTodoRevision(ctx, w, writes, p, prefs, directions)
+				s.tagTodoRevision(w, writes, p, prefs, directions)
 			}
 		}
 		var closedNext string

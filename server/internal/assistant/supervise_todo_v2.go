@@ -4,7 +4,6 @@ import (
 	"context"
 	"slices"
 
-	"github.com/nwverse/persona/server/internal/assistant/todo/mergetrain"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -23,13 +22,14 @@ func (s *Service) todoV2WakeDigestEntry(ctx context.Context, g superviseSignal, 
 		}
 		wake.BlockerPRs = g.BlockerPRs
 	case sigMergeTrainTurn:
-		head, ok := s.mergeTrainHeadForWake(g)
+		head, ok, err := s.mergeTrainHeadForWake(ctx, g)
 		if !ok {
-			return prompts.SuperviseEntry{}, false, false
+			return prompts.SuperviseEntry{}, false, err != nil
 		}
 		wake.PR, wake.PreviousPR = head.PRURL, g.MergeTrainTurn.PreviousPRURL
 		wake.PreviousClosed = g.MergeTrainTurn.PreviousState == "closed"
-		wake.NeedsApproval = head.Policy == mergetrain.PolicyHumanReviewRequired && !head.Approved
+		wake.PreviousDismissed = g.MergeTrainTurn.PreviousState == "dismissed"
+		wake.NeedsApproval = !head.Approved
 	case sigWriteConflict:
 		pair, peer, err := s.recheckWriteConflict(ctx, g)
 		if peer.ID == "" {

@@ -240,6 +240,9 @@ describe("the read-only To-dos board (#12713)", () => {
     await openBoard();
 
     expect(row("waiting")?.textContent).toContain(waitName("owner"));
+    const ownerTag = row("waiting")?.querySelector("[data-testid=board-owner]")?.parentElement;
+    expect(ownerTag?.className).toContain("bg-field");
+    expect(ownerTag?.className).toContain("text-attention");
     expect(row("dismissed")?.textContent).not.toContain(waitName("owner"));
     expect(row("unattended")?.textContent).not.toContain(waitName("owner"));
   });

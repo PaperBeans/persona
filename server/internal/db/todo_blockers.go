@@ -156,6 +156,16 @@ func (d *DB) ListTodoReadinessBlockers(ctx context.Context, todoIDs []string) ([
 	return scanTodoBlockerRows(rows)
 }
 
+// ListMergeTrainBlockers reads the durable conflict and dismissal edges that participate in the PR queues.
+func (d *DB) ListMergeTrainBlockers(ctx context.Context) ([]TodoBlockerRow, error) {
+	rows, err := d.pool.Query(ctx, `SELECT `+todoBlockerCols+` FROM todo_blockers WHERE kind = 'merge_train'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanTodoBlockerRows(rows)
+}
+
 // ListMergeTrainPRBlockers reads the current PR-keyed rows and the legacy repository-keyed rows.
 func (d *DB) ListMergeTrainPRBlockers(ctx context.Context, prURL, repoKey string) ([]TodoBlockerRow, error) {
 	rows, err := d.pool.Query(ctx, `SELECT `+todoBlockerCols+` FROM todo_blockers

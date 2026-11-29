@@ -7,11 +7,13 @@ import { useEffect, useMemo, useState } from "react";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
 import { safeWebURL } from "../../lib/format";
+import { decisionDismissed } from "../../lib/supervision";
 import {
   fetchTodoDecisionGroups,
   openAsk,
   submitTodoDecisionsBatch,
   type Todo,
+  type TodoAsk,
   type TodoDecisionBatchItem,
   type TodoDecisionBatchResponse,
   type TodoDecisionBatchResult,
@@ -25,38 +27,54 @@ export type DecisionDraftChoice =
   | { kind: "option"; value: string }
   | { kind: "reply"; value: string };
 
-/** Pending decision to-dos eligible for the Decision Queue (open, with an active `decide` ask). */
+function decisionOptions(ask?: TodoAsk) {
+  if (!Array.isArray(ask?.options)) return [];
+  return ask.options.filter((option) => option && typeof option.label === "string" && option.label.trim());
+}
+
+/** Pending decision to-dos eligible for batch options or a shared reply. */
 export function decisionQueueCandidates(todos: readonly Todo[]): Todo[] {
   return todos.filter((td) => {
-    if (td.done_at) return false;
+    if (td.done_at || decisionDismissed(td)) return false;
     const ask = openAsk(td);
-    return Boolean(ask && ask.outcome === "decide");
+    return ask?.outcome === "decide" && !ask.questions?.length && decisionOptions(ask).length > 0;
   });
 }
 
+function decisionRoundKey(todo: string, askedAt?: string) {
+  return JSON.stringify([todo, askedAt]);
+}
+
+function decisionKey(todo: Todo) {
+  return decisionRoundKey(todo.id, todo.ask?.asked_at);
+}
+
 /** Build the ordered batch payload from explicit per-item choices and checked items covered by the shared reply. */
-export function buildDecisionBatchItems(
+function buildDecisionBatchItems(
   items: readonly Todo[],
   choices: ReadonlyMap<string, DecisionDraftChoice>,
-  checkedIds: ReadonlySet<string>,
+  checkedRounds: ReadonlySet<string>,
   sharedReply: string,
-  settledIds: ReadonlySet<string>,
+  settledRounds: ReadonlySet<string>,
 ): TodoDecisionBatchItem[] {
   const trimmedShared = sharedReply.trim();
   const payload: TodoDecisionBatchItem[] = [];
   for (const td of items) {
-    if (settledIds.has(td.id)) continue;
-    const explicit = choices.get(td.id);
+    const ask = openAsk(td);
+    const key = decisionKey(td);
+    if (!ask || settledRounds.has(key)) continue;
+    const target = { todo_id: td.id, expected_asked_at: ask.asked_at };
+    const explicit = choices.get(key);
     if (explicit) {
       if (explicit.kind === "option" && explicit.value.trim()) {
-        payload.push({ todo_id: td.id, option: explicit.value.trim() });
+        payload.push({ ...target, option: explicit.value.trim() });
       } else if (explicit.kind === "reply" && explicit.value.trim()) {
-        payload.push({ todo_id: td.id, reply: explicit.value.trim() });
+        payload.push({ ...target, reply: explicit.value.trim() });
       }
       continue;
     }
-    if (checkedIds.has(td.id) && trimmedShared) {
-      payload.push({ todo_id: td.id, reply: trimmedShared });
+    if (checkedRounds.has(key) && trimmedShared) {
+      payload.push({ ...target, reply: trimmedShared });
     }
   }
   return payload;
@@ -104,14 +122,13 @@ export function DecisionQueuePanel({
   onSubmitBatch = submitTodoDecisionsBatch,
   onFetchGroups = fetchTodoDecisionGroups,
 }: DecisionQueuePanelProps) {
-  // Explicit per-item choice (never pre-populated with any recommendation).
+  // Choices, checkboxes, and results belong to the displayed ask round.
   const [choices, setChoices] = useState<Map<string, DecisionDraftChoice>>(() => new Map());
-  // Checked item IDs for shared custom reply (Mode B).
-  const [checkedIds, setCheckedIds] = useState<Set<string>>(() => new Set());
+  const [checkedRounds, setCheckedRounds] = useState<Set<string>>(() => new Set());
   const [sharedReply, setSharedReply] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
-  const [resultsById, setResultsById] = useState<Map<string, TodoDecisionBatchResult>>(() => new Map());
+  const [resultsByRound, setResultsByRound] = useState<Map<string, TodoDecisionBatchResult>>(() => new Map());
   const [lastSummary, setLastSummary] = useState<{ succeeded: number; failed: number } | null>(null);
   const [serverGroups, setServerGroups] = useState<TodoDecisionGroup[] | null>(null);
 
@@ -119,10 +136,10 @@ export function DecisionQueuePanel({
   useEffect(() => {
     if (!open) return;
     setChoices(new Map());
-    setCheckedIds(new Set());
+    setCheckedRounds(new Set());
     setSharedReply("");
     setRequestError(null);
-    setResultsById(new Map());
+    setResultsByRound(new Map());
     setLastSummary(null);
     setServerGroups(null);
 
@@ -139,81 +156,81 @@ export function DecisionQueuePanel({
     return () => ac.abort();
   }, [open, onFetchGroups]);
 
-  const settledIds = useMemo(() => {
+  const settledRounds = useMemo(() => {
     const out = new Set<string>();
-    for (const [id, res] of resultsById) {
+    for (const [id, res] of resultsByRound) {
       if (res.ok) out.add(id);
     }
     return out;
-  }, [resultsById]);
+  }, [resultsByRound]);
 
   const activeItems = useMemo(
-    () => items.filter((td) => !settledIds.has(td.id)),
-    [items, settledIds],
+    () => items.filter((td) => !settledRounds.has(decisionKey(td))),
+    [items, settledRounds],
   );
 
   const batchPayload = useMemo(
-    () => buildDecisionBatchItems(items, choices, checkedIds, sharedReply, settledIds),
-    [items, choices, checkedIds, sharedReply, settledIds],
+    () => buildDecisionBatchItems(items, choices, checkedRounds, sharedReply, settledRounds),
+    [items, choices, checkedRounds, sharedReply, settledRounds],
   );
 
   const allActiveChecked =
-    activeItems.length > 0 && activeItems.every((td) => checkedIds.has(td.id));
+    activeItems.length > 0 && activeItems.every((td) => checkedRounds.has(decisionKey(td)));
 
-  const toggleOption = (todoId: string, optionLabel: string) => {
+  const toggleOption = (key: string, optionLabel: string) => {
     setRequestError(null);
     setChoices((prev) => {
       const next = new Map(prev);
-      const current = next.get(todoId);
+      const current = next.get(key);
       if (current?.kind === "option" && current.value === optionLabel) {
-        next.delete(todoId);
+        next.delete(key);
       } else {
-        next.set(todoId, { kind: "option", value: optionLabel });
+        next.set(key, { kind: "option", value: optionLabel });
       }
       return next;
     });
     // Clear any previous error on this item once the user adjusts their choice.
-    setResultsById((prev) => {
-      if (!prev.has(todoId)) return prev;
+    setResultsByRound((prev) => {
+      if (!prev.has(key)) return prev;
       const next = new Map(prev);
-      next.delete(todoId);
+      next.delete(key);
       return next;
     });
   };
 
-  const clearItemChoice = (todoId: string) => {
+  const clearItemChoice = (key: string) => {
     setChoices((prev) => {
-      if (!prev.has(todoId)) return prev;
+      if (!prev.has(key)) return prev;
       const next = new Map(prev);
-      next.delete(todoId);
+      next.delete(key);
       return next;
     });
   };
 
-  const toggleChecked = (todoId: string) => {
-    setCheckedIds((prev) => {
+  const toggleChecked = (key: string) => {
+    setCheckedRounds((prev) => {
       const next = new Set(prev);
-      if (next.has(todoId)) next.delete(todoId);
-      else next.add(todoId);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
   };
 
   const selectAllActive = () => {
-    setCheckedIds(new Set(activeItems.map((td) => td.id)));
+    setCheckedRounds(new Set(activeItems.map(decisionKey)));
   };
 
   const clearChecked = () => {
-    setCheckedIds(new Set());
+    setCheckedRounds(new Set());
   };
 
   const toggleGroupChecked = (groupTodos: readonly Todo[]) => {
-    const activeGroupIds = groupTodos.filter((td) => !settledIds.has(td.id)).map((td) => td.id);
-    if (activeGroupIds.length === 0) return;
-    setCheckedIds((prev) => {
+    const activeGroupRounds = groupTodos.map(decisionKey).filter((key) => !settledRounds.has(key));
+    if (activeGroupRounds.length === 0) return;
+    setCheckedRounds((prev) => {
       const next = new Set(prev);
-      const allSelected = activeGroupIds.every((id) => next.has(id));
-      for (const id of activeGroupIds) {
+      const allSelected = activeGroupRounds.every((id) => next.has(id));
+      for (const id of activeGroupRounds) {
         if (allSelected) next.delete(id);
         else next.add(id);
       }
@@ -261,20 +278,20 @@ export function DecisionQueuePanel({
 
   const applySharedReplyToChecked = () => {
     const text = sharedReply.trim();
-    if (!text || checkedIds.size === 0) return;
+    if (!text || checkedRounds.size === 0) return;
     setRequestError(null);
     setChoices((prev) => {
       const next = new Map(prev);
-      for (const id of checkedIds) {
-        if (!settledIds.has(id)) {
+      for (const id of checkedRounds) {
+        if (!settledRounds.has(id)) {
           next.set(id, { kind: "reply", value: text });
         }
       }
       return next;
     });
-    setResultsById((prev) => {
+    setResultsByRound((prev) => {
       const next = new Map(prev);
-      for (const id of checkedIds) {
+      for (const id of checkedRounds) {
         if (next.get(id) && !next.get(id)!.ok) next.delete(id);
       }
       return next;
@@ -288,25 +305,28 @@ export function DecisionQueuePanel({
     setRequestError(null);
     try {
       const res = await onSubmitBatch(batchPayload);
-      const nextResults = new Map(resultsById);
-      const succeededIds = new Set<string>();
+      const nextResults = new Map(resultsByRound);
+      const submittedRounds = new Map(batchPayload.map((item) => [item.todo_id, decisionRoundKey(item.todo_id, item.expected_asked_at)]));
+      const succeededRounds = new Set<string>();
       for (const r of res.results) {
-        nextResults.set(r.todo_id, r);
-        if (r.ok) succeededIds.add(r.todo_id);
+        const key = submittedRounds.get(r.todo_id);
+        if (!key) continue;
+        nextResults.set(key, r);
+        if (r.ok) succeededRounds.add(key);
       }
-      setResultsById(nextResults);
+      setResultsByRound(nextResults);
       setLastSummary({ succeeded: res.succeeded, failed: res.failed });
 
       // Clear staged choices and checkboxes for succeeded items; keep failed items intact for retry/edit.
-      if (succeededIds.size > 0) {
+      if (succeededRounds.size > 0) {
         setChoices((prev) => {
           const next = new Map(prev);
-          for (const id of succeededIds) next.delete(id);
+          for (const id of succeededRounds) next.delete(id);
           return next;
         });
-        setCheckedIds((prev) => {
+        setCheckedRounds((prev) => {
           const next = new Set(prev);
-          for (const id of succeededIds) next.delete(id);
+          for (const id of succeededRounds) next.delete(id);
           return next;
         });
         if (res.failed === 0) {
@@ -325,7 +345,7 @@ export function DecisionQueuePanel({
 
   const totalCount = activeItems.length;
   const readyCount = batchPayload.length;
-  const checkedActiveCount = activeItems.filter((td) => checkedIds.has(td.id)).length;
+  const checkedActiveCount = activeItems.filter((td) => checkedRounds.has(decisionKey(td))).length;
 
   return (
     <Dialog
@@ -408,7 +428,7 @@ export function DecisionQueuePanel({
             className={cx(
               "rounded-control border px-3 py-2 text-submeta",
               lastSummary.failed > 0
-                ? "border-orange/40 bg-orange-tint text-ink"
+                ? "border-attention/40 bg-field text-attention shadow-hairline"
                 : "border-green/30 bg-inset text-green",
             )}
           >
@@ -431,13 +451,12 @@ export function DecisionQueuePanel({
             {(() => {
               const renderItem = (td: Todo) => {
                 const ask = openAsk(td);
-                const result = resultsById.get(td.id);
+                const key = decisionKey(td);
+                const result = resultsByRound.get(key);
                 const settled = Boolean(result?.ok);
-                const choice = choices.get(td.id);
-                const checked = checkedIds.has(td.id);
-                const options = (ask?.options ?? []).filter(
-                  (o) => o && typeof o.label === "string" && o.label.trim().length > 0,
-                );
+                const choice = choices.get(key);
+                const checked = checkedRounds.has(key);
+                const options = decisionOptions(ask);
                 const questionText = ask?.question?.trim() || ask?.verdict || "";
                 const recommendLabel = ask?.recommend?.trim() || "";
                 const willUseSharedReply =
@@ -445,18 +464,18 @@ export function DecisionQueuePanel({
 
                 return (
                   <div
-                    key={td.id}
+                    key={key}
                     data-testid="decision-queue-item"
                     data-todo-id={td.id}
                     data-settled={settled ? "true" : undefined}
                     className={cx(
-                      "rounded-control border p-3 transition-opacity",
+                      "rounded-control border p-3 transition-colors",
                       settled
-                        ? "border-green/30 bg-inset/60 opacity-60"
+                        ? "border-green/30 bg-inset"
                         : result && !result.ok
                           ? "border-red/40 bg-surface"
                           : choice || willUseSharedReply
-                            ? "border-accent/50 bg-accent-tint/20"
+                            ? "border-accent/50 bg-accent-tint"
                             : "border-line bg-surface",
                     )}
                   >
@@ -468,12 +487,12 @@ export function DecisionQueuePanel({
                         aria-label={t("todos.decision_queue_select_item", { title: td.title })}
                         checked={checked}
                         disabled={submitting || settled}
-                        onChange={() => toggleChecked(td.id)}
+                        onChange={() => toggleChecked(key)}
                         className="mt-0.5 size-4 shrink-0 cursor-pointer accent-accent disabled:opacity-40"
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="min-w-0 truncate text-meta font-semibold text-ink">
+                          <span className={cx("min-w-0 truncate text-meta font-semibold", settled ? "text-ink-2" : "text-ink")}>
                             {td.title}
                           </span>
                           {settled && (
@@ -511,11 +530,11 @@ export function DecisionQueuePanel({
                                   aria-pressed={selected}
                                   disabled={submitting}
                                   title={opt.leads_to || opt.label}
-                                  onClick={() => toggleOption(td.id, opt.label)}
+                                  onClick={() => toggleOption(key, opt.label)}
                                   className={cx(
                                     "touch-hit inline-flex max-w-full items-center gap-1.5 rounded-control border px-2.5 py-1 text-submeta font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50",
                                     selected
-                                      ? "border-accent bg-accent text-white"
+                                      ? "border-accent-ink bg-accent-ink text-surface"
                                       : "border-line bg-inset text-ink hover:border-line-strong hover:bg-hover",
                                   )}
                                 >
@@ -526,8 +545,8 @@ export function DecisionQueuePanel({
                                       className={cx(
                                         "rounded-chip px-1 text-xs font-normal whitespace-nowrap",
                                         selected
-                                          ? "bg-white/20 text-white"
-                                          : "bg-orange-tint text-attention",
+                                          ? "bg-surface text-accent-ink"
+                                          : "bg-field text-attention shadow-hairline",
                                       )}
                                     >
                                       {t("todos.decision_queue_recommended")}
@@ -559,7 +578,7 @@ export function DecisionQueuePanel({
                               type="button"
                               aria-label={t("todos.decision_queue_clear_choice")}
                               disabled={submitting}
-                              onClick={() => clearItemChoice(td.id)}
+                              onClick={() => clearItemChoice(key)}
                               className="touch-hit shrink-0 text-ink-3 hover:text-ink"
                             >
                               <Icon name="x" size={12} />
@@ -598,9 +617,9 @@ export function DecisionQueuePanel({
               }
 
               return clusteredGroups.map((group) => {
-                const activeGroupTodos = group.todos.filter((td) => !settledIds.has(td.id));
+                const activeGroupTodos = group.todos.filter((td) => !settledRounds.has(decisionKey(td)));
                 const allGroupChecked =
-                  activeGroupTodos.length > 0 && activeGroupTodos.every((td) => checkedIds.has(td.id));
+                  activeGroupTodos.length > 0 && activeGroupTodos.every((td) => checkedRounds.has(decisionKey(td)));
                 const kindTag = causeKindLabel(group.cause_kind);
                 return (
                   <section

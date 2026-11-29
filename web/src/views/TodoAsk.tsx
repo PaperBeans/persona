@@ -167,7 +167,7 @@ function AskLine({ todo, ask, className, ...controls }: TodoAskLineProps & { ask
               e.stopPropagation();
               take();
             }}
-            className="touch-hit inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-semibold text-accent hover:underline disabled:opacity-50 disabled:hover:no-underline"
+            className="touch-hit inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-semibold text-accent-ink hover:underline disabled:opacity-50 disabled:hover:no-underline"
           >
             <Icon name="check" size={11} stroke={2.4} />
             {takeLabel(what, true)}

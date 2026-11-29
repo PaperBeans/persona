@@ -240,8 +240,8 @@ describe("TodosView Decision Queue & repo_gate under todos_v2 (#15757)", () => {
         method: "POST",
         json: {
           items: [
-            { todo_id: "todo_blocked", option: "Together" },
-            { todo_id: "todo_ready", option: "Publish now" },
+            { todo_id: "todo_blocked", option: "Together", expected_asked_at: iso(HOUR) },
+            { todo_id: "todo_ready", option: "Publish now", expected_asked_at: iso(HOUR) },
           ],
         },
       }),

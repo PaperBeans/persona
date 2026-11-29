@@ -64,6 +64,9 @@ func hubSentTypes(t *testing.T) []string {
 			out = append(out, s)
 		}
 	}
+	for _, typ := range proto.HubEventTypes { // the typed events the hub sends (proto/hub_events.go, #15397 P7)
+		add(string(typ))
+	}
 	inString := func(s string) {
 		for _, part := range strings.Split(s, `"type":"`)[1:] {
 			if end := strings.IndexByte(part, '"'); end > 0 {
@@ -265,6 +268,39 @@ func TestBroadcastTypes(t *testing.T) {
 		}
 		if !hubMessageTypes[typ] {
 			t.Errorf("the hub sends the apps %q: add it to hubMessageTypes (bus_broadcast.go)", typ)
+		}
+	}
+}
+
+func TestAssistantSettingsBroadcastIdentifiesEachManager(t *testing.T) {
+	h, _, a, b, _, _ := todoViewHub(t)
+	app := wsApp(t, h)
+	for _, manager := range []*guardManager{a, b} {
+		h.keepExtReport(manager.id, &extwire.Report{EventsDeclared: true}) // enforce the current event allowlist
+		if err := manager.peer.Notify(assistantwire.EventBroadcast, assistantwire.Broadcast{
+			Message: json.RawMessage(`{"type":"assistant_settings","manager":"elsewhere"}`),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		timer := time.NewTimer(5 * time.Second)
+		defer timer.Stop()
+		for {
+			select {
+			case raw := <-app.out:
+				var event struct {
+					Type    string `json:"type"`
+					Manager string `json:"manager"`
+				}
+				if json.Unmarshal(raw, &event) != nil || event.Type != "assistant_settings" {
+					continue
+				}
+				if event.Manager != manager.id {
+					t.Errorf("broadcast = %s, want manager %q", raw, manager.id)
+				}
+			case <-timer.C:
+				t.Fatalf("settings broadcast from %s did not reach the app", manager.id)
+			}
+			break
 		}
 	}
 }

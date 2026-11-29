@@ -1559,23 +1559,26 @@ func (ps *extensions) remoteManifest(ctx context.Context, r extension.Remote) (*
 // addExtensionConnector registers a plugin's connector: built-in ones start switched off until the user turns them on,
 // installed ones on; the user's switches and settings apply.
 func (h *Manager) addExtensionConnector(ctx context.Context, c *proc.Conn, off bool) error {
+	ch := h.connectorChange(c.ID())
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
 	if off {
-		if h.connectorsOff == nil {
-			h.connectorsOff = map[string]bool{}
-		}
-		h.connectorsOff[c.ID()] = true
+		h.connectorsOff.Store(c.ID(), true)
 	}
-	cs := h.connectorSettings(ctx)
-	if !h.connectorOn(cs, c.ID()) {
-		h.connectors.StartOff(c.ID()) // added after Start, it must not run first
+	cs, readErr := h.readConnectorSettings(ctx)
+	if readErr != nil {
+		h.logf("connectors: settings: %v", readErr)
 	}
 	h.yieldOwnConnector(c.ID())
+	if h.connectors.Get(c.ID()) == nil {
+		h.connectors.StartOff(c.ID()) // apply the saved preferences before it can run
+	}
 	if err := h.addConnector(c); err != nil {
 		h.restoreOwnConnector(c.ID())
 		return err
 	}
-	h.restoreSwitchesOf(c, cs)
-	if c.ID() == "github" {
+	h.restoreConnectorPreferences(c, cs, readErr, ch)
+	if c.ID() == "github" && readErr == nil {
 		h.githubExtensionTaken(ctx, c, cs)
 	}
 	return nil
@@ -1586,25 +1589,25 @@ func (h *Manager) forgetConnector(ctx context.Context, id string) {
 	if h.store == nil {
 		return
 	}
+	ch := h.connectorChange(id)
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
 	if st, ok := h.store.(secretStore); ok {
 		if err := st.DeleteConnectorSecret(ctx, id); err != nil {
 			h.logf("connector %s: removed, but its sign-in is still stored: %v", id, err)
 		}
 	}
-	var cs connectorSettings
-	ok, err := h.store.Setting(ctx, connectorSettingsKey, &cs)
-	if err != nil {
-		h.logf("connector %s: removed, but its settings could not be read to drop it: %v", id, err)
+	fields := map[string]json.RawMessage{
+		"switch": nil, "options": nil, "archive": nil, "inbox": nil,
 	}
-	if err != nil || !ok {
-		return
+	if ch.cleanup != nil {
+		if ch.cleanup.archiveOnly {
+			delete(fields, "archive")
+		} else {
+			delete(fields, "switch")
+		}
 	}
-	delete(cs.Switch, id)
-	delete(cs.Options, id)
-	for _, f := range []connector.Feed{connector.FeedArchive, connector.FeedInbox} {
-		delete(*cs.feeds(f), id)
-	}
-	if err := h.store.PutSetting(ctx, connectorSettingsKey, cs); err != nil {
+	if _, err := h.patchConnectorPreferences(ctx, id, fields); err != nil {
 		h.logf("connector %s: removed, but its settings are still stored: %v", id, err)
 	}
 }

@@ -27,9 +27,14 @@ import (
 const conversationSegmentsKey = "assistant.segments"
 
 type logicalSwitchRequest struct {
-	OperationID        string `json:"operation_id"`
-	ExpectedEpoch      int64  `json:"expected_epoch"`
-	MachineID          string `json:"machine_id"`
+	OperationID   string `json:"operation_id"`
+	ExpectedEpoch int64  `json:"expected_epoch"`
+	MachineID     string `json:"machine_id"`
+	// Runtime, Channel, Model and Effort are the spec the target segment runs (docs/assistant/execution-spec.md
+	// "Execution identity"); Launcher is the alias that runs it, filled from the spec, or, from a caller that names
+	// only a launcher, the one the spec is read from (specSwitchRequest).
+	Runtime            string `json:"runtime,omitempty"`
+	Channel            string `json:"channel,omitempty"`
 	Launcher           string `json:"launcher"`
 	Model              string `json:"model,omitempty"`
 	Effort             string `json:"effort,omitempty"`

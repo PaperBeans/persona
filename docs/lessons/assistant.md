@@ -1069,6 +1069,11 @@ same repository as another delivery still cannot claim its PR. Recheck the saved
 role after a forge read so a stage mirror cannot act on a PR switched to reference
 while the poll was in flight.
 
+Before emitting a queue promotion, keep the first open and departure times with the saved PR
+observation (#18342). Refreshing the observation must preserve queue order. A blocker dismissal is
+a departure for that observed head, and a follower that joined after the departure has no promotion
+to recover. Test all three departures after rebuilding a manager from PostgreSQL.
+
 ## Manual compaction is not a main-only policy (#10064)
 
 The manual HTTP and node paths already accept side conversations, but all three client menus hid the action behind
@@ -1163,6 +1168,10 @@ that a silent finish is refused.
 
 A promoted turn can end without reply text. When an accepting review is also the result's first delivery,
 commit its visible conversation notice with the review and closure so a failed write leaves the task open.
+
+A conversation can host several investigations or return to everyday questions after an Agent finishes. Match a
+visible reply to the dedicated wake for the same task turn and conversation before withdrawing a pending report
+(#18343). Keep the explicit review notice available for older wakes and multi-task rounds.
 
 ## A wait the Agent names outranks the state the hub guessed (#14899)
 

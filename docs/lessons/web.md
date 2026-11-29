@@ -73,6 +73,12 @@ The sidebar needs slot metadata, and idle extension renderers need presentation 
 declarative view decoder so opening the shell and preloading the renderer can skip parsing code. Check both the
 language-specific first-screen budgets and the idle budget in the same production build.
 
+## A later projection read needs a fresh request (#18332)
+
+A view can ignore earlier responses by sequence and still join a GET that sampled the assistant before a write or sign-in
+change. Use a fresh read on the bound client for confirmation. The pending readers take the new answer, and other
+assistants' reads keep their own request. Build links from that same assistant binding, including links to its Admin page.
+
 ## Configuration editors share the resource's write order (#17762)
 
 A layout can remount an editor while its save is in flight. Put the confirmed snapshot, draft and write queue under the

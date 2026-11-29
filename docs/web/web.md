@@ -2466,6 +2466,12 @@ Settings and keeps them scoped to the named assistant and hub credential. A fail
 assistant while readable sections remain usable. Older hubs or assistants that lack the announcement use the legacy
 catalog, and existing settings endpoints still handle edits.
 
+Resources opened from Settings use their owning assistant for reads, writes and links derived from the detail. A
+hub with a roster receives the assistant header even for its default assistant. A declarative workbench can ask to open
+its own settings and propose field values. The host builds the settings address from the workbench's binding and keeps
+the proposal as an unsaved draft. The same binding names the assistant in Admin links. Ordinary reads share a pending
+request for the same resource. A refresh after a write or a sign-in change starts a new read and moves pending readers to it.
+
 Built-in services, standalone channels and connectors, installed or built-in extensions, and standalone push or
 subscription sources all compose through one capability-section detail shell (`web/src/views/settings/integrations/DetailShell.tsx`),
 mounted stably by `(manager, kind, id)` across the 740 px split breakpoint so drafts and open disclosures stay intact.
@@ -2475,6 +2481,11 @@ after **Inbox & sync** to match extensions. Single-pane standalone source detail
 entry when Inbox Sources is available while preserving single-source scope. Settings host navigation metadata for the
 Integrations entry (`web/src/views/settings/integrations-registration.ts`) keeps its label, search keywords, visibility,
 route resolution, legacy 4-tab compatibility mapping, and lazy boundary self-contained for future registry adoption.
+
+Mail's projection includes external-source rules even when an account needs attention. A registered Lark Gateway
+supplies its own status and accepts the old connector address. The Mac Messages adapter can appear under its built-in
+extension, where **Hand to Persona** and deletion use the same controls as the Messages connector. An independent
+channel contribution can be paused and resumed in **Chat & delivery** while its extension and connector stay enabled.
 
 Channel and extension editors keep their configuration in tab memory under the bound hub credential, assistant, resource
 kind, and ID (#17762). The split breakpoint and legacy Extensions entry read the same drafts. Saves run in order for a

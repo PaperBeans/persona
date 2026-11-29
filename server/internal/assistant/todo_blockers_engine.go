@@ -34,7 +34,6 @@ const (
 	todoBlockerStateCancelled = "cancelled"
 
 	// Default attempt threshold before a merge_train blocker escalates.
-	defaultMergeTrainBlockerMaxAttempts = 2
 )
 
 var (
@@ -459,7 +458,7 @@ func resolveTodoStageBlocker(b todoBlockerRecord, facts todoBlockerFactSnapshot)
 		}
 	}
 
-	if len(reqContracts) > 0 {
+	if len(reqContracts) > 0 && !todo.Done {
 		have := make(map[string]struct{}, len(todo.Contracts))
 		for _, c := range todo.Contracts {
 			if norm := strings.ToLower(strings.TrimSpace(c)); norm != "" {
@@ -562,9 +561,8 @@ func resolveWriteConflictBlocker(b todoBlockerRecord, facts todoBlockerFactSnaps
 
 func resolveMergeTrainBlocker(b todoBlockerRecord, facts todoBlockerFactSnapshot) (todoBlockerResolution, error) {
 	var cond struct {
-		MaxAttempts int    `json:"max_attempts"`
-		RepoKey     string `json:"repo_key"`
-		PRURL       string `json:"pr_url"`
+		RepoKey string `json:"repo_key"`
+		PRURL   string `json:"pr_url"`
 	}
 	if err := decodeTodoBlockerCondition(b.ConditionJSON, &cond); err != nil {
 		return todoBlockerResolution{}, fmt.Errorf("merge_train condition_json: %w", err)
@@ -583,13 +581,6 @@ func resolveMergeTrainBlocker(b todoBlockerRecord, facts todoBlockerFactSnapshot
 		// PR-specific rows written by earlier versions counted observations. Only this
 		// PR's status can clear the wait, regardless of the repository's current head.
 		return todoBlockerResolution{Resolved: false, Reason: "merge_train_waiting"}, nil
-	}
-	maxAttempts := cond.MaxAttempts
-	if maxAttempts <= 0 {
-		maxAttempts = defaultMergeTrainBlockerMaxAttempts
-	}
-	if b.Attempts >= maxAttempts {
-		return todoBlockerResolution{Resolved: false, Escalate: true, Reason: "merge_train_max_attempts"}, nil
 	}
 
 	repoKey := strings.TrimSpace(cond.RepoKey)

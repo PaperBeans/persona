@@ -86,8 +86,42 @@ describe("DecisionQueuePanel (#15757)", () => {
         ask: { outcome: "done", verdict: "Deployed", asked_at: NOW },
       },
       makeDecisionTodo("d4", "Pick color"),
+      makeDecisionTodo("d5", "Legacy decision", { options: [] }),
     ];
     expect(decisionQueueCandidates(items).map((td) => td.id)).toEqual(["d1", "d4"]);
+  });
+
+  it("keeps both selection modes bound to the ask shown before a refresh", async () => {
+    const original = [makeDecisionTodo("t1", "Pick a date"), makeDecisionTodo("t2", "Start the rollout")];
+    const newRound = "2026-11-26T00:01:00Z";
+    const updated = original.map((td) => ({
+      ...td,
+      ask: { ...td.ask!, asked_at: newRound, question: "What about the next window?" },
+    }));
+    const submit = vi.fn(async (): Promise<TodoDecisionBatchResponse> => ({ results: [], succeeded: 0, failed: 0 }));
+    const render = (items: Todo[]) => <DecisionQueuePanel open items={items} onClose={() => {}} onSubmitBatch={submit} />;
+    const option = () => document.querySelector<HTMLButtonElement>('[data-testid="decision-queue-option"][data-todo-id="t1"][data-option="Approve"]')!;
+    const checkbox = () => document.querySelector<HTMLInputElement>('[data-testid="decision-queue-check"][data-todo-id="t2"]')!;
+    const button = () => document.querySelector<HTMLButtonElement>('[data-testid="decision-queue-submit"]')!;
+
+    await act(async () => root.render(render(original)));
+    await act(async () => option().click());
+    await act(async () => checkbox().click());
+    const input = document.querySelector<HTMLInputElement>('[data-testid="decision-queue-shared-reply"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Use the first window");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(document.querySelector('[data-testid="decision-queue-ready-count"]')?.textContent).toContain("2 / 2");
+
+    await act(async () => root.render(render(updated)));
+    expect(option().getAttribute("aria-pressed")).toBe("false");
+    expect(checkbox().checked).toBe(false);
+    expect(button().disabled).toBe(true);
+    expect(input.value).toBe("Use the first window");
+    await act(async () => option().click());
+    await act(async () => button().click());
+    expect(submit).toHaveBeenCalledExactlyOnceWith([{ todo_id: "t1", option: "Approve", expected_asked_at: newRound }]);
   });
 
   it("never pre-selects or auto-picks recommended options on open", async () => {
@@ -163,8 +197,8 @@ describe("DecisionQueuePanel (#15757)", () => {
 
     expect(onSubmitBatch).toHaveBeenCalledTimes(1);
     expect(onSubmitBatch).toHaveBeenCalledWith([
-      { todo_id: "t1", option: "Hold" },
-      { todo_id: "t2", option: "Run online" },
+      { todo_id: "t1", option: "Hold", expected_asked_at: NOW },
+      { todo_id: "t2", option: "Run online", expected_asked_at: NOW },
     ]);
     expect(onRefresh).toHaveBeenCalledTimes(1);
     expect(document.querySelectorAll('[data-testid="decision-queue-item"][data-settled="true"]').length).toBe(2);
@@ -213,9 +247,9 @@ describe("DecisionQueuePanel (#15757)", () => {
     await flush();
 
     expect(onSubmitBatch).toHaveBeenCalledWith([
-      { todo_id: "t1", reply: "Wait until Friday freeze ends" },
-      { todo_id: "t2", reply: "Wait until Friday freeze ends" },
-      { todo_id: "t3", option: "Safe" },
+      { todo_id: "t1", reply: "Wait until Friday freeze ends", expected_asked_at: NOW },
+      { todo_id: "t2", reply: "Wait until Friday freeze ends", expected_asked_at: NOW },
+      { todo_id: "t3", option: "Safe", expected_asked_at: NOW },
     ]);
   });
 
@@ -359,9 +393,9 @@ describe("DecisionQueuePanel (#15757)", () => {
     await flush();
 
     expect(onSubmitBatch).toHaveBeenCalledWith([
-      { todo_id: "t1", reply: "Wait for #99" },
-      { todo_id: "t2", reply: "Wait for #99" },
-      { todo_id: "t3", option: "Merge" },
+      { todo_id: "t1", reply: "Wait for #99", expected_asked_at: NOW },
+      { todo_id: "t2", reply: "Wait for #99", expected_asked_at: NOW },
+      { todo_id: "t3", option: "Merge", expected_asked_at: NOW },
     ]);
   });
 
@@ -380,5 +414,51 @@ describe("DecisionQueuePanel (#15757)", () => {
 
     expect(document.querySelectorAll('[data-testid="decision-queue-group"]').length).toBe(0);
     expect(document.querySelectorAll('[data-testid="decision-queue-item"]').length).toBe(2);
+  });
+
+  it("uses AA accent-ink/surface selected pills and neutral attention badges without bg-orange-tint (#18345)", async () => {
+    const items = [makeDecisionTodo("t1", "PR A", { options: ["Merge", "Hold"], recommend: "Merge" })];
+    const onSubmitBatch = vi.fn(async () => ({
+      results: [{ todo_id: "t1", ok: true }],
+      succeeded: 1,
+      failed: 0,
+    }));
+
+    await act(async () => {
+      root.render(
+        <DecisionQueuePanel
+          open
+          items={items}
+          onClose={() => {}}
+          onSubmitBatch={onSubmitBatch}
+          onFetchGroups={async () => ({ groups: [], total_pending: 1 })}
+        />,
+      );
+    });
+    await flush();
+
+    const optMerge = document.querySelector<HTMLButtonElement>('[data-testid="decision-queue-option"][data-option="Merge"]')!;
+    const recBadge = optMerge.querySelector<HTMLElement>('[data-testid="decision-queue-recommended-badge"]')!;
+    expect(recBadge.className).toContain("bg-field");
+    expect(recBadge.className).toContain("text-attention");
+    expect(recBadge.className).not.toContain("bg-orange-tint");
+
+    await act(async () => optMerge.click());
+    await flush();
+
+    expect(optMerge.className).toContain("bg-accent-ink");
+    expect(optMerge.className).toContain("text-surface");
+    expect(optMerge.className).not.toContain("text-white");
+    expect(recBadge.className).toContain("bg-surface");
+    expect(recBadge.className).toContain("text-accent-ink");
+    expect(recBadge.className).not.toContain("bg-white/20");
+
+    const itemCard = document.querySelector<HTMLElement>('[data-testid="decision-queue-item"]')!;
+    expect(itemCard.className).toContain("bg-accent-tint");
+    expect(itemCard.className).not.toContain("bg-accent-tint/20");
+
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="decision-queue-submit"]')!.click());
+    await flush();
+    expect(itemCard.className).not.toContain("opacity-60");
   });
 });

@@ -24,7 +24,7 @@ const STAGE_LABEL: Record<Step, string> = {
 
 const DOT: Record<TodoStageState, string> = {
   done: "bg-green-tint text-green",
-  current: "bg-accent text-white ring-2 ring-accent-tint",
+  current: "bg-accent-ink text-surface ring-2 ring-accent-tint",
   ahead: "border border-line-strong bg-surface",
 };
 
@@ -83,7 +83,7 @@ export function TodoStageBar({ stage, stageKind, prURL, done = false, className 
                     {state === "done" ? (
                       <Icon name="check" size={9} stroke={3.2} />
                     ) : state === "current" ? (
-                      <span aria-hidden className="size-1.5 rounded-full bg-white" />
+                      <span aria-hidden className="size-1.5 rounded-full bg-surface" />
                     ) : null}
                   </span>
                   <span aria-hidden className={cx(i === steps.length - 1 && "opacity-0", connector(state, "after"))} />

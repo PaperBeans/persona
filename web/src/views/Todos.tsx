@@ -1327,7 +1327,7 @@ function TodoListView({
                   <span
                     data-testid="todos-header-attention"
                     data-count={headerNeedsYouCount}
-                    className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full bg-orange-tint px-2.5 text-submeta font-medium whitespace-nowrap text-attention tabular-nums max-sm:hidden"
+                    className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full bg-field px-2.5 text-submeta font-medium whitespace-nowrap text-attention tabular-nums shadow-hairline max-sm:hidden"
                   >
                     <span className="size-1.5 shrink-0 rounded-full bg-attention" aria-hidden />
                     {t("todos.v2_header_needs_you", { count: headerNeedsYouCount })}
@@ -1609,7 +1609,7 @@ function TodoListView({
                 type="button"
                 data-testid="todos-decision-queue-open"
                 onClick={() => setDecisionQueueOpen(true)}
-                className="touch-hit flex w-full items-center justify-between gap-2 rounded-control border border-attention/30 bg-orange-tint px-2.5 py-1.5 text-left text-submeta font-medium text-attention transition-colors hover:brightness-95 focus-visible:outline-2 focus-visible:outline-accent"
+                className="touch-hit flex w-full items-center justify-between gap-2 rounded-control border border-attention/30 bg-field px-2.5 py-1.5 text-left text-submeta font-medium text-attention shadow-hairline transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
               >
                 <span className="inline-flex min-w-0 items-center gap-1.5">
                   <Icon name="hand" size={12} stroke={2.2} className="shrink-0" />
@@ -1617,7 +1617,7 @@ function TodoListView({
                     {t("todos.decision_queue_open", { count: decisionQueueItems.length })}
                   </span>
                 </span>
-                <Icon name="chevron" size={11} className="shrink-0 -rotate-90 opacity-70" />
+                <Icon name="chevron" size={11} className="shrink-0 -rotate-90" />
               </button>
             </div>
           )}
@@ -1877,7 +1877,7 @@ function TodoListView({
                         if (directionDoneFold) setDoneDirectionOpen(doneOpen ? "0" : "1");
                         else setShowDone((v) => !v);
                       }}
-                      className="flex h-8 w-full items-center justify-between rounded-control px-2.5 text-[12px] text-ink-3 transition-colors hover:bg-hover hover:text-ink-2"
+                      className="flex h-8 w-full items-center justify-between rounded-control px-2.5 text-[12px] whitespace-nowrap text-ink-3 transition-colors hover:bg-hover hover:text-ink-2"
                     >
                       <span>{t("todos.done_section", { count: completedCount })}</span>
                       <Icon
@@ -1910,7 +1910,7 @@ function TodoListView({
                                 )}
                               >
                                 <span>{t("todos.filter_all")}</span>
-                                <span className="shrink-0 opacity-70">{" · "}{completedCount}</span>
+                                <span className={cx("shrink-0", activeDoneDirection === null ? "text-surface" : "text-ink-3")}>{" · "}{completedCount}</span>
                               </button>
                               {completedDirectionBuckets.map((bucket) => {
                                 const selected = activeDoneDirection === bucket.id;
@@ -1931,7 +1931,7 @@ function TodoListView({
                                     )}
                                   >
                                     <span className="truncate">{bucket.label}</span>
-                                    <span className="shrink-0 tabular-nums opacity-70">{" · "}{bucket.count}</span>
+                                    <span className={cx("shrink-0 tabular-nums", selected ? "text-surface" : "text-ink-3")}>{" · "}{bucket.count}</span>
                                   </button>
                                 );
                               })}
@@ -1949,7 +1949,7 @@ function TodoListView({
                                       name={bucket.uncategorized ? "inbox" : "target"}
                                       size={11}
                                       stroke={2}
-                                      className="shrink-0 opacity-70"
+                                      className="shrink-0"
                                     />
                                     <span className="min-w-0 flex-1 truncate">{bucket.label}</span>
                                     <span className="shrink-0 tabular-nums">{bucket.count}</span>
@@ -2038,7 +2038,7 @@ function TodoListView({
                         if (!showCancelled && closedHistory.hasMore) closedHistory.onLoad();
                         setShowCancelled((v) => !v);
                       }}
-                      className="flex h-8 w-full items-center justify-between rounded-control px-2.5 text-xs text-ink-3 transition-colors hover:bg-hover hover:text-ink-2"
+                      className="flex h-8 w-full items-center justify-between rounded-control px-2.5 text-xs whitespace-nowrap text-ink-3 transition-colors hover:bg-hover hover:text-ink-2"
                     >
                       <span>{t("todos.cancelled_section", { count: cancelledCount })}</span>
                       <Icon name="chevron" size={12} className={cx("transition-transform duration-200", showCancelled ? "rotate-180" : "")} />
@@ -2695,7 +2695,7 @@ const TodoDirectionSection = memo(function TodoDirectionSection({
             }}
             className="touch-hit inline-flex h-6 shrink-0 items-center gap-1 rounded-chip px-1.5 text-submeta whitespace-nowrap text-ink-3 tabular-nums transition-colors hover:bg-hover hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-accent"
           >
-            <Icon name="check" size={10} stroke={2.2} className="shrink-0 opacity-70" />
+            <Icon name="check" size={10} stroke={2.2} className="shrink-0" />
             <span>{t("todos.direction_done_count", { count: completedCount })}</span>
           </button>
         )}
@@ -3085,13 +3085,13 @@ function TodoTriageRow({
 
 // ── The badge's mark (#11838) ────────────────────────────────
 
-/** On a row the sidebar's To-dos badge counts (lib/todo-owner-needs.ts): the badge's look (its accent tint,
- *  SidebarParts BADGE_CLASS.accent) and its words, why it counts in the tooltip and said after them. */
+/** On a row the sidebar's To-dos badge counts (lib/todo-owner-needs.ts): the badge's look (neutral surface with
+ *  attention amber, matching SidebarParts BADGE_CLASS.attention) and its words, why it counts in the tooltip and said after them. */
 function OwnerMark({ need }: { need: OwnerNeed }) {
   const why = t(`todos.owner_why_${need}`);
   return (
     <span data-testid="todo-owner-mark" data-need={need} title={t("todos.owner_mark_title", { why })} className="inline-flex shrink-0">
-      <Tag tone="accent">
+      <Tag tone="attention">
         {t("todos.owner_mark")}
         <span className="sr-only">{t("todos.owner_mark_said", { why })}</span>
       </Tag>
@@ -3105,7 +3105,7 @@ function OwnerMarkCount({ count }: { count: number }) {
   if (!count) return null;
   return (
     <span data-testid="todo-owner-count" data-count={count} className="inline-flex shrink-0">
-      <Tag tone="accent">{t("todos.owner_mark_count", { count })}</Tag>
+      <Tag tone="attention">{t("todos.owner_mark_count", { count })}</Tag>
     </span>
   );
 }
@@ -3435,8 +3435,8 @@ const TodoListItem = memo(function TodoListItem({
             className={cx(
               "touch-hit relative z-10 flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors",
               !open
-                ? "border-accent bg-accent text-white"
-                : "border-line-strong text-transparent hover:border-accent hover:text-accent",
+                ? "border-accent-ink bg-accent-ink text-surface"
+                : "border-line-strong text-transparent hover:border-accent-ink hover:text-accent-ink",
             )}
           >
             <Icon name="check" size={10} stroke={2.6} />
@@ -3566,7 +3566,7 @@ const TodoListItem = memo(function TodoListItem({
         case "parent_goal":
           return parentGoalTitle ? (
             <span key="parent_goal" data-testid="todo-parent-goal" className={cx("inline-flex min-w-0 shrink items-center gap-1 truncate", badgeMaxClass)}>
-              <Icon name="target" size={11} stroke={2} className="shrink-0" />
+              <Icon name="layers" size={11} stroke={2} className="shrink-0" />
               <span className="truncate">{t("todos.goal_parent_hint", { title: parentGoalTitle })}</span>
             </span>
           ) : null;
@@ -3600,7 +3600,7 @@ const TodoListItem = memo(function TodoListItem({
                 "shrink-0 truncate rounded-chip px-1.5 text-submeta font-medium whitespace-nowrap tabular-nums",
                 badgeMaxClass,
                 mergeTrainBadge.state === "escalated"
-                  ? "bg-orange-tint text-attention"
+                  ? "bg-field text-attention shadow-hairline"
                   : "bg-field text-ink-2",
               )}
             >
@@ -3689,8 +3689,8 @@ const TodoListItem = memo(function TodoListItem({
           className={cx(
             "touch-hit relative z-10 mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors",
             !open
-              ? "border-accent bg-accent text-white"
-              : "border-line-strong text-transparent hover:border-accent hover:text-accent",
+              ? "border-accent-ink bg-accent-ink text-surface"
+              : "border-line-strong text-transparent hover:border-accent-ink hover:text-accent-ink",
           )}
         >
           <Icon name="check" size={10} stroke={2.6} />
@@ -3863,8 +3863,8 @@ const TodoListItem = memo(function TodoListItem({
         className={cx(
           "touch-hit relative z-10 mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors",
           !open
-            ? "border-accent bg-accent text-white"
-            : "border-line-strong hover:border-accent hover:text-accent text-transparent",
+            ? "border-accent-ink bg-accent-ink text-surface"
+            : "border-line-strong hover:border-accent-ink hover:text-accent-ink text-transparent",
         )}
       >
         <Icon name="check" size={10} stroke={2.6} />
@@ -3906,7 +3906,7 @@ const TodoListItem = memo(function TodoListItem({
         {/* Surfaced blocker parent goal context under todos_v2 (#14661) */}
         {parentGoalTitle && (
           <div className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-ink-3" data-testid="todo-parent-goal">
-            <Icon name="target" size={11} stroke={2} className="shrink-0" />
+            <Icon name="layers" size={11} stroke={2} className="shrink-0" />
             <span className="truncate">{t("todos.goal_parent_hint", { title: parentGoalTitle })}</span>
           </div>
         )}
@@ -3940,7 +3940,7 @@ const TodoListItem = memo(function TodoListItem({
             </button>
             {goalSummary.blockedCount > 0 && (
               <span data-testid="todo-goal-blocked" className="inline-flex shrink-0">
-                <Tag tone="accent">{t("todos.goal_blocked", { count: goalSummary.blockedCount })}</Tag>
+                <Tag tone="attention">{t("todos.goal_blocked", { count: goalSummary.blockedCount })}</Tag>
               </span>
             )}
           </div>
@@ -4961,7 +4961,7 @@ function TodoDetailFocusBanner({
             <span
               className={cx(
                 "rounded-chip px-1.5 py-0.5 text-xs font-medium whitespace-nowrap tabular-nums",
-                mergeTrainBadge.state === "escalated" ? "bg-orange-tint text-attention" : "bg-surface text-ink shadow-hairline",
+                mergeTrainBadge.state === "escalated" ? "bg-field text-attention shadow-hairline" : "bg-surface text-ink shadow-hairline",
               )}
             >
               {badgeText}
@@ -5491,16 +5491,20 @@ function TodoDetail({
           onClick={() => onOpenTodo(parentTodo.id)}
           className="touch-hit inline-flex min-w-0 items-center gap-1 font-medium text-accent-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent"
         >
+          <Icon name="layers" size={12} stroke={2} className="shrink-0" />
           <span className="truncate">
             {dirLabel ? parentTodo.title : t("todos.detail_parent_label", { title: parentTodo.title })}
           </span>
           <Icon name="chevronRight" size={11} stroke={2.2} className="shrink-0" />
         </button>
       ) : (
-        <span key="parent" data-testid="todo-detail-parent-link" className="truncate text-ink-3">
-          {t("todos.detail_parent_label", {
-            title: RAW_TODO_ID_RE.test(todo.part_of) ? t("todos.active_blocker_linked_todo") : todo.part_of,
-          })}
+        <span key="parent" data-testid="todo-detail-parent-link" className="inline-flex min-w-0 items-center gap-1 truncate text-ink-3">
+          <Icon name="layers" size={12} stroke={2} className="shrink-0" />
+          <span className="truncate">
+            {t("todos.detail_parent_label", {
+              title: RAW_TODO_ID_RE.test(todo.part_of) ? t("todos.active_blocker_linked_todo") : todo.part_of,
+            })}
+          </span>
         </span>
       )
     ) : null;
@@ -5517,7 +5521,7 @@ function TodoDetail({
             title={directionInherited ? t("todos.detail_direction_inherited_hint", { name: dirLabel }) : dirLabel}
             className="inline-flex min-w-0 items-center gap-1 text-ink-2"
           >
-            <Icon name="folder" size={12} stroke={2} className="shrink-0 text-ink-3" />
+            <Icon name="target" size={12} stroke={2} className="shrink-0 text-ink-3" />
             <span className="truncate">{dirLabel}</span>
           </span>
           <Icon name="chevronRight" size={11} stroke={2} className="shrink-0 text-ink-3" />
@@ -5533,7 +5537,7 @@ function TodoDetail({
           title={directionInherited ? t("todos.detail_direction_inherited_hint", { name: dirLabel }) : dirLabel}
           className="inline-flex min-w-0 items-center gap-1 text-ink-2"
         >
-          <Icon name="folder" size={12} stroke={2} className="shrink-0 text-ink-3" />
+          <Icon name="target" size={12} stroke={2} className="shrink-0 text-ink-3" />
           <span className="truncate">{dirLabel}</span>
         </span>,
       );
@@ -5653,7 +5657,7 @@ function TodoDetail({
                   <Button
                     tone="quiet"
                     size="sm"
-                    icon="folder"
+                    icon="target"
                     expanded={showDirectionPicker}
                     testId="todo-detail-change-direction"
                     onClick={() => {
@@ -5755,7 +5759,7 @@ function TodoDetail({
             data-testid="todo-detail-item-type"
             className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-control bg-inset p-0.5 shadow-hairline"
           >
-            {(["task", "personal"] as const).map((nextType) => {
+            {(["personal", "task"] as const).map((nextType) => {
               const active = currentItemType === nextType;
               return (
                 <button
@@ -5962,7 +5966,7 @@ function TodoDetail({
               className="flex items-center gap-2.5 rounded-control border border-line bg-canvas px-3 py-2 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
             >
               {childDone ? (
-                <span className="flex size-3.5 shrink-0 items-center justify-center rounded-full bg-accent text-white">
+                <span className="flex size-3.5 shrink-0 items-center justify-center rounded-full bg-accent-ink text-surface">
                   <Icon name="check" size={9} stroke={2.6} />
                 </span>
               ) : (
@@ -5977,7 +5981,7 @@ function TodoDetail({
                   title={t("todos.detail_subtask_direction_mismatch", { direction: childDirection.label })}
                   className="inline-flex max-w-28 shrink-0 items-center gap-1 truncate rounded-chip bg-field px-1.5 py-0.5 text-submeta whitespace-nowrap text-ink-2"
                 >
-                  <Icon name="folder" size={10} stroke={2} className="shrink-0 text-ink-3" />
+                  <Icon name="target" size={10} stroke={2} className="shrink-0 text-ink-3" />
                   <span className="truncate">{childDirection.label}</span>
                 </span>
               )}
@@ -6230,7 +6234,7 @@ function TodoDetail({
               type="button"
               aria-expanded={releasedVisible}
               onClick={todosV2 === true ? () => setReleasedOpenV2((v) => !v) : onToggleReleased}
-              className="flex items-center gap-1 text-[12px] text-ink-3 hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-accent"
+              className="flex items-center gap-1 text-[12px] whitespace-nowrap text-ink-3 hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-accent"
             >
               <Icon
                 name="chevron"
@@ -7714,7 +7718,7 @@ export function HandoverDialog({
                       onClick={() => setSelectedKey(key)}
                       className={cx(
                         "flex w-full cursor-pointer items-center justify-between gap-2 rounded px-2.5 py-1.5 text-left text-[12.5px] transition-colors pointer-coarse:min-h-11",
-                        isSel ? "bg-accent text-white" : "hover:bg-hover text-ink",
+                        isSel ? "bg-accent-ink text-surface" : "hover:bg-hover text-ink",
                       )}
                       // the page's text rendering, which a browser resets on a button: the rows look as they did as divs
                       // (inline, so the first screen's stylesheet gets no rule for one dialog)
@@ -7724,12 +7728,12 @@ export function HandoverDialog({
                         <span className="flex min-w-0 items-center gap-2">
                           <StatusMark state={st} size="sm" />
                           <span className="truncate font-medium">{s.title || s.cwd || t("todos.unnamed")}</span>
-                          <span className={cx("text-[11px]", isSel ? "text-white/80" : "text-ink-3")}>
+                          <span className={cx("text-[11px]", isSel ? "text-surface" : "text-ink-3")}>
                             {s.space_name || s.machine_id}
                           </span>
                         </span>
                         {st === "offline" && (
-                          <span className={cx("block text-[11px]", isSel ? "text-white/80" : "text-ink-3")}>
+                          <span className={cx("block text-[11px]", isSel ? "text-surface" : "text-ink-3")}>
                             {t("todos.closed_resume")}
                           </span>
                         )}

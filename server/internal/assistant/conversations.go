@@ -1024,6 +1024,11 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 	}
 	text := relayDeliveryText(msg)
 	source, onceID := msg.source(), relayMsgID(to, msg)
+	if source != nil && source.Kind == proto.SourceSupervision {
+		if turn := s.ownerResultRelayTurn(ctx, to, msg); turn != "" {
+			source.ConversationID, source.TaskResultTurnID = to, turn
+		}
+	}
 	cardWakes := s.cardWakesForRelay(to, onceID, msg)
 	if block := s.agyRelayBlock(ctx, machine, to, msg); block != "" {
 		ctx = context.WithValue(ctx, agyRelayContextKey{}, agyRelayContext{machine: machine, session: to, onceID: onceID, block: block})

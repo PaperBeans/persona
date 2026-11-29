@@ -97,7 +97,6 @@ type Options struct {
 type Service struct {
 	toolVisibility   toolVisibilityBook
 	blockerReconcile todoBlockerReconciler
-	mergeTrain       mergeTrainCoordinator
 	// modules are the feature modules loaded (modules.go); nil, none.
 	modules *kernel.Kernel
 	// moduleSwitch is the same list as the provider seams read it (moduleswitch): recording's and Lark's layers.

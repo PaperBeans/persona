@@ -179,8 +179,8 @@ func TestTodoBlockersEngineBuiltinResolvers(t *testing.T) {
 			ID: "m2", TodoID: "t_next", Kind: todoBlockerKindMergeTrain, TargetRef: "t_head",
 			ConditionJSON: `{"repo_key":"github.com/example/repo"}`, Attempts: 2,
 		}, facts)
-		if err != nil || res.Resolved || !res.Escalate {
-			t.Fatalf("escalated merge train: got (%+v, %v)", res, err)
+		if err != nil || res.Resolved || res.Escalate {
+			t.Fatalf("legacy attempts incorrectly changed the merge train: got (%+v, %v)", res, err)
 		}
 		res, err = r.Resolve(todoBlockerRecord{
 			ID: "m3", TodoID: "t_next", Kind: todoBlockerKindMergeTrain, TargetRef: "t_old",
@@ -243,7 +243,7 @@ func TestTodoBlockersEngineCustomResolverAndReconcile(t *testing.T) {
 
 	got := reconcileTodoBlockers(active, facts, reg)
 	wantResolved := []string{"b_a1", "b_a2", "b_b1"}
-	wantEscalated := []string{"b_c1"}
+	var wantEscalated []string
 	wantUnblocked := []string{"todo_a"}
 
 	if !reflect.DeepEqual(got.ResolvedIDs, wantResolved) {

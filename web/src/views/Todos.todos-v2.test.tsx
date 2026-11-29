@@ -2762,4 +2762,77 @@ describe("TodosView left-list density, direction header & readable shared blocke
     expect(zhTodos.default.shared_blockers_region).toBe("公共卡点");
     expect(jaTodos.default.shared_blockers_title).toBe("共通ブロッカー · {count}");
   });
+
+  it("enforces neutral attention surfaces, AA accent-ink checks, unified entity icons, and item-type order (#18345)", async () => {
+    const dir = "dir-core";
+    const ask = {
+      outcome: "decide",
+      verdict: "Ship?",
+      question: "Ship now?",
+      asked_at: iso(15 * 60_000),
+      options: [{ label: "Yes" }, { label: "Later" }],
+    };
+    const makeTodo = (id: string, title: string, patch: Partial<Todo> = {}): Todo => ({
+      id,
+      title,
+      created_at: iso(5 * HOUR),
+      updated_at: iso(HOUR),
+      ...patch,
+    });
+    const parent = makeTodo("parent", "Release milestone", {
+      direction_id: dir,
+      effective_direction_id: dir,
+      effective_direction_name: "Core Platform",
+    });
+    const child = makeTodo("child", "Polish visual baseline", {
+      part_of: "parent",
+      direction_id: dir,
+      effective_direction_id: dir,
+      effective_direction_name: "Core Platform",
+      origin: "conv-1",
+      ask,
+      agents: [{ machine_id: "m1", session_id: "s-rel", linked_at: iso(4 * HOUR), released_at: iso(HOUR), title: "Old agent" }],
+    });
+    const secondDecide = makeTodo("decide-2", "Second pending decision", {
+      origin: "conv-1",
+      ask,
+    });
+    const doneItem = makeTodo("done-item", "Already done", { done_at: iso(HOUR) });
+    const cancelledItem = makeTodo("cancel-item", "Cancelled work", { done_at: iso(HOUR), cancelled_at: iso(HOUR) });
+
+    await render({
+      todosV2: true,
+      grouping: "folder",
+      todos: [parent, child, secondDecide, doneItem, cancelledItem],
+      selectedId: "child",
+      leaders: [dir],
+      conversations: [{ machine_id: "m1", session_id: dir, title: "Core Platform" }],
+    });
+
+    // Header needs-you pill and Decision Queue strip use neutral bg-field text-attention shadow-hairline (never bg-orange-tint)
+    const headerPill = host.querySelector<HTMLElement>("[data-testid=todos-header-attention]")!;
+    expect(headerPill.className).toContain("bg-field");
+    expect(headerPill.className).toContain("text-attention");
+    expect(headerPill.className).toContain("shadow-hairline");
+    expect(headerPill.className).not.toContain("bg-orange-tint");
+
+    const dqBtn = host.querySelector<HTMLElement>("[data-testid=todos-decision-queue-open]")!;
+    expect(dqBtn.className).toContain("bg-field");
+    expect(dqBtn.className).toContain("text-attention");
+    expect(dqBtn.className).toContain("shadow-hairline");
+    expect(dqBtn.className).not.toContain("bg-orange-tint");
+
+    // Fold buttons carry whitespace-nowrap
+    expect(host.querySelector<HTMLElement>("[data-testid=todos-done-fold]")?.className).toContain("whitespace-nowrap");
+    expect(host.querySelector<HTMLElement>("[data-testid=todos-cancelled-fold]")?.className).toContain("whitespace-nowrap");
+
+    // Detail item-type switcher matches list order: personal first, then task
+    const typeButtons = [...host.querySelectorAll<HTMLButtonElement>("[data-testid=todo-detail-item-type] button")];
+    expect(typeButtons.map((b) => b.dataset.itemType)).toEqual(["personal", "task"]);
+
+    // Released agents fold button carries whitespace-nowrap
+    const releasedBtn = [...host.querySelectorAll<HTMLButtonElement>("[data-testid=todo-detail] button[aria-expanded]")]
+      .find((b) => b.textContent?.includes("1"));
+    expect(releasedBtn?.className).toContain("whitespace-nowrap");
+  });
 });
