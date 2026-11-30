@@ -223,6 +223,14 @@ func TestDomainRuleCases(t *testing.T) {
 		{"a getter with a dummy parameter", core("// Note is a note. The zero Note is none.\ntype Note struct {\n\ttitle Tag\n\tbody  Tag\n}\n\n" +
 			"// Tag is a tag. The zero Tag is none.\ntype Tag struct{ tag uint8 }\n\n" +
 			"// Title hands the title out.\nfunc (n Note) Title(_ Tag) Tag { return n.title }\n"), []string{"core-accessor"}},
+		{"multi-statement getter bodies in a core (switch, guard, named return)", core("// Note is a note. The zero Note is none.\ntype Note struct {\n\ttitle Tag\n\tbody  Tag\n}\n\n" +
+			"// Tag is a tag. The zero Tag is none.\ntype Tag struct{ tag uint8 }\n\n" +
+			"func (n Note) guard() {}\n\n" +
+			"// GuardedTitle hands out a field after a guard call.\nfunc GuardedTitle(n Note) Tag {\n\tn.guard()\n\treturn n.title\n}\n\n" +
+			"// SwitchedTitle hands out a field in every switch branch.\nfunc SwitchedTitle(a, b Note) Tag {\n\tswitch {\n\tcase a == b:\n\t\treturn a.title\n\tdefault:\n\t\treturn b.body\n\t}\n}\n\n" +
+			"// OverwrittenNamed overwrites a named result before naked return, so it is not a getter.\nfunc OverwrittenNamed(n Note) (out Tag) {\n\tout = n.title\n\tvar zero Tag\n\tout = zero\n\treturn\n}\n\n" +
+			"// MaybeBody returns self on one branch, so not every return hands a field out.\nfunc (n Note) MaybeBody(other Note) Note {\n\tif n == other {\n\t\treturn n\n\t}\n\treturn other\n}\n"),
+			[]string{"core-accessor", "core-accessor"}},
 		{"Decide with a sealed Command passes", plantedDirs(t, "internal/assistant/inbox/item"), []string{}},
 		{"another package's interface as a parameter", merged(fleet, core("import \"github.com/nwverse/persona/server/internal/agentref\"\n\n"+
 			"// Tag is a tag. The zero Tag is none.\ntype Tag struct{ tag uint8 }\n\n"+

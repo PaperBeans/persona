@@ -289,7 +289,9 @@ its parameters. The exceptions are `ID()` (the package's own `<X>ID` type, or a 
 aggregates and stores refer to it by), `Wire()`, `Build()` on a builder (an outcome of the package's type), a builder
 stage's next stage and `Accept`. A computation that yields another type is a domain service, a package-level function
 taking core values, never a method. No exported function or method but `ID` and `Wire` hands a field out as it is: a
-body that is only `return n.title` is a getter whatever it is named, a `NewX` or a domain service included. Receivers
+body that returns an input's field — directly (`return n.title`), through a local variable or named return, on every
+branch of an `if`/`switch`, through a type conversion or `Clone`, or through a same-package forwarding helper — is a
+getter whatever it is named, a `NewX` or a domain service included. Receivers
 are values, and a method writes no slice or map it shares with the receiver: it clones first. Ask ahead of an action
 with a `CanX` beside `X`. A change that removes a getter adds, in the same change, the behaviour that answers the
 caller's question.
@@ -752,7 +754,7 @@ stated above; #15088 lists the ones known.
 | `core-primitive-signature` | primitives, a kit type's argument, a name of the package's own and a computing standard-library named primitive type included, only as `ParseX` parameters, `bool` results and `Wire`'s result | the package |
 | `core-collection` | slices and maps in exported signatures, a kit type's argument, a name of the package's own and a computing standard-library named slice type (`sort.StringSlice`, `bytes.Buffer`, …) included, only as `NewX` and `RestoreX` parameters | the package |
 | `core-interface-param` | no func or interface parameter, a func type of the package's own included, but the package's own visitors and sealed interfaces | the package |
-| `core-accessor` | in a core, every exported method returns nothing, a bool, its receiver's type or an outcome of it, and no exported function or method but `ID` and `Wire` has a body that is one `return` of its inputs' fields. On an exported seam struct, an exported method whose body is one `return` cannot return a field declared on its receiver directly | the package |
+| `core-accessor` | in a core, every exported method returns nothing, a bool, its receiver's type or an outcome of it, and no exported function or method but `ID` and `Wire` has a body whose returns only hand out its inputs' fields (directly, via local variables or named returns, across `if`/`switch` branches, through type conversions or `Clone`, or through same-package forwarding helpers). On an exported seam struct, an exported method cannot hand out a field declared on its receiver in the same ways | the package |
 | `core-pointer-receiver` | no pointer receivers | the package |
 | `core-receiver-write` | no write through a receiver's slice or map | the package |
 | `core-codec-method` | no codec method | the package |

@@ -27,12 +27,12 @@ var kitAPI = map[string][]string{
 	"internal/domainkit/outcome":        {"core-fail-family"},
 	"internal/domainkit/outcome.Of.Ok":  {"core-pointer-receiver"},
 	"internal/domainkit/outcome.Of.Err": {"core-pointer-receiver", "core-any"},
-	"internal/domainkit/outcome.Unpack": {"core-constructor"},
+	"internal/domainkit/outcome.Unpack": {"core-constructor", "core-accessor"},
 	"internal/domainkit/outcome.Fold":   {"core-interface-param", "core-constructor"},
 	"internal/domainkit/outcome.Widen":  {"core-constructor"},
 	"internal/domainkit/outcome.Then":   {"core-interface-param", "core-constructor"},
 	"internal/domainkit/outcome.Map":    {"core-interface-param", "core-constructor"},
-	"internal/domainkit/outcome.Must":   {"core-primitive-signature", "core-constructor"},
+	"internal/domainkit/outcome.Must":   {"core-primitive-signature", "core-constructor", "core-accessor"},
 	// opt: absence for a value of any type, so a presence flag beside it, made by Some and None and read through
 	// callbacks.
 	"internal/domainkit/opt.Some":         {"core-constructor"},
@@ -604,62 +604,30 @@ func (c *coreChecks) accessorOK(fd *funcDecl) bool {
 	return false
 }
 
-// fieldReturn is core-accessor on an exported function or method whose whole body returns state as it is: a field of
-// a parameter or of the receiver (`return n.title`), whatever the function is named. ID and Wire are the exceptions;
-// a constructor or a domain service that only hands a field out is a getter all the same.
+// fieldReturn is core-accessor on an exported function or method whose body hands state out as it is: a field of a
+// parameter or of the receiver, whether returned directly (`return n.title`), through a local variable or named return,
+// across every branch of an if/switch, through a type conversion or Clone, or through a same-package forwarding helper.
+// ID and Wire are the exceptions; a constructor or a domain service that only hands a field out is a getter all the same.
 func (c *coreChecks) fieldReturn(fd *funcDecl) {
 	decl := fd.decl
 	if n := decl.Name.Name; n == "ID" || n == "Wire" {
-		return
-	}
-	results := soleReturn(decl)
-	if len(results) == 0 {
 		return
 	}
 	inputs := map[string]bool{}
 	if r := receiverIdent(decl); r != "" {
 		inputs[r] = true
 	}
-	for _, fl := range decl.Type.Params.List {
-		for _, n := range fl.Names {
-			inputs[n.Name] = true
+	if decl.Type.Params != nil {
+		for _, fl := range decl.Type.Params.List {
+			for _, n := range fl.Names {
+				inputs[n.Name] = true
+			}
 		}
 	}
-	for _, r := range results {
-		if !fieldOf(r, inputs) {
-			return
-		}
-	}
-	c.at(fd.file, decl.Name, "core-accessor", fd.name()+"() hands state out, returning "+exprString(results[0]))
-}
-
-// soleReturn gives the returned expressions when the body consists of one return.
-func soleReturn(decl *ast.FuncDecl) []ast.Expr {
-	if decl.Body != nil && len(decl.Body.List) == 1 {
-		if ret, ok := decl.Body.List[0].(*ast.ReturnStmt); ok {
-			return ret.Results
-		}
-	}
-	return nil
-}
-
-// fieldOf says whether e is a field reached from one of inputs (n.title, b.noteBuilder.title), parentheses and
-// dereferences aside.
-func fieldOf(e ast.Expr, inputs map[string]bool) bool {
-	sel := false
-	for {
-		switch x := e.(type) {
-		case *ast.ParenExpr:
-			e = x.X
-		case *ast.StarExpr:
-			e = x.X
-		case *ast.SelectorExpr:
-			e, sel = x.X, true
-		case *ast.Ident:
-			return sel && inputs[x.Name]
-		default:
-			return false
-		}
+	if rep := bodyFieldReturn(decl.Body, namedResultIdents(decl), true, func(e ast.Expr, env map[string]ast.Expr) ast.Expr {
+		return c.fieldExprCore(fd.file, e, inputs, env, 0)
+	}); rep != nil {
+		c.at(fd.file, decl.Name, "core-accessor", fd.name()+"() hands state out, returning "+exprString(rep))
 	}
 }
 
@@ -1580,31 +1548,17 @@ func (c *coreChecks) seamRules() {
 	}
 }
 
-// seamGetter reports a direct return of a declared receiver field. A selector can also name a method.
+// seamGetter reports an exported seam method whose body hands out a declared receiver field (directly, via a local
+// variable, named return, branches, conversion/Clone, or an unexported helper method on the same receiver).
 func (c *coreChecks) seamGetter(types seamTypes, fd *funcDecl) {
 	recv := receiverIdent(fd.decl)
-	for _, result := range soleReturn(fd.decl) {
-		sel, ok := ast.Unparen(result).(*ast.SelectorExpr)
-		if !ok {
-			continue
-		}
-		root := ast.Unparen(sel.X)
-		switch ptr := root.(type) {
-		case *ast.StarExpr:
-			root = ast.Unparen(ptr.X)
-		case *ast.UnaryExpr:
-			if ptr.Op == token.AND {
-				root = ast.Unparen(ptr.X)
-			}
-		}
-		id, ok := root.(*ast.Ident)
-		if !ok || id.Name != recv {
-			continue
-		}
-		if types.hasField(fd.recv, fd.file, sel.Sel.Name, false, nil) {
-			c.at(fd.file, fd.decl.Name, "core-accessor", fd.name()+"() hands state out, returning "+exprString(result))
-			return
-		}
+	if recv == "" {
+		return
+	}
+	if rep := bodyFieldReturn(fd.decl.Body, namedResultIdents(fd.decl), false, func(e ast.Expr, env map[string]ast.Expr) ast.Expr {
+		return c.fieldExprSeam(types, fd, recv, e, env, 0)
+	}); rep != nil {
+		c.at(fd.file, fd.decl.Name, "core-accessor", fd.name()+"() hands state out, returning "+exprString(rep))
 	}
 }
 
