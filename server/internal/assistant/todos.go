@@ -2380,6 +2380,9 @@ func (s *Service) failTodoIf(ctx context.Context, id, reason string, keep func(T
 // began; false when the user got there first (done it, reopened it), it is gone, or it is a concern (never closed on
 // its own, concerns.go).
 func (s *Service) autoDoneTodo(ctx context.Context, id, reason string, work time.Time, runs ...*db.TodoRun) (bool, error) {
+	if err := s.outboundCompletionError(ctx, id); err != nil {
+		return false, err
+	}
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return false, err
 	}
@@ -2612,7 +2615,9 @@ var (
 // context block (<persona-context>, as older ones were, #3182).
 func cleanPromptTitle(prompt string) string {
 	s := strings.TrimSpace(prompt)
-	if contextLeadRe.MatchString(s) {
+	if _, end := compat.FindLeadingContextBlocks(s); end > 0 {
+		s = s[end:]
+	} else if contextLeadRe.MatchString(s) {
 		if loc := contextCloseRe.FindStringIndex(s); loc != nil {
 			s = s[loc[1]:]
 		} else if endTagIdx := strings.Index(s, ">"); endTagIdx != -1 {
@@ -2623,7 +2628,7 @@ func cleanPromptTitle(prompt string) string {
 	}
 	for _, line := range strings.Split(s, "\n") {
 		trimmed := strings.TrimSpace(line)
-		if trimmed != "" && !contextOpenRe.MatchString(trimmed) {
+		if trimmed != "" && !contextLeadRe.MatchString(trimmed) {
 			return trimmed
 		}
 	}

@@ -115,6 +115,8 @@ interface AssistantState extends AgentAutoNamingState, CacheKeepaliveState {
   supervision_triage?: boolean;
   /** Three-tier PR/Issue delivery closeout gate (#12034): "off", "merged" (default), or "live"; unset from a hub before it. */
   delivery_gate?: string;
+  /** Task orchestration policy: "guided" (default) or "model_led"; unset from a hub before it. */
+  orchestration_policy?: string;
   /** Days a closed session stays listed before it archives itself (#3618, docs/assistant/todos.md "Closed sessions
    *  archive themselves"): 0 is never, at most 3650; unset from a hub before it. */
   archive_closed_days?: number;
@@ -154,6 +156,8 @@ const STANDING_MEMORY_BYTES = [4096, 8192, 16384] as const;
 const MEETING_ROLES = ["off", "listener", "participant"] as const;
 /** `delivery_gate`'s values, in the picker's order. */
 const DELIVERY_GATES = ["off", "merged", "live"] as const;
+/** `orchestration_policy`'s values, in the picker's order. */
+const ORCHESTRATION_POLICIES = ["guided", "model_led"] as const;
 /** `auto_supervision_mode`'s values, in the picker's order; a hub that has only the older switch offers the first and last. */
 const SUPERVISION_MODES = ["all", "outcomes", "off"] as const;
 const LEGACY_SUPERVISION_MODES = ["all", "off"] as const;
@@ -269,6 +273,18 @@ function AssistantSettingsForManager({ manager, owner, bare }: { manager: string
     } catch (e) {
       toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
     } finally { setDeliveryBusy(false); }
+  };
+
+  const [orchestrationBusy, setOrchestrationBusy] = useState(false);
+  const setOrchestrationPolicy = async (policy: string) => {
+    setOrchestrationBusy(true);
+    try {
+      const r = await scopedApi<AssistantState>("/assistant", { method: "PUT", json: { orchestration_policy: policy } });
+      if (r.manager !== manager || r.orchestration_policy !== policy) throw new Error(t("settings-assistantsettings.orchestration_policy_unconfirmed"));
+      setInfo((i) => i ? { ...i, orchestration_policy: r.orchestration_policy } : i);
+    } catch (e) {
+      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+    } finally { setOrchestrationBusy(false); }
   };
 
   const [supervisionBusy, setSupervisionBusy] = useState(false);
@@ -703,7 +719,7 @@ function AssistantSettingsForManager({ manager, owner, bare }: { manager: string
       )}
 
       {/* Who follows up the main chat's tasks (#5082), delivery closeout gate (#12034), following up agents, their tasks' new messages, stopping idle ones and tidying closed ones (#3617, #4293, #4754, #3618): each row only from a hub that has its setting */}
-      {(supportsAgentAutoNaming(info) || typeof info?.main_supervises_own_tasks === "boolean" || typeof info?.delivery_gate === "string" || typeof info?.agent_tasks === "boolean" || typeof info?.close_ended_terminals === "boolean" || typeof info?.inbox_signals === "boolean" || supervisionMode !== undefined || typeof info?.supervision_triage === "boolean" || typeof info?.inbox_todo_forward === "boolean" || typeof info?.idle_close_hours === "number" || typeof info?.archive_closed_days === "number") && info && (
+      {(supportsAgentAutoNaming(info) || typeof info?.main_supervises_own_tasks === "boolean" || typeof info?.delivery_gate === "string" || typeof info?.orchestration_policy === "string" || typeof info?.agent_tasks === "boolean" || typeof info?.close_ended_terminals === "boolean" || typeof info?.inbox_signals === "boolean" || supervisionMode !== undefined || typeof info?.supervision_triage === "boolean" || typeof info?.inbox_todo_forward === "boolean" || typeof info?.idle_close_hours === "number" || typeof info?.archive_closed_days === "number") && info && (
         <Group anchor="agents" title={t("settings-assistantsettings.agents_title")}>
           {supportsAgentAutoNaming(info) && <AgentAutoNaming info={info} manager={manager} owner={owner}
             onSaved={(patch) => setInfo((current) => current ? { ...current, ...patch } : current)} />}
@@ -736,6 +752,17 @@ function AssistantSettingsForManager({ manager, owner, bare }: { manager: string
                 onChange={(e) => void setDeliveryGate(e.target.value)}>
                 {!(DELIVERY_GATES as readonly string[]).includes(info.delivery_gate) && <option value={info.delivery_gate} disabled>{info.delivery_gate}</option>}
                 {DELIVERY_GATES.map((gate) => <option key={gate} value={gate}>{t(`settings-assistantsettings.delivery_gate_${gate}`)}</option>)}
+              </select>
+            </Row>
+          )}
+          {typeof info.orchestration_policy === "string" && (
+            <Row label={t("settings-assistantsettings.orchestration_policy")} hint={t("settings-assistantsettings.orchestration_policy_hint")} wrapHint stackOnNarrow anchor="orchestration-policy">
+              <select aria-label={t("settings-assistantsettings.orchestration_policy")} value={info.orchestration_policy}
+                disabled={info.manager !== manager || orchestrationBusy}
+                className="min-w-0 max-w-full rounded-control bg-field px-3 py-2 text-meta text-ink shadow-inset-field pointer-coarse:min-h-11"
+                onChange={(e) => void setOrchestrationPolicy(e.target.value)}>
+                {!(ORCHESTRATION_POLICIES as readonly string[]).includes(info.orchestration_policy) && <option value={info.orchestration_policy} disabled>{info.orchestration_policy}</option>}
+                {ORCHESTRATION_POLICIES.map((policy) => <option key={policy} value={policy}>{t(`settings-assistantsettings.orchestration_policy_${policy}`)}</option>)}
               </select>
             </Row>
           )}

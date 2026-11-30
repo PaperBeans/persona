@@ -687,6 +687,10 @@ reviewing or done) in `report_to_supervisor`. A `wait_state` implies waiting and
 dependency or date), a `wait_target` with a reference and optional kind and summary, a reason and an optional RFC 3339
 deadline. A new phase outside waiting clears the wait. A typed work contract can start tracking phase from the kind
 of its first report. The existing stage ledger keeps these optional fields in both to-do modes and across restarts.
+An external wait that explicitly asks the task's supervisor to act becomes an immediate blocked report. The task
+stays actionable for the supervisor. An external wait without a watched source or an explicit deadline is due for
+recheck two hours after the report. Once the Agent stops and the wait is parked, the usual parked reminder goes to
+the supervisor at expiry. The reminder asks for a recheck and carries no claim that the external work finished.
 
 For a structured task, an explicit `delivery_pr` uses a saved delivery link or the Agent's verified checkout.
 The hub uses the linked PR's draft, review and check status, and the running build's commit, to update the phase and
@@ -712,6 +716,7 @@ completion mode and saved delivery evidence.
 - **Post-closure PR follow-up** (#12371, `assistant/pr_followup.go`, table `todo_pr_followups`): acceptance subscribes to the task's own delivery PRs (`pr_url` and the stage-tracked `prs`) and skips PRs already known to be merged. The deploy pass (`sweepPRFollowups`, on the same pass as `sweepPRStatuses`) removes a subscription when the PR merges or closes. It saves a terminal notice only when an earlier follow-up poll saw the PR open or the forge dates the event after task closure. A new **merge conflict** or **changes-requested review on the current head** saves one notice per head (`notified_conflict_head` and `notified_review_head`). Follow-ups are carried into the original supervisor conversation (`supervision.supervisor`, falling back to `origin`) on its next turn without waking it. The task stays closed. When GitHub is not connected or the PR's host has no code host that can read review status, the subscription persists `watch_status = "host_not_connected"` (with `watch_reason` `"host_not_connected"` or `"unsupported_host"` and `watch_updated_at`) without updating `last_observed_at` or sending spam notices, surfaces honestly as unwatched in the daily briefing (`brief_body.pr_followups`), and returns automatically to `"active"` watching once a later sweep polls the PR successfully. Transient network/forge errors leave the stored watch status unchanged for retry. Actively watched non-terminal subscriptions silent for more than 24 hours also surface in `brief_body.pr_followups`.
 - **Acceptance requires a settled result and accounted-for scope** (#12026, #13169, #17084). The hub checks the review and the Agent's last reply for an unfinished closeout, an owner-only blocker, or an inconclusive result. Structured uncovered scope needs evidence, a linked follow-up or an owner decision. An outstanding Closeout `Waiting` line or an actionable `Missing` line prompts the supervisor to record its exact text in `deferred_scope` with a linked follow-up, match it to a reviewed finding, or use `needs_user`. These checks apply when requesting owner verification with `user_check`. An explicit `outcome: cannot` can close without a Closeout follow-up disposition.
 - **An accepted review must account for reported deferred scope** (#13168): when work from the original brief is held for a later decision or hand-off, report it in `deferred_scope` even if all `done_when` checks pass. Use `needs_user` for a decision or identify an open related to-do with `follow_up_todo_id`, including when the owner will verify the finished work. A same-task decide card is kept open until answered.
+- **Orchestration policy (`assistant.orchestration_policy`)**: defaults to `guided` (unchanged prompts and ceremony checks). Opting into `model_led` keeps all hard guardrails (`owner_step`, `scopeRisk`, `ConfirmOutbound`, single-supervisor ownership, `ownerOnlyStop`, explicit `delivery_gate`, `maxTotalReworkRounds = 10`, admission limits, and phone confirmation for setting changes) while relaxing non-safety ceremony refusals (`done_when` 1:1 repetition, missing `done_when`/`goal`/`continues_why`, default `role: "worker"` for non-task-leaders, 2-round stalled `rework_kind` cap, repository-link duplicate refusals, `deferred_scope` without `follow_up_todo_id`, optional decision/resume copy, `otherWork` title mismatch, and low re-park/scope thresholds) into advisories, appending ready unstarted backlog and active capacity on `task_review(accepted/cancelled)` and `todo_complete`, and injecting a bounded (<=800-rune) read-only `<persona-work-queue>` block into scheduled rounds.
 - **Owner instructions after dispatch** (#15406, #18464). The hub keeps the latest authenticated owner instruction and assignment per linked Agent session. `todo_get` shows eligible supervisors the `unconfirmed_owner_instructions` count for the open task. Accepted reviews record that count for audit. A later assignment covers the instruction, and the supervisor checks any revised criteria. The supervisor can accept with incomplete evidence or request the owner's explicit verification with `user_check`.
 - A supervisor can change the estimate without reopening the scope. With `expect_minutes` and no `done_when`, the change and reason belong to the scheduling history. They grant no authority to do additional work. The review clock moves and a pending continuation keeps its Start action. For a change to the work as well, supply the effective criteria. Read `scope_revision` with `todo_get` before explicitly binding a continuation to a revision.
 - **`task_scope` cannot extend a card-less review wait** (#12648, `assistant/task_scope_guard.go`): when a finished task has sat in `pending_review` past the settle window with no card the owner can answer — no open acceptance/conclusion ask, no pending worker interaction and no worker still working — an estimate extension or any other scope change is refused before the brief is written. The hub cannot tell an owner wait from a review the supervisor is merely late on, so the refusal states only that (minutes waited, no owner card) and names the whole review vocabulary: `accepted`/`rework`/`cancelled` when no owner input is needed, `needs_user` or `accepted`+`user_check` when the owner truly must act. It only fires after the same ten-minute settle the watch uses, so a card on its way is not mistaken for a silent wait; a going-on task, one inside the settle window, and a parked task (its own owner-action admission) are unaffected.
@@ -907,6 +912,90 @@ A restarted Manager reuses that identity and checks the recipient's transcript f
 sending again. A definite refusal spends no attempt. A confirmed or unconfirmed send counts once, with two
 attempts and a one-hour cooldown per session. Supervisor reports use the durable to-do Outbox. Resume instructions
 ask the Agent to verify the current workspace and delivery state before repeating work or any external action.
+
+## Outward follow-up promises
+
+For people who ask Persona to reply on their behalf, a promise to return with an
+update is work to follow up, not an external dependency to park (#9754).
+
+- Successful bot topic answers, source-group reports, task-topic updates, and
+  Inbox source replies record recognized promises. Inbox replies include GitHub
+  connector comments, confirmed drafts, and confirmed handoff replies. The
+  associated open to-do gets the exact sent wording, original topic link, and
+  deadline in its notes. A promise with no open task gets a supervised follow-up
+  to-do. The ledger is an assistant-owned Postgres setting, not a JSON file.
+- Detection is deterministic and deliberately narrow: common first-person English
+  promises to share results later, and literal Chinese follow-up phrases used in
+  sent messages. Quoted lines, fenced examples, and ordinary result messages do
+  not introduce a promise. There is no extra model call or model-specific behavior.
+  Other send tools can explicitly record their actual receipt through
+  `todo_update.outward_reply`: original HTTPS topic, sent-message permalink,
+  exact text, and provider send time. Optional `promise` handles other wording;
+  `due_at` states an exact deadline. This records an already-sent message and never
+  sends one. An explicit receipt is the sender's attestation, not independent
+  verification by the provider. Its sent-message permalink must resolve to the
+  same topic: a GitHub issue/PR, a Feishu/Lark thread, or a generic HTTPS URL
+  differing only in its fragment. Unrecognized permalink relationships are
+  rejected rather than guessed. An uncertain send is not such a receipt.
+- The default deadline is 24 hours after successful sending. Recognized message
+  times are RFC3339 timestamps, numeric English/Chinese minute/hour/day durations,
+  and today/tomorrow with `HH:MM` in the owner's time zone. An explicit receipt's
+  `due_at` wins. Unsupported natural-language dates use the default; the sender
+  can supply their resolved deadline explicitly.
+- A later **successfully sent** update in the same topic fulfills earlier
+  promises there only when its preparation time is strictly after the promise's
+  successful send, including after a manager restart. An update prepared at or
+  before that send cannot fulfill the promise just because delivery finishes
+  later. An unknown preparation time cannot prove eligibility. Explicit provider
+  receipts retain their provided send time for this ordering.
+  A retry of the same delivery, an incoming reply, another topic, or a
+  failed/unconfirmed send does not.
+  Automatic bot status or delivery-error notes never create or fulfill promises;
+  a missing-pieces warning is not a successfully delivered answer. Real bot
+  answers, including their plain-text fallback, keep their normal receipt path.
+  GitHub comment fragments do not change the topic. A task's separate Lark work
+  topic is never substituted for its actual outward source. Newly captured
+  Feishu source requests retain their original thread id. Migrated Inbox chat
+  replies and old source reports resolve a native source chat/message with one
+  readback, bounded to two seconds. Only that exact, non-deleted source message
+  in that chat can supply the shared bot thread identity; a forwarded inner
+  message cannot. Their internal item/task URL remains the display link.
+  Unreadable or opaque sources keep an exact source-message identity (shared
+  with a report to that message), with secondary legacy accounts isolated.
+  Unthreaded legacy chats without a message anchor use their account-scoped
+  `migratedThread`, not the transient Inbox item ID. A topic without an anchor
+  stays item-scoped rather than conflating all topics in a group. No name-based
+  mapping or extra retry is attempted; unavailable source identity cannot prove
+  cross-topic fulfillment. A sender can record a verified topic explicitly.
+- At expiry the task's existing supervisor gets a source-linked blocked-work
+  signal. After another 24 hours, the task enters the existing Needs you decision
+  flow, with options to prepare an update for approval or keep waiting. Nothing is
+  sent externally by either deadline. Fulfillment updates the task's readable
+  record, retires its matching owner decision, restores the prior supervision
+  state, and invalidates queued reminders. Unrelated decisions stay in place.
+- Automatic completion and supervisor acceptance cannot retire an outstanding
+  sent promise or a follow-up waiting for source readback. Explicit owner completion/cancellation remains authoritative;
+  fulfillment never means that all the original task's work is accepted.
+
+Delivery and recording are separate. Source validation and local duplicate checks
+precede a relevant send's intent; a failed intent write prevents the provider
+attempt. A locally repeated reply neither prepares nor confirms another receipt.
+Only provider readback of that exact send is an older delivery; a fresh provider
+delivery keeps its actual send time. Confirmed-delivery bookkeeping is retried
+without sending again, retaining its original timestamp and deadline until the
+receipt, task notes, supervision, and task association are durable. After a
+restart, a provider's `Already` readback never fulfills another promise, whether
+its intent was saved earlier or first created by that call. Without a known
+delivery timestamp, intent time is only a conservative recording bound, not
+evidence that a fresh update was sent. A definitive refusal clears the intent
+for that attempt. A send that might have landed stays unresolved. Without a
+saved receipt for that send, after 24 hours it becomes a
+source-readback task and supervisor signal. This is not another outbox and never
+blindly retries a potentially delivered message.
+
+The existing supervisor watch checks these deadlines (normally every 30 seconds);
+there is no user-created recurring patrol or extra scheduling setup. These
+obligations are the opposite direction from #9601's named-person reply waits.
 
 ## Decision records
 
