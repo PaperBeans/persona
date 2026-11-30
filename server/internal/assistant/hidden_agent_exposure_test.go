@@ -206,6 +206,10 @@ func (*visibilityTodoReadFailure) ListTodos(context.Context) ([]db.TodoRow, erro
 	return nil, errors.New("task inventory unavailable")
 }
 
+// setStore binds the to-do state machine on a store that has UseTodoState (#18538). This one stands for a database
+// that cannot be read and embeds no *db.DB to bind it on.
+func (*visibilityTodoReadFailure) UseTodoState(db.TodoStateMachine) {}
+
 func TestHiddenDirectoryKeepsUnknownSupervisionVisible(t *testing.T) {
 	ft := newFleetTest(t)
 	ft.s.setStore(func() Store { return &visibilityTodoReadFailure{} })

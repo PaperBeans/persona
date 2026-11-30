@@ -1321,7 +1321,11 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		return
 	}
 	if err := s.queuePlanTodo(ctx, &t); err != nil {
-		if t.Queue != nil && errors.Is(err, db.ErrTodoRunChanged) {
+		// A claimed gateway start is not swept again, so its entry has to go here once the store says the to-do no
+		// longer waits for this start: another manager on the same database closed it or linked its Agent. The
+		// refusal above comes before the start's own check (checkClaimedGatewayStart in startTaskAgent), and a
+		// conflict alone can also be a write that raced this one, so the durable check decides.
+		if t.Queue != nil && (errors.Is(err, db.ErrTodoRunChanged) || errors.Is(s.checkClaimedGatewayStart(ctx, t), errGatewayTaskHandled)) {
 			s.replaceTaskQueue(ctx, t, nil, queueCAS)
 		}
 		s.logf("task %s: dispatch round: %v", t.TodoID, err)

@@ -959,23 +959,24 @@ func TestAutoDoneThenRetitleKeepsTheNewTitle(t *testing.T) {
 	}
 }
 
-// A failed start recorded after the judgment's close: memory keeps its start error, as the store has it.
-func TestAutoDoneThenFailKeepsTheStartError(t *testing.T) {
+// A failed start that arrives after the judgment's close is refused: a completed to-do does not fail (#18538). The
+// store keeps the close without a start error, and memory agrees with it.
+func TestAutoDoneThenFailKeepsTheClose(t *testing.T) {
 	database := todoTestDB(t)
 	st := &pausingAutoDoneStore{DB: database, stored: make(chan struct{}), release: make(chan struct{})}
 	e := newTodoEnv(t, st)
 	todo := e.create("修")
 	var failErr error
 	raceAutoDone(t, e, st, todo.ID, func() { failErr = e.s.failTodo(context.Background(), todo.ID, "agent did not start") })
-	if failErr != nil {
-		t.Fatal(failErr)
+	if !errors.Is(failErr, db.ErrTodoCompleted) {
+		t.Fatalf("failTodo after the close = %v, want %v", failErr, db.ErrTodoCompleted)
 	}
 	rows, err := database.ListTodos(context.Background())
-	if err != nil || len(rows) != 1 || rows[0].StartError != "agent did not start" {
+	if err != nil || len(rows) != 1 || rows[0].DoneAt == nil || rows[0].StartError != "" {
 		t.Fatalf("store = %+v %v", rows, err)
 	}
-	if got := e.get(todo.ID); got.StartError != "agent did not start" {
-		t.Fatalf("memory start error %q; want the store's %q", got.StartError, rows[0].StartError)
+	if got := e.get(todo.ID); got.DoneAt == nil || got.StartError != "" {
+		t.Fatalf("memory done %v, start error %q; want the store's close and no start error", got.DoneAt != nil, got.StartError)
 	}
 }
 

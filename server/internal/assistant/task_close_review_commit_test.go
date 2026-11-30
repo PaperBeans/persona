@@ -60,8 +60,12 @@ func TestTaskReviewLateOwnerActivityCommitsNothing(t *testing.T) {
 					if reviewer == "no ledger" && boundary == "ledger" {
 						continue
 					}
-					if reviewer == "conversation" && verdict == reviewCancelled && activity == "view" {
-						continue // an open page alone does not hold this cancellation (TestMainConversationCancelIgnoresAnOpenPage)
+					if reviewer != "leader" && verdict == reviewCancelled && activity == "view" {
+						// An open page alone does not hold a cancellation by the conversation that reviews the task
+						// (TestMainConversationCancelIgnoresAnOpenPage). That goes for a to-do without a ledger too: its
+						// first check always made the exemption, and its write boundary carries it since #18538
+						// (TestMainConversationCancelOfALedgerlessTodoIgnoresAnOpenPage).
+						continue
 					}
 					t.Run(strings.Join([]string{reviewer, verdict, activity, boundary}, "/"), func(t *testing.T) {
 						ctx := context.Background()
