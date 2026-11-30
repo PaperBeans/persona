@@ -600,6 +600,14 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
                   purpose={sub}
                   onPurpose={(id) => pick("models", id, undefined, id ? undefined : { view: "uses" })}
                   onProviders={() => pick("models", null, "providers")}
+                  onJump={(target) => {
+                    if (target === "providers") pick("models", null, "providers");
+                    else if (target.startsWith("purpose:")) pick("models", target.slice("purpose:".length), undefined);
+                    else if (target.startsWith("agent:")) {
+                      const agent = target.slice("agent:".length);
+                      if ((AGENT_KINDS as readonly string[]).includes(agent)) pick("agents", null, agent as AgentTab);
+                    }
+                  }}
                 />
               </>}
               {tab === "agents" && <>

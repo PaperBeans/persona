@@ -84,7 +84,13 @@ type assistantProc struct {
 	cmd        *exec.Cmd
 	stdin      io.WriteCloser
 	exited     chan struct{}
-	born       time.Time
+	// reaped is set as soon as Wait returns, before the process group is swept and exited closes: the system may give
+	// its pid to another process from then on, so it no longer names this conversation (attributable).
+	reaped atomic.Bool
+	// pidStart is procStartMark of its pid when it started ("" where the system does not tell): a pid whose mark has
+	// changed since belongs to another process (localAssistantRoots).
+	pidStart string
+	born     time.Time
 	// personaMCPOnly is fixed at a Claude or Codex process start. A warm spare must still match
 	// the hub's current capability before it becomes a new conversation.
 	personaMCPOnly bool
@@ -251,6 +257,46 @@ func (p *assistantProc) alive() bool {
 	default:
 		return true
 	}
+}
+
+// attributable: the process still runs as this conversation, so its pid may name it. Not once Wait has returned
+// (reaped), even while its group is still being swept and exited is still open.
+func (p *assistantProc) attributable() bool { return !p.reaped.Load() && p.alive() }
+
+// assistantPIDStart is procStartMark of cmd's process ("" without one).
+func assistantPIDStart(cmd *exec.Cmd) string {
+	if cmd == nil || cmd.Process == nil {
+		return ""
+	}
+	return procStartMark(cmd.Process.Pid)
+}
+
+// detachReaped takes a process whose Wait has returned out of its owner's tables (procs, akeys, spare) at once,
+// before its group is swept: from here on its pid can be another process's, and a table still holding it would let
+// that process speak as the conversation (localAssistantRoots). It returns the owner it was taken from, whether it was
+// that owner's spare, and the turn recovery its exit finishes (ownsRecovery decides, with the owner's mu held, whether
+// the current recovery is this exit's; nil: none).
+func (n *Node) detachReaped(p *assistantProc, id, key string, ownsRecovery func() bool) (owner *Node, wasSpare bool, recovery *assistantTurnRecovery) {
+	p.reaped.Store(true)
+	if n.keeper != nil {
+		n.keeper.forget(p) // exited between two connections
+	}
+	owner = p.ownerOr(n)
+	owner.mu.Lock()
+	defer owner.mu.Unlock()
+	if key != "" && owner.akeys[key] == p {
+		delete(owner.akeys, key)
+	}
+	if wasSpare = owner.spare == p; wasSpare {
+		owner.spare = nil
+	}
+	if id != "" && owner.procs[id] == p {
+		delete(owner.procs, id)
+		if ownsRecovery == nil || ownsRecovery() {
+			recovery = owner.recoveries[id]
+		}
+	}
+	return owner, wasSpare, recovery
 }
 
 // isAssistantSession tells assistant conversations (headless) apart from herdr sessions.
@@ -753,13 +799,20 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		if origin == originInbox {
 			// External runtimes do not yet attest the origin on their first callback. Refuse rather than leave an
 			// unguarded startup window; built-in Claude and Codex carry it in their process and session state.
-			return "", errors.New("inbox handling requires a built-in Claude or Codex launcher")
+			return "", refusal(
+				proto.CodeLauncherIncompatible,
+				i18n.T(i18n.From(ctx), "rpc-errors.inbox_launcher_unsupported"),
+				map[string]any{"retryable": false, "reason": "inbox_launcher_unsupported"},
+			)
 		}
 		if startTier != "" {
 			return "", serviceTierRefusal(ctx, "assistant_service_tier_unsupported")
 		}
 		if execution.ConfigDir != "" {
 			return "", errors.New(assistantwire.ConfigDirClaudeOnly)
+		}
+		if !execution.Orchestrator.Empty() && (onRuntime == nil || onRuntime.agent() != agyAgent) {
+			return "", errors.New("orchestrator settings require an Antigravity runtime")
 		}
 		if id != "" && (onRuntime == nil || !runs) && !(runs && launcher == "") { // another kind of agent than its own
 			return "", errors.New("换到另一种 Agent 需要新建对话")
@@ -773,8 +826,12 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		if eff == "" {
 			eff = execution.Effort
 		}
+		ctx = withRuntimeOrchestrator(ctx, execution.Orchestrator)
 		superviseRoundFrom(ctx).set(roundKept, roundWhyUnsupported) // a runtime keeps its own context (assistant_round.go)
 		return n.assistantSendRuntime(ctx, onRuntime, id, cwd, rl, text, images, mode, execution.Public, execution.Strict, callerModeExplicit, selected, previousStopAt, execution.Model, eff, policy)
+	}
+	if !execution.Orchestrator.Empty() {
+		return "", errors.New("orchestrator settings require an Antigravity runtime")
 	}
 	if len(options) == 0 || (execution.Fingerprint == "" && execution.Model == "") {
 		if launcher == "" || launcher == st.Launcher {
@@ -1959,12 +2016,21 @@ func (p *assistantProc) effortNeedsRestartLocked(effort string) bool {
 // rememberTasks keeps a conversation's running background tasks in the session state (the hub's Postgres), so a
 // node restart — which kills them with their process — can tell the conversation what it lost (recoverAssistantTasks).
 func (n *Node) rememberTasks(id string, tasks []string) {
-	st, ok := n.state.get(id)
-	if !ok || slices.Equal(st.Tasks, tasks) || (len(st.Tasks) == 0 && len(tasks) == 0) {
-		return
-	}
-	st.Tasks = tasks
-	n.state.put(id, st)
+	n.mu.Lock()
+	process := n.procs[id]
+	n.mu.Unlock()
+	n.state.update(id, func(st *sessionState) bool {
+		cwd, launcher := st.Cwd, st.Launcher
+		if process != nil {
+			st.Cwd = cmp.Or(st.Cwd, process.cwd)
+			st.Launcher = cmp.Or(st.Launcher, process.launcher)
+		}
+		if slices.Equal(st.Tasks, tasks) && st.Cwd == cwd && st.Launcher == launcher {
+			return false
+		}
+		st.Tasks = tasks
+		return true
+	})
 }
 
 // recoverAssistantTasks runs once the session state is loaded: conversations whose background tasks or monitors

@@ -30946,7 +30946,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已切换到「%@」"
+            "value": "已应用「%@」"
           }
         },
         "ja": {
@@ -31163,7 +31163,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "应用档位"
+            "value": "应用方案"
           }
         },
         "ja": {
@@ -42581,13 +42581,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Capture current into %@ first"
+            "value": "Save current adjustments into %@ first"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "先捕获当前配置到「%@」并切换"
+            "value": "先保存当前调整到「%@」并应用"
           }
         },
         "ja": {
@@ -42603,13 +42603,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Captured current into %1$@ and applied %2$@"
+            "value": "Saved current settings into %1$@ and applied %2$@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已将当前配置捕获到「%1$@」并切换到「%2$@」"
+            "value": "已将当前配置保存到「%1$@」并应用「%2$@」"
           }
         },
         "ja": {
@@ -64884,7 +64884,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前配置已偏离此使用中的档位。可从当前配置更新此档位以保留改动，或再次应用以恢复。"
+            "value": "当前配置相对此启用方案有调整。可将当前调整保存到此方案，或重新应用此方案以还原。"
           }
         },
         "ja": {
@@ -75867,7 +75867,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "启用的用途会在切换档位时写入；未启用的保持不变。"
+            "value": "启用的用途会在切换方案时写入；未启用的保持不变。"
           }
         },
         "ja": {
@@ -78541,7 +78541,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此分类的所有用途统一使用这项配置。留空使用现有默认；更换供应商会清除旧模型和思考强度。自定义模型 ID 需要供应商支持。"
+            "value": "此分类的所有用途统一使用这项配置。留空使用现有默认；更换供应商会清除旧模型和思考深度。自定义模型 ID 需要供应商支持。"
           }
         }
       },
@@ -80291,7 +80291,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fable 档位"
+            "value": "Fable 别名映射"
           }
         }
       },
@@ -87551,7 +87551,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Haiku 档位"
+            "value": "Haiku 别名映射"
           }
         }
       },
@@ -111610,7 +111610,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "模型档位"
+            "value": "模型方案"
           }
         },
         "ja": {
@@ -111776,7 +111776,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "模型和思考强度"
+            "value": "模型和思考深度"
           }
         }
       },
@@ -114995,7 +114995,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "用于启动 Agent 的命名预设，仅使用当前启用档位中的预设。"
+            "value": "用于启动 Agent 的命名预设，仅在启用此方案时生效。"
           }
         },
         "ja": {
@@ -118594,7 +118594,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此档位尚未配置 Agent 预设。"
+            "value": "此方案尚未配置 Agent 预设。"
           }
         },
         "ja": {
@@ -121638,7 +121638,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此档位未包含启动器覆盖。"
+            "value": "此方案未包含启动器覆盖。"
           }
         },
         "ja": {
@@ -122715,7 +122715,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前尚未启用任何档位；应用档位前不会启用 Agent 预设。"
+            "value": "当前尚未启用任何方案；应用方案前不会启用 Agent 预设。"
           }
         },
         "ja": {
@@ -122943,7 +122943,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此档位未保存用途绑定。"
+            "value": "此方案未保存用途绑定。"
           }
         },
         "ja": {
@@ -134046,7 +134046,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "仅用于飞书 /agent，不影响其他 Agents。留空的字段跟随 Agents。更换供应商会清除原来的模型和思考强度。选择「跟随 Agents」并保存，即可清除独立设置。"
+            "value": "仅用于飞书 /agent，不影响其他 Agents。留空的字段跟随 Agents。更换供应商会清除原来的模型和思考深度。选择「跟随 Agents」并保存，即可清除独立设置。"
           }
         }
       }
@@ -134069,7 +134069,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "仅用于收件箱的 AI 分身，不影响其他 Agents。留空的字段跟随 Agents。更换供应商会清除原来的模型和思考强度。选择「跟随 Agents」并保存，即可清除独立设置。"
+            "value": "仅用于收件箱的 AI 分身，不影响其他 Agents。留空的字段跟随 Agents。更换供应商会清除原来的模型和思考深度。选择「跟随 Agents」并保存，即可清除独立设置。"
           }
         }
       }
@@ -138484,7 +138484,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Opus 档位"
+            "value": "Opus 别名映射"
           }
         }
       },
@@ -148564,7 +148564,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "档位详情"
+            "value": "方案详情"
           }
         },
         "ja": {
@@ -148586,7 +148586,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "未找到该档位"
+            "value": "未找到该方案"
           }
         },
         "ja": {
@@ -148630,7 +148630,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "档位已保存"
+            "value": "方案已保存"
           }
         },
         "ja": {
@@ -148674,7 +148674,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "档位用于组合用途绑定、启动器覆盖与 Agent 预设，方便一键切换；凭据不会保存在档位中。"
+            "value": "模型方案用于组合用途绑定、启动器覆盖与 Agent 预设，方便一键切换；凭据不会保存在方案中。"
           }
         },
         "ja": {
@@ -148690,13 +148690,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Profiles were changed elsewhere. Reload to get the latest version before capturing."
+            "value": "Profiles were changed elsewhere. Reload to get the latest version before saving."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "其他设备已修改模型档位，请重新加载最新版本后再更新。"
+            "value": "其他设备已修改模型方案，请重新加载最新版本后再更新。"
           }
         },
         "ja": {
@@ -148718,7 +148718,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "档位已在别处修改。你的编辑已保留；请重新加载查看最新版本后再保存。"
+            "value": "模型方案已在别处修改。你的编辑已保留；请重新加载查看最新版本后再保存。"
           }
         },
         "ja": {
@@ -155517,7 +155517,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "重新加载模型档位以查看最新列表。"
+            "value": "重新加载模型方案以查看最新列表。"
           }
         },
         "ja": {
@@ -158122,7 +158122,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "用当前的用途绑定和启动器设置覆盖此档位，现有 Agent 预设保持不变。"
+            "value": "用当前的用途绑定和启动器设置更新此方案，现有 Agent 预设保持不变。"
           }
         },
         "ja": {
@@ -165453,7 +165453,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "保存会更新这个使用中的档位。Agent 预设会在下次启动 Agent 时生效；用途和启动器修改需再次应用档位后生效。这里不会展示或修改任何凭据。"
+            "value": "保存会更新这个使用中的方案。Agent 预设将在下次启动 Agent 时生效；用途和启动器修改可点击「保存并应用」或重新应用方案后生效。这里不会展示或修改任何凭据。"
           }
         },
         "ja": {
@@ -165475,7 +165475,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "保存只会更新此档位模板，不会改变当前运行中的模型；需要切换时请再点击应用。这里不会展示或修改任何凭据。"
+            "value": "保存只会更新此方案模板，不会改变当前运行中的模型；需要切换时请再点击应用。这里不会展示或修改任何凭据。"
           }
         },
         "ja": {
@@ -177729,7 +177729,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sonnet 档位"
+            "value": "Sonnet 别名映射"
           }
         }
       },
@@ -201638,7 +201638,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "思考强度"
+            "value": "思考深度"
           }
         }
       },
@@ -220279,7 +220279,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "从当前配置更新此档位"
+            "value": "保存当前调整到此方案"
           }
         },
         "ja": {
@@ -233304,13 +233304,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You can also capture the current configuration into %@ before switching."
+            "value": "You can also save current adjustments into %@ before switching."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "也可以在切换前先将当前配置捕获到「%@」。"
+            "value": "也可以在切换前先将当前调整保存到「%@」。"
           }
         },
         "ja": {
@@ -234558,13 +234558,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your current configuration differs from the active profile (%@). Capture it first so switching back does not overwrite these fields:"
+            "value": "Your current configuration has unsaved adjustments relative to the active profile (%@). Save them first so switching back does not overwrite these fields:"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前配置与当前启用的档位（%@）存在差异。建议先捕获当前配置，避免日后切回时覆盖以下字段："
+            "value": "当前配置相对当前启用的方案（%@）有未保存调整。建议先保存到该方案，避免日后切回时覆盖以下字段："
           }
         },
         "ja": {
@@ -249376,6 +249376,1271 @@
           "stringUnit": {
             "state": "translated",
             "value": "まだ仕上げ中の機能を試せます。うまく動かないときは、ここでオフに戻してください。"
+          }
+        }
+      }
+    },
+    "Leave empty to use this provider's default model.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave empty to use this provider's default model."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空欄：このプロバイダーのデフォルトモデルを使います。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "留空：使用该供应商的默认模型。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Follow default (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow default (%@)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デフォルトに従う（%@）"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟随默认（%@）"
+          }
+        }
+      }
+    },
+    "Local Configuration Notice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local Configuration Notice"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ローカル設定の注意"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地配置提示"
+          }
+        }
+      }
+    },
+    "Open Antigravity settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Antigravity settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antigravity 設定を開く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 Antigravity 设置"
+          }
+        }
+      }
+    },
+    "Open Claude Code settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Claude Code settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code 設定を開く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 Claude Code 设置"
+          }
+        }
+      }
+    },
+    "Open Codex settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Codex settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex 設定を開く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 Codex 设置"
+          }
+        }
+      }
+    },
+    "Open Model providers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Model providers"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モデルプロバイダーを開く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开模型供应商"
+          }
+        }
+      }
+    },
+    "Open source setting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open source setting"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元の設定を開く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前往来源设置"
+          }
+        }
+      }
+    },
+    "Resolved from": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resolved from"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解決元"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前来源"
+          }
+        }
+      }
+    },
+    "Scheduled Tasks [Model Overview]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scheduled Tasks"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定时任务"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定期タスク"
+          }
+        }
+      }
+    },
+    "New Agent [Model Overview]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Agent"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建 Agent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新規エージェント"
+          }
+        }
+      }
+    },
+    "Background [Model Overview]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Background"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台处理"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バックグラウンド"
+          }
+        }
+      }
+    },
+    "Running right now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running right now"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前生效配置"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在の適用状況"
+          }
+        }
+      }
+    },
+    "Pinned [Model Configuration]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pinned"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已固定"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "個別固定"
+          }
+        }
+      }
+    },
+    "Follow scheme [Model Configuration]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow scheme"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟随当前方案"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スキームに従う"
+          }
+        }
+      }
+    },
+    "%@ now follows defaults": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ now follows defaults"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已将「%@」恢复为跟随默认"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を既定追従に戻しました"
+          }
+        }
+      }
+    },
+    "Active scheme turned off. Live model settings unchanged.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active scheme turned off. Live model settings unchanged."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已停用当前模型方案，实时模型配置保持不变。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用中のスキームをオフにしました。現在のモデル設定は変更されません。"
+          }
+        }
+      }
+    },
+    "No scheme is active": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No scheme is active"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未启用模型方案"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有効なスキームはありません"
+          }
+        }
+      }
+    },
+    "Scheme name is required and must be at most %lld characters.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scheme name is required and must be at most %lld characters."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方案名称不能为空，且最多 %lld 个字符。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スキーム名は必須で、%lld文字以内で入力してください。"
+          }
+        }
+      }
+    },
+    "ID must start with a lowercase letter or digit and use only a-z, 0-9, _ or - (max 32 chars).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ID must start with a lowercase letter or digit and use only a-z, 0-9, _ or - (max 32 chars)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ID 须以小写字母或数字开头，仅支持 a-z、0-9、_ 或 -，最多 32 个字符。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ID は小文字の英数字で始め、a-z、0-9、_、- のみ（32文字以内）を使用してください。"
+          }
+        }
+      }
+    },
+    "A scheme with ID “%@” already exists.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A scheme with ID “%@” already exists."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ID 为“%@”的模型方案已存在。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ID「%@」のスキームはすでに存在します。"
+          }
+        }
+      }
+    },
+    "Saved changes, but applying failed: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved changes, but applying failed: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已保存改动，但应用失败：%@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存しましたが適用に失敗しました：%@"
+          }
+        }
+      }
+    },
+    "This hub does not support turning off the active scheme yet. Update the hub and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This hub does not support turning off the active scheme yet. Update the hub and try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前 Hub 尚不支持停用使用中的方案，请升级 Hub 后重试。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このハブは使用中スキームのオフにまだ対応していません。ハブを更新してお試しください。"
+          }
+        }
+      }
+    },
+    "Schemes were changed elsewhere. Reloaded the latest list — review and try deleting again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schemes were changed elsewhere. Reloaded the latest list — review and try deleting again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方案已在别处被修改，请刷新确认后再删除。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スキームがほかの場所で変更されました。最新の一覧を再読み込みしてからもう一度削除してください。"
+          }
+        }
+      }
+    },
+    "This hub does not support deleting this scheme yet. Update the hub and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This hub does not support deleting this scheme yet. Update the hub and try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前 Hub 尚不支持删除此方案，请升级 Hub 后重试。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このハブはこのスキームの削除にまだ対応していません。ハブを更新してお試しください。"
+          }
+        }
+      }
+    },
+    "Turn Off Active Scheme [Model Profiles]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn Off Active Scheme"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停用当前模型方案"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用中のスキームをオフ"
+          }
+        }
+      }
+    },
+    "New Scheme [Model Profiles]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Scheme"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建模型方案"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいスキーム"
+          }
+        }
+      }
+    },
+    "Saved and applied %@ [Model Profiles]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved and applied %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已保存并应用「%@」"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を保存して適用しました"
+          }
+        }
+      }
+    },
+    "Deleted scheme %@ [Model Profiles]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleted scheme %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已删除模型方案「%@」"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スキーム「%@」を削除しました"
+          }
+        }
+      }
+    },
+    "Delete %@? [Model Profiles]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete %@?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除「%@」？"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を削除しますか？"
+          }
+        }
+      }
+    },
+    "Delete [Model Profiles]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除"
+          }
+        }
+      }
+    },
+    "This will permanently remove the active scheme %@ and turn off its Agent presets. Your current live model settings will stay unchanged.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This will permanently remove the active scheme %@ and turn off its Agent presets. Your current live model settings will stay unchanged."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将永久删除使用中的模型方案「%@」并停用其 Agent 预设；当前实时模型配置保持不变。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用中のスキーム「%@」を完全に削除し、Agent プリセットをオフにします。現在のモデル設定は変更されません。"
+          }
+        }
+      }
+    },
+    "This will permanently remove the saved scheme %@. Your current live model settings will stay unchanged.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This will permanently remove the saved scheme %@. Your current live model settings will stay unchanged."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将永久删除已保存的模型方案「%@」；当前实时模型配置保持不变。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存済みスキーム「%@」を完全に削除します。現在のモデル設定は変更されません。"
+          }
+        }
+      }
+    },
+    "Turn Off Scheme [Model Profiles]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn Off Scheme"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停用方案"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スキームをオフ"
+          }
+        }
+      }
+    },
+    "Separately pinned (unchanged on switch): %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Separately pinned (unchanged on switch): %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已单独固定（切换时保持不变）：%@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "個別固定中（切り替え対象外）：%@"
+          }
+        }
+      }
+    },
+    "Save & Apply": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save & Apply"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存并应用"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存して適用"
+          }
+        }
+      }
+    },
+    "Save Template Only [Model Profiles]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Template Only"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅保存方案"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "テンプレートのみ保存"
+          }
+        }
+      }
+    },
+    "Saves your current model configuration into a new scheme that you can refine and switch to anytime.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saves your current model configuration into a new scheme that you can refine and switch to anytime."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "基于当前实时模型配置保存一个新方案，后续可按需微调并随时切换。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在のモデル設定を新しいスキームとして保存し、いつでも調整や切り替えができます。"
+          }
+        }
+      }
+    },
+    "Scheme name [Model Profiles]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scheme name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方案名称"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スキーム名"
+          }
+        }
+      }
+    },
+    "Scheme ID [Model Profiles]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scheme ID"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方案 ID"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スキーム ID"
+          }
+        }
+      }
+    },
+    "Create Scheme [Model Profiles]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create Scheme"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建方案"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スキームを作成"
+          }
+        }
+      }
+    },
+    "Created scheme %@ [Model Profiles]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Created scheme %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已创建模型方案「%@」"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スキーム「%@」を作成しました"
+          }
+        }
+      }
+    },
+    "Choose which models handle planning and execution for this Orchestrator model. Selecting a model with multiple reasoning variants lets you pick its thinking depth.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose which models handle planning and execution for this Orchestrator model. Selecting a model with multiple reasoning variants lets you pick its thinking depth."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "为当前 Orchestrator 混合模型分别选择思考模型与执行模型；若模型包含多个思考深度档位，可单独选择对应深度。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この Orchestrator モデルで計画と実行に使うモデルを個別に選びます。推論の深さが複数あるモデルでは段階も選べます。"
+          }
+        }
+      }
+    },
+    "Executor Model [Orchestrator]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Executor Model"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Executor（执行模型）"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Executor（実行モデル）"
+          }
+        }
+      }
+    },
+    "Executor Thinking Depth [Orchestrator]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Executor Thinking Depth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Executor 思考深度"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Executor 思考の深さ"
+          }
+        }
+      }
+    },
+    "Executor [Orchestrator Short]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Executor"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Executor"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Executor"
+          }
+        }
+      }
+    },
+    "Orchestrator [Agent Preset Compatibility]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Orchestrator"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Orchestrator 角色"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Orchestrator ロール"
+          }
+        }
+      }
+    },
+    "Orchestrator role model ID is invalid.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Orchestrator role model ID is invalid."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Orchestrator 角色模型 ID 格式无效。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Orchestrator ロールモデル ID が無効です。"
+          }
+        }
+      }
+    },
+    "Planner Model [Orchestrator]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planner Model"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planner（思考模型）"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planner（思考モデル）"
+          }
+        }
+      }
+    },
+    "Planner Thinking Depth [Orchestrator]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planner Thinking Depth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planner 思考深度"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planner 思考の深さ"
+          }
+        }
+      }
+    },
+    "Planner [Orchestrator Short]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planner"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planner"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planner"
+          }
+        }
+      }
+    },
+    "Planner and Executor cannot use an Orchestrator model.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planner and Executor cannot use an Orchestrator model."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planner 与 Executor 不能再选择 Orchestrator 模型。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planner と Executor に Orchestrator モデルは指定できません。"
+          }
+        }
+      }
+    },
+    "Planner and Executor roles require an Orchestrator model.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planner and Executor roles require an Orchestrator model."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planner / Executor 配置仅适用于 Orchestrator 模型。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planner / Executor 設定は Orchestrator モデルでのみ指定できます。"
+          }
+        }
+      }
+    },
+    "Saved model \"%@\" in config.toml is invalid and cannot be sent by Codex. Choose a valid model or reset to default.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved model \"%1$@\" in config.toml is invalid and cannot be sent by Codex. Choose a valid model or reset to default."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "config.toml 中保存的模型“%1$@”格式无效，Codex 无法发送。请选择有效模型或恢复默认以清除。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "config.toml に保存されたモデル「%1$@」は無効な形式のため Codex で送信できません。有効なモデルを選ぶかデフォルトに戻してください。"
+          }
+        }
+      }
+    },
+    "Saved model \"%@\" in config.toml is invalid and cannot be sent by Codex. Use \"%@\" instead, or reset to default.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved model \"%1$@\" in config.toml is invalid and cannot be sent by Codex. Use \"%2$@\" instead, or reset to default."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "config.toml 中保存的模型“%1$@”格式无效，Codex 无法发送。请改用“%2$@”，或恢复默认。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "config.toml に保存されたモデル「%1$@」は無効な形式のため Codex で送信できません。代わりに「%2$@」を使うかデフォルトに戻してください。"
           }
         }
       }

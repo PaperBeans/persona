@@ -57,6 +57,7 @@ import persona.core.domain.sort.canTerminal
 import persona.core.domain.sort.canTypeClaudeCommands
 import persona.core.domain.sort.fromSide
 import persona.core.domain.sort.isFoldedSide
+import persona.core.domain.sort.ownQueued
 import persona.core.domain.sort.sideHome
 import persona.core.domain.sort.shownCloseout
 import persona.feature.chat.media.ChatImageViewer
@@ -84,7 +85,8 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun rememberChatPageRequests(key: SessionKey, chrome: ChatChromeBindings, renderStyle: ChatRenderStyle,
     composerService: ChatComposerService?, snapshot: persona.core.contracts.api.ChatSnapshot, sessionList: List<Session>,
-    machines: List<Machine>, allRequests: List<Interaction>, allMessages: List<OutboxMessage>): ChatPageRequests {
+    machines: List<Machine>, allRequests: List<Interaction>, allMessages: List<OutboxMessage>,
+    session: Session? = sessionList.firstOrNull { it.key == key }): ChatPageRequests {
     val machine = machines.firstOrNull { it.id == key.machineId }
     // The cards' taps: the answer in flight, the cards answered here, the unconfirmed ones (persona.core.domain.ChatTaps).
     val tapsState = remember { mutableStateOf(ChatTaps()) }
@@ -128,8 +130,11 @@ internal fun rememberChatPageRequests(key: SessionKey, chrome: ChatChromeBinding
                 ?: sessionList.firstOrNull { it.key == card.sessionKey }?.displayTitle
         }
     }
-    val messages = remember(allMessages, key, snapshot.items) {
-        chatBubbles(allMessages, key, snapshot.items)
+    val queued = remember(session?.queued, session?.queuedRelayed) {
+        session?.queued?.take(session.ownQueued).orEmpty()
+    }
+    val messages = remember(allMessages, key, snapshot.items, queued) {
+        chatBubbles(allMessages, key, snapshot.items, queued)
     }
     val composerDeliveriesState = (composerService?.deliveries ?: remember {
         kotlinx.coroutines.flow.MutableStateFlow(emptyMap<String, ComposerDelivery>())

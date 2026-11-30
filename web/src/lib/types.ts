@@ -1091,6 +1091,11 @@ export interface Interaction {
   push_level?: "P0" | "P1" | "P2" | (string & {});
   /** What the assistant filled in when it left the question to the user. */
   delegate?: Delegate;
+  /** An ask_user card's own deadline and whether going ahead can be undone, as the asker said them (proto.Interaction,
+   *  docs/protocol/protocol.md "Decision fields"): reversible, the recommended options are taken at the deadline; not,
+   *  the owner is reminded and it keeps waiting. Absent without one, and `reversible` absent when the asker did not say. */
+  deadline?: string;
+  reversible?: boolean;
   /** A rule the hub suggests on a question a supervisor passed up, once the owner gave the same answer three times
    *  (#4929, lib/rule-suggestion.ts); the card comes again without it once it was answered. Absent otherwise. */
   suggestion?: RuleSuggestion;
@@ -1113,6 +1118,8 @@ export interface Launcher {
   name: string;
   /** A verified separate runtime channel, independent of ordinary Assistant support. */
   supervision_policy?: boolean;
+  /** A verified built-in companion enforcing Persona's Inbox origin attestation and isolation policy. */
+  inbox_policy?: boolean;
   assistant?: boolean;
   /** A Persona-managed provider's name for people, any language (#5029), or a runtime's name for a provider it runs
    *  (Paseo's label, "Grok", #8261); absent for an rc alias or from an older hub. Show it through lib/provider-names.ts. */

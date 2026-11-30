@@ -878,6 +878,74 @@ nonisolated struct UnavailableLauncher: Codable, Identifiable, Hashable, Sendabl
     }
 }
 
+/// Server catalog defaults for an Antigravity Orchestrator model (`orchestrator` on `AgentModel`).
+nonisolated struct OrchestratorSpec: Codable, Hashable, Sendable {
+    var defaultPlanner: String? = nil
+    var defaultExecutor: String? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case defaultPlanner = "default_planner"
+        case defaultExecutor = "default_executor"
+    }
+}
+
+/// Selected planner and executor sub-models for an Antigravity Orchestrator model (`orchestrator` wire object).
+nonisolated struct OrchestratorConfig: Codable, Hashable, Sendable {
+    var planner: String? = nil
+    var executor: String? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case planner, executor
+    }
+
+    init(planner: String? = nil, executor: String? = nil) {
+        self.planner = planner
+        self.executor = executor
+    }
+
+    var isEmpty: Bool { Self.clean(planner) == nil && Self.clean(executor) == nil }
+
+    func normalized() -> OrchestratorConfig? {
+        let p = Self.clean(planner)
+        let e = Self.clean(executor)
+        guard p != nil || e != nil else { return nil }
+        return OrchestratorConfig(planner: p, executor: e)
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        if let planner = Self.clean(planner) { try c.encode(planner, forKey: .planner) }
+        if let executor = Self.clean(executor) { try c.encode(executor, forKey: .executor) }
+    }
+
+    private static func clean(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+}
+
+/// Local CLI configuration defaults reported for an unmanaged launcher without exposing host paths.
+nonisolated struct LocalCLIDefault: Codable, Hashable, Sendable {
+    var model: String?
+    var modelName: String?
+    var effort: String?
+    var orchestrator: OrchestratorConfig? = nil
+    var originFile: String?
+    var settingsTarget: String?
+    var warning: String?
+    var ignoredModel: String?
+    var suggestedModel: String?
+
+    enum CodingKeys: String, CodingKey {
+        case model, effort, orchestrator, warning
+        case modelName = "model_name"
+        case originFile = "origin_file"
+        case settingsTarget = "settings_target"
+        case ignoredModel = "ignored_model"
+        case suggestedModel = "suggested_model"
+    }
+}
+
 /// What a launcher's agent offers in its own /model menu (`GET /api/v1/machines/{id}/launchers/{name}/models`,
 /// docs/assistant/model-config.md「Choosing a model for a new Agent」): Claude Code's aliases and its gateway's models, or Codex's model/list.
 nonisolated struct LauncherModels: Codable, Hashable, Sendable {
@@ -892,10 +960,12 @@ nonisolated struct LauncherModels: Codable, Hashable, Sendable {
 
     /// The node confirms this launcher and host can honor a model for this start. Absent on older nodes.
     var supportsStartModel: Bool? = nil
+    var localDefault: LocalCLIDefault? = nil
 
     enum CodingKeys: String, CodingKey {
         case agent, models, locked, machine
         case supportsStartModel = "supports_start_model"
+        case localDefault = "local_default"
     }
 
     /// The agent takes a model ID typed by hand (#1644): Claude Code's `--model` / `/model` and Codex's `--model` take any
@@ -927,14 +997,19 @@ nonisolated struct AgentModel: Codable, Hashable, Sendable, Identifiable {
     /// Other spellings the hub folded into this row because they run the same model and context window (#10365).
     /// Absent from an older hub, which lists every spelling as its own row.
     var aliases: [String]?
+    /// Map of effort level -> effort-suffixed model ID for launchers like Antigravity.
+    var effortModels: [String: String]? = nil
+    /// Default planner/executor role models reported for Antigravity Orchestrator catalog entries.
+    var orchestrator: OrchestratorSpec? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, name, description, resolved, efforts, custom, aliases
-        case isDefault = "default", defaultEffort = "default_effort"
+        case id, name, description, resolved, efforts, custom, aliases, orchestrator
+        case isDefault = "default", defaultEffort = "default_effort", effortModels = "effort_models"
     }
 
     init(id: String, name: String, description: String? = nil, resolved: String? = nil, isDefault: Bool = false,
-         efforts: [String]? = nil, defaultEffort: String? = nil, custom: Bool = false, aliases: [String]? = nil) {
+         efforts: [String]? = nil, defaultEffort: String? = nil, custom: Bool = false, aliases: [String]? = nil,
+         effortModels: [String: String]? = nil, orchestrator: OrchestratorSpec? = nil) {
         self.id = id
         self.name = name
         self.description = description
@@ -944,6 +1019,8 @@ nonisolated struct AgentModel: Codable, Hashable, Sendable, Identifiable {
         self.defaultEffort = defaultEffort
         self.custom = custom
         self.aliases = aliases
+        self.effortModels = effortModels
+        self.orchestrator = orchestrator
     }
 
     init(from decoder: Decoder) throws {
@@ -957,6 +1034,8 @@ nonisolated struct AgentModel: Codable, Hashable, Sendable, Identifiable {
         defaultEffort = try c.decodeIfPresent(String.self, forKey: .defaultEffort)
         custom = try c.decodeIfPresent(Bool.self, forKey: .custom) ?? false
         aliases = try c.decodeIfPresent([String].self, forKey: .aliases)
+        effortModels = try c.decodeIfPresent([String: String].self, forKey: .effortModels)
+        orchestrator = try c.decodeIfPresent(OrchestratorSpec.self, forKey: .orchestrator)
     }
 }
 

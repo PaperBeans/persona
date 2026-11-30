@@ -1086,8 +1086,9 @@ nonisolated struct APIClient: Sendable {
         /// Claude Code's ultracode for this start (#3427): only `true` is ever sent (a new Claude is off anyway, and an
         /// older hub would ignore the field rather than refuse it); nil leaves it out.
         var ultracode: Bool? = nil
+        var orchestrator: OrchestratorConfig? = nil
         enum CodingKeys: String, CodingKey {
-            case cwd, launcher, prompt, host, effort, async, model, ultracode
+            case cwd, launcher, prompt, host, effort, orchestrator, async, model, ultracode
             case machineID = "machine_id", agentType = "agent_type", resumeSessionID = "resume_session_id", workspaceID = "workspace_id",
                  permissionMode = "permission_mode", tabName = "tab_name", nameHint = "name_hint", todoID = "todo_id"
         }
@@ -2425,7 +2426,13 @@ nonisolated struct APIClient: Sendable {
         var options: [String]?
         var `default`: JSONValue?
         var value: JSONValue?
+        var ignoredValue: String? = nil
         var id: String { key }
+
+        enum CodingKeys: String, CodingKey {
+            case key, title, detail, type, options, `default`, value
+            case ignoredValue = "ignored_value"
+        }
     }
     struct ClaudeSettingsResponse: Decodable { var settings: [ClaudeSetting] }
     func claudeSettings(machine: String) async throws -> [ClaudeSetting] {

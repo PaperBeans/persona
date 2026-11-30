@@ -260,7 +260,11 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 			session = n.canonicalAssistantSession(session)
 		}
 		if session == "" && !assistant {
-			session = n.paneCaller(req.Pane) // an agent's: the hub tells a task leader's tools from any other's by it
+			if req.CodexThreadID != "" {
+				session = n.taskCodexCaller(req.CodexThreadID)
+			} else {
+				session = n.paneCaller(req.Pane) // an agent's: the hub tells a task leader's tools from any other's by it
+			}
 		}
 		// A guest's (its MCP server says so, or this node knows it is one): the hub gives it only its own tools.
 		guest := req.Guest || n.guestOf(session) != nil
@@ -300,7 +304,18 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 			session = n.canonicalAssistantSession(session)
 		}
 		sid := n.mcpCaller(req.Name, session, req.Pane, assistant)
-		if assistantwire.IsA2ATool(req.Name) || req.Name == "secret_store" || isOnePasswordReadTool(req.Name) {
+		if session == "" && !assistant && req.CodexThreadID != "" && slices.Contains(callerTools, req.Name) {
+			sid = n.taskCodexCaller(req.CodexThreadID)
+		}
+		a2aScoped := assistantwire.IsA2ATool(req.Name) || req.Name == "secret_store" || isOnePasswordReadTool(req.Name)
+		// A runtime's assistant conversation names its own session: a process of another conversation's worker does
+		// not get to act as this one (todo_create filed under the wrong chat).
+		if rt != nil && assistant && !a2aScoped && n.runtimeCallerImpersonates(c, rt, sid) {
+			n.logf("mcp.call %s: the caller is another assistant conversation's process than %s: refused", req.Name, short(sid))
+			resp = proto.TextResult("this process belongs to another assistant conversation", true)
+			break
+		}
+		if a2aScoped {
 			sid, assistant = n.a2aCaller(c, req, sid)
 			if sid == "" {
 				msg := "A2A requires a verified local session"

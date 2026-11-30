@@ -592,6 +592,10 @@ const (
 	CodeMachinePending  = "machine_pending"  // the machine has not been confirmed as the user's yet
 	CodeClaudeMissing   = "claude_missing"   // Claude Code is not installed (or not on the launcher's PATH) there
 	CodeLauncherMissing = "launcher_missing" // the launcher (a ~/.zshrc function or alias) is not there
+	// CodeLauncherIncompatible: the resolved or requested launcher cannot run this execution mode or origin (for
+	// example an unattested runtime on origin:inbox, or TRAE CLI outside an attested Inbox conversation). Permanent;
+	// retrying cannot help.
+	CodeLauncherIncompatible = "launcher_incompatible"
 	// CodeTerminalNotReady: the new tab's terminal would not take the start command (herdr's pane_send_failed), or the
 	// start line never showed in an Orca tab and never ran (node/startevidence.go, #10588); nothing ran, the tab is
 	// closed, a retry may work (node/typedstart.go). 503, retryable.
@@ -603,6 +607,9 @@ const (
 	// computer, so no wait would bring its session up. The launcher's sign-in (launcher health's auth), not a stalled
 	// start; the new tab is closed, and someone runs `codex login` on that computer.
 	CodeCodexNotLoggedIn = "codex_not_logged_in"
+	// CodeCodexInvalidConfigModel: a Codex config.toml specifies an invalid model value (e.g. a display name with spaces)
+	// that Codex CLI would reject; refused before launching until cleared or fixed to a valid slug.
+	CodeCodexInvalidConfigModel = "codex_invalid_config_model"
 	// CodeShellWaiting: the new tab's shell stopped on a question of its startup files (an update prompt, [Y/n]) before
 	// the start command was typed (#2570). Nothing ran; the tab is kept a while for someone to answer (node/shellsettle.go).
 	CodeShellWaiting = "shell_waiting"
