@@ -34,7 +34,7 @@ class Socket {
 const manager = "assistant";
 const happyView: AssistantInfo = {
   manager, machine_id: "example", conversations: [],
-  work_guide: true, todos_v2: false, integrations_v2: true, timeline_highlights: false, labs_seen: [],
+  work_guide: true, todos_v2: false, integrations_v2: true, timeline_highlights: false, agents_highlights: false, labs_seen: [],
 };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const noop = () => {};
@@ -102,7 +102,7 @@ describe("the Labs read receipt", () => {
     expect(labs().getAttribute("aria-label")).toBe(`${TAB_INFO.labs.label}, New Labs experiments`);
 
     await act(async () => labs().click());
-    await vi.waitFor(() => expect(newCards()).toEqual(["assistant-todos-v2", "assistant-timeline-highlights", "terminal"]));
+    await vi.waitFor(() => expect(newCards()).toEqual(["assistant-todos-v2", "assistant-timeline-highlights", "assistant-agents-highlights", "terminal"]));
     expect(host.querySelector('[data-configuration-field="work_guide"] [role="switch"]')?.getAttribute("aria-checked")).toBe("true");
     expect(settings().getAttribute("aria-label")).toBeNull();
     expect(settingsDot()).toBeNull();
@@ -119,7 +119,7 @@ describe("the Labs read receipt", () => {
     });
     expect(getState().assistant).toBe(assistant);
     expect(readAssistantSnapshot("")?.assistant.labs_seen).toEqual(LABS_CATALOG);
-    expect(newCards()).toEqual(["assistant-todos-v2", "assistant-timeline-highlights", "terminal"]);
+    expect(newCards()).toEqual(["assistant-todos-v2", "assistant-timeline-highlights", "assistant-agents-highlights", "terminal"]);
     await act(async () => general().click());
     await act(async () => labs().click());
     await vi.waitFor(() => expect(host.querySelector('[data-configuration="terminal"]')).not.toBeNull());
@@ -141,7 +141,7 @@ describe("the Labs read receipt", () => {
     expect(settings().getAttribute("aria-label")).toBeNull();
     expect(settingsDot()).toBeNull();
     await act(async () => {
-      Socket.client.push({ type: "assistant_labs_seen", labs_seen: ["todos_v2", "timeline_highlights", "terminal"] });
+      Socket.client.push({ type: "assistant_labs_seen", labs_seen: ["todos_v2", "timeline_highlights", "agents_highlights", "terminal"] });
       Socket.client.push({ type: "assistant_labs_seen", labs_seen: ["terminal"] });
       await refreshAssistant();
     });

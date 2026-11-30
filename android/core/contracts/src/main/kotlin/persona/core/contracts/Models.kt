@@ -679,6 +679,11 @@ data class Session(
      * Until then the session still runs in [permissionMode]. False from older hubs.
      */
     @SerialName("bypass_pending") val bypassPending: Boolean = false,
+    /**
+     * The node or runtime degraded an explicit `auto` permission request into `bypassPermissions` because Auto mode
+     * is unavailable on this agent/machine (#17279). False on older hubs and for native/explicit `bypassPermissions`.
+     */
+    @SerialName("auto_degraded") val autoDegraded: Boolean = false,
     @SerialName("assistant") val assistant: Boolean = false,
     /** The hub says the session matches an Agent directory hide rule. Older hubs leave this out. */
     @SerialName("hidden_by_directory") val hiddenByDirectory: Boolean = false,

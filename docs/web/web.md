@@ -2536,6 +2536,17 @@ leaves the page.
   the same way. A toast says so; if Standard could not be saved, it says that instead. A terminal that fell back stays on
   Standard until it is opened again.
 
+**Agents Highlights tab** (#18803, #18806, #18807, `web/src/lib/labs-agents-highlights.ts`,
+`web/src/lib/agent-highlights.ts`, `web/src/views/agents/HighlightsList.tsx`). This assistant-scoped switch applies across
+devices and defaults to off (`agents_highlights` on `GET`/`PUT /api/v1/assistant`, guarded by `expected_agents_highlights`
+optimistic locking and explicit manager targeting). When enabled, a leading **Highlights** segment appears in the Agents
+`GroupingBar` (which scrolls horizontally without truncating labels when more than five segments are shown) without switching
+away from the current grouping automatically; selecting it remembers the choice in `persona.agentGrouping` and lazy-loads
+the server-ranked projection (`GET /api/v1/agents/highlights`) with three mutually exclusive tiers (`needs_you`, `focused`,
+and `recent_quiet`), row-order locking while hovered or focused, and zero cold first-screen bundle growth. Turning the switch
+off—or connecting to an older hub that omits `agents_highlights` or answers 404—hides the tab and falls back cleanly to the
+previous ordinary grouping while preserving all session engagement data. Graduation or removal is tracked in #18803.
+
 ### Adding, graduating and removing an entry
 
 1. **Add** an entry that meets the admission criteria and link its tracking issue. Register its ID and enabled check in

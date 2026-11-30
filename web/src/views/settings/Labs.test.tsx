@@ -296,6 +296,7 @@ describe("Settings › Labs", () => {
         ["work_guide", t("settings-labs.work_unsupported")],
         ["integrations_v2", t("settings-labs.integrations_v2_unsupported")],
         ["timeline_highlights", t("settings-labs.timeline_highlights_unsupported")],
+        ["agents_highlights", t("settings-labs.agents_highlights_unsupported")],
       ]) {
         const row = host.querySelector<HTMLElement>(`[data-configuration-field="${field}"]`)!;
         expect(row.textContent).toContain(hint);
@@ -345,6 +346,41 @@ describe("Settings › Labs", () => {
       expect(writes).toEqual([
         { timeline_highlights: true, expected_timeline_highlights: false },
         { timeline_highlights: false, expected_timeline_highlights: true },
+      ]);
+    } finally {
+      act(() => chooseManager(null));
+    }
+  });
+
+  it("shows the Agents Highlights tab off by default and toggles it with expected_agents_highlights", async () => {
+    let enabled = false;
+    const writes: unknown[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (!url.endsWith("/api/v1/assistant")) return new Response("{}", { status: 404 });
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as { agents_highlights: boolean };
+        writes.push(body);
+        expect(new Headers(init.headers).get(MANAGER_HEADER)).toBe("example");
+        enabled = body.agents_highlights;
+      }
+      return Response.json({ manager: "example", agents_highlights: enabled });
+    });
+    chooseManager("example");
+    try {
+      await render();
+      const row = host.querySelector<HTMLElement>('[data-configuration-field="agents_highlights"]')!;
+      expect(row.textContent).toContain(t("settings-labs.agents_highlights_title"));
+      expect(row.textContent).toContain(t("settings-labs.agents_highlights_hint"));
+      const toggle = row.querySelector<HTMLButtonElement>('[role="switch"]')!;
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      await click(toggle);
+      expect(toggle.getAttribute("aria-checked")).toBe("true");
+      await click(toggle);
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      expect(writes).toEqual([
+        { agents_highlights: true, expected_agents_highlights: false },
+        { agents_highlights: false, expected_agents_highlights: true },
       ]);
     } finally {
       act(() => chooseManager(null));

@@ -73,5 +73,12 @@
   "timeline_highlights_activation": "立即生效，当前打开和新打开的对话都会应用。",
   "timeline_highlights_rollback": "随时关闭即可立即恢复统一的灰色时间轴，不会影响对话内容、收藏或历史记录。",
   "timeline_highlights_saved": "已保存，当前对话会立即更新。",
-  "timeline_highlights_unsupported": "请更新当前助手以使用此设置。"
+  "timeline_highlights_unsupported": "请更新当前助手以使用此设置。",
+  "agents_highlights_title": "Agents 推荐视图（Highlights）",
+  "agents_highlights_hint": "默认关闭。在 Agent 列表首位增加「推荐」视图，按需要你、近期打开与发言、置顶与进行中工作分层排序。",
+  "agents_highlights_scope": "适用于所有设备上的当前助手。",
+  "agents_highlights_activation": "开启后立即在分组栏首位显示「推荐」标签页，不会打断当前分组；手动切换后会记住选择。",
+  "agents_highlights_rollback": "随时关闭即可隐藏「推荐」标签页并恢复先前的常规分组，所有会话与历史记录完整保留。",
+  "agents_highlights_saved": "已保存，「推荐」标签页状态已立即更新。",
+  "agents_highlights_unsupported": "请更新当前助手以使用此设置。"
 }
