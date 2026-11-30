@@ -45,8 +45,15 @@ nonisolated struct PlanTask: Codable, Hashable, Sendable {
     /// The Agent preset the assistant chose, resolved when this task starts.
     var tier: String?
 
+    nonisolated struct Dispatch: Decodable, Hashable, Sendable {
+        var quotaNote: String?
+        enum CodingKeys: String, CodingKey { case quotaNote = "quota_note" }
+    }
+
+    var dispatch: Dispatch?
+
     enum CodingKeys: String, CodingKey {
-        case title, prompt, machine, cwd, launcher, model, permission, ultracode, readonly, why, error, queue, brief, schedule
+        case title, prompt, machine, cwd, launcher, model, permission, ultracode, readonly, why, error, queue, brief, schedule, dispatch
         case todoID = "todo_id", scheduleTitle = "schedule_title", tier, continues, errorCode = "error_code", errorArgs = "error_args", retryWith = "retry_with"
     }
 
@@ -98,6 +105,7 @@ nonisolated struct PlanTask: Codable, Hashable, Sendable {
         schedule = (try? c.decodeIfPresent(String.self, forKey: .schedule)).flatMap { $0?.isEmpty == false ? $0 : nil }
         scheduleTitle = (try? c.decodeIfPresent(String.self, forKey: .scheduleTitle)) ?? nil
         tier = try c.decodeIfPresent(String.self, forKey: .tier)
+        dispatch = try? c.decodeIfPresent(Dispatch.self, forKey: .dispatch)
     }
 
     func encode(to encoder: Encoder) throws {

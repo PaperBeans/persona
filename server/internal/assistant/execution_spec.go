@@ -571,15 +571,20 @@ func (d execDecl) judgeMachine(v *execVerdict, ch proto.ChannelSupply, label, ma
 	if ch.Kind == proto.ChannelManaged && !slices.Contains(mr.Channels, ch.Name) {
 		v.add(proto.ReasonChannelOutOfScope, "channel", i18n.Args{"channel": label, "machine": name})
 	}
+	hasRuntime := slices.Contains(mr.Runtimes, v.spec.Runtime)
+	hasChannel := ch.Kind == proto.ChannelManaged || slices.Contains(mr.Channels, ch.Name)
 	if !mr.Known {
+		if hasRuntime && hasChannel {
+			return
+		}
 		v.add(proto.ReasonReadinessUnknown, "machine", i18n.Args{"machine": name})
 		return
 	}
-	if !slices.Contains(mr.Runtimes, v.spec.Runtime) {
+	if !hasRuntime {
 		v.add(proto.ReasonRuntimeNotReady, "runtime", i18n.Args{"runtime": v.spec.Runtime, "machine": name})
 		return
 	}
-	if ch.Kind != proto.ChannelManaged && !slices.Contains(mr.Channels, ch.Name) {
+	if !hasChannel {
 		v.add(proto.ReasonChannelNotReady, "channel", i18n.Args{"runtime": v.spec.Runtime, "machine": name})
 	}
 }

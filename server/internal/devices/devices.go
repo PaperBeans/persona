@@ -125,6 +125,9 @@ type Options struct {
 	// HeldChanged: what is held for a machine's Agents changed (held.go): its rows are published again, with
 	// HeldMessages' read anew (the assistant's publishSessions). nil: nobody draws them.
 	HeldChanged func(machine string)
+	// DoctorChecks returns manager-side self-check entries appended to a machine's node.doctor / node.doctor.fix
+	// report (for example, mismatches between selectable picker launchers and the execution catalog). nil: none.
+	DoctorChecks func(ctx context.Context, machine string, lang i18n.Lang, fix bool) []devicewire.DoctorCheck
 }
 
 // Devices is every computer the manager carries.
@@ -848,7 +851,7 @@ func (d *Devices) callNode(ctx context.Context, p devicewire.NodeCall) (json.Raw
 		}
 	}
 	if p.Method == "node.doctor" || p.Method == "node.doctor.fix" {
-		out = m.enrichDoctorRouteLeases(out)
+		out = m.enrichDoctor(ctx, p.Method, params, out)
 	}
 	if out == nil {
 		out = json.RawMessage(`{}`)
@@ -1167,7 +1170,7 @@ func (d *Devices) CallNode(ctx context.Context, id, method string, params json.R
 		m.recordModeSet(actor, sid, from, to, out)
 	}
 	if method == "node.doctor" || method == "node.doctor.fix" {
-		out = m.enrichDoctorRouteLeases(out)
+		out = m.enrichDoctor(ctx, method, params, out)
 	}
 	return out, nil
 }

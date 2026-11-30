@@ -3,7 +3,8 @@ import { conversationID, todoID } from "../lib/ids-wire";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Todo, TodoBoardProjection } from "../lib/todos";
+import { todoAskID, type TodoBoardProjection } from "../lib/todo-board-wire";
+import type { Todo } from "../lib/todos";
 
 vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -62,6 +63,12 @@ const board: TodoBoardProjection = {
     counts: { needs_you: 2, in_progress: 0, pending_review: 0, waiting: 0, done: 1, total: todos.length },
     todo_ids: todos.map(({ id }) => todoID(id)),
   }],
+  pending_decisions: ["parent", "todo_od_independent"].map((id) => ({
+    todo_id: todoID(id),
+    ask_id: todoAskID("decision:" + id),
+    asked_at: at,
+    ask: { ...ask, options: ask.options.map(({ label }) => ({ label, leads_to: "" })) },
+  })),
   sidebar_tree: [],
   counts: { needs_you: 2, can_wait: 1, in_progress: 0, pending_review: 0, waiting: 0, todo: 1, someday: 0, done: 1, cancelled: 1, open_total: 5 },
 };
@@ -142,7 +149,7 @@ describe("the Web To-dos projection and saved views", () => {
     expect(ids(section("done"))).toEqual(["finished"]);
     expect(ids(section("cancelled"))).toEqual(["abandoned"]);
 
-    // Filters narrow the list only. Batch Decide counts rows with a decision the user can answer.
+    // List filters leave the server-selected batch rounds and Needs you total intact.
     await click(control("radio", t("todos.kind_filter_todos")));
     expect(ids(section("todo"))).toEqual(["ordinary"]);
     expect(find("todos-header-attention")?.dataset.count).toBe(String(count));

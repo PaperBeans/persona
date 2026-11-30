@@ -296,8 +296,9 @@ func (d execDecl) verdicts(machine string, lang i18n.Lang) []proto.CombinationVe
 }
 
 // reportedLauncher says whether a computer's last reported launchers (the hub's copy, launchersZshrcKey) name one
-// called name. It lists no devices: a start or message on a launcher no computer reported and the hub does not
-// keep reads only the hub's own declarations (withBindingTurn), so the node calls a start makes stay as they were.
+// called name. Plain "claude" may be omitted from launchers.zshrc when another Claude shell launcher exists while a
+// computer still reports claude_version (#4660), so "claude" falls through once any launcher snapshot exists. For other
+// unknown names it lists no devices, so the node calls a start makes stay as they were.
 func (s *Service) reportedLauncher(ctx context.Context, name string) bool {
 	st := &s.models
 	st.zshrcMu.Lock()
@@ -313,5 +314,5 @@ func (s *Service) reportedLauncher(ctx context.Context, name string) bool {
 			return true
 		}
 	}
-	return false
+	return name == "claude" && len(seen) > 0
 }

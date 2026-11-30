@@ -171,5 +171,10 @@
   "orca_stopped": "Orca はインストールされていますが、起動していません",
   "orca_stopped_hint": "このコンピューターのエンジンが Orca の場合は先に開いてください。別のエンジンを使う場合は無視してかまいません",
   "orca_incompatible": "Orca {version} は実行中ですが、このバージョンの Persona と互換性がありません",
-  "orca_incompatible_hint": "Orca と Persona を最新バージョンに更新してください"
+  "orca_incompatible_hint": "Orca と Persona を最新バージョンに更新してください",
+  "execution_channels_ok": "選択可能なランチャーはすべて実行チャネルと一致しています",
+  "execution_channels_mismatch": "選択可能でも実行チャネルで利用できないランチャー：{count} 件（先頭：{first}）",
+  "execution_channels_mismatch_hint": "ランチャー（{launchers}）はこのコンピューターの選択画面に表示されますが、実行チャネル側で準備できていません。モデル設定でランチャーを更新するか、このコンピューターのランチャー同期とログイン状態を確認してください",
+  "execution_channels_no_alias": "実行カタログに対応するチャネルがありません",
+  "execution_channels_item": "{launcher}：{reason}"
 }

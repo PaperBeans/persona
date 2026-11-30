@@ -588,7 +588,7 @@ func (s *Service) toolTodoDone(ctx context.Context, machine, self, name string, 
 	needsConfirm := todoHasWork(t, s.settings(ctx).todosV2On())
 	if complete {
 		if err := s.taskCloseActivityError(ctx, t, now); err != nil {
-			return "", s.taskCloseToolError(ctx, err)
+			return "", s.taskCloseToolError(ctx, err, taskCloseGuideComplete)
 		}
 		needsConfirm = s.todoCompleteNeedsConfirm(ctx, t, self)
 	}
@@ -606,7 +606,7 @@ func (s *Service) toolTodoDone(ctx context.Context, machine, self, name string, 
 	}
 	out, err := s.editTodoWithCloseActivity(ctx, t.ID, db.TodoEdit{Done: &complete}, complete)
 	if err != nil {
-		return "", fmt.Errorf("the change could not be saved, nothing changed: %w", s.taskCloseToolError(ctx, err))
+		return "", fmt.Errorf("the change could not be saved, nothing changed: %w", s.taskCloseToolError(ctx, err, taskCloseGuideComplete))
 	}
 	if complete && s.supervisedTaskRecoveryEnabled(ctx) {
 		if recErr := s.ResetSupervisedTaskRecovery(ctx, t.ID); recErr != nil {

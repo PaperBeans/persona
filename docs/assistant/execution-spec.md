@@ -22,7 +22,9 @@ aliases and the ledger), `execution_project.go` (tiers and picks), `execution_la
 A channel has a kind (`proto.ChannelKind`):
 
 - `native`: a runtime's own sign-in on a computer (a subscription login). Named `native:<runtime>`; a computer has it
-  when its launcher list shows the runtime's own launcher.
+  when its launcher list shows the runtime's own launcher, or for Claude Code (`native:claude`) whenever the computer
+  reports `claude_version` (matching #4660, because a node omits plain `claude` from its launcher list when the shell
+  defines another Claude launcher).
 - `managed`: a gateway or API connection Persona keeps: one key, one set of headers, one proxy and one device scope,
   shared by every runtime that speaks one of its protocols. Kept in `execution.channels` (key and headers sealed,
   re-sealed by the key rotation). Every Persona-managed launcher of its own (not folded into a channel yet) is also
@@ -149,8 +151,10 @@ So Claude Code declares `["model", "effort"]`; an effort a channel takes as a mo
 ## Computer readiness
 
 What a computer has is what the hub last saw there, without asking the node: the runtimes and channels of its
-launcher list, and the managed channels whose device scope includes it. A computer that has not synced yet is
-`known: false`.
+launcher list, built-in `claude` (`native:claude`) whenever the computer reports `claude_version` (and no managed
+launcher took the name `claude`), and the managed channels whose device scope includes it. A computer that has not
+synced its launcher list yet is `known: false`, though combinations already established from `claude_version` (such as
+`native:claude`) still validate without a `readiness_unknown` notice.
 
 ## ValidateCombination
 

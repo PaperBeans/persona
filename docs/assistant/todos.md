@@ -1651,9 +1651,12 @@ With the advanced manager setting `assistant.complete_agentless_todos` enabled (
 
 Persona keeps a to-do open while a linked, live Agent is monitoring, running work in the background, or waiting for a
 scheduled wake. The completion tool, closing reviews and automatic completion all check this work. A supervisor can
-add the requirement to the completion criteria, ask the Agent to wrap up, or ask the owner for a decision. If the owner
-chooses Complete or Pass in the app, an approval card explains why the Agent is still active and asks them to confirm.
-Declining a completion request keeps a supervisor from accepting the same stretch of work before an Agent starts a new turn.
+add the requirement to the completion criteria and ask the Agent to wrap up. If the work is done but the owner must
+decide whether to close despite that activity, the supervising conversation uses `accepted` with `user_check: true`;
+the owner's app Pass asks for explicit confirmation. A `needs_user` answer records what to do but never releases the
+guard. A coding task leader instead escalates the decision to its supervising conversation with `needs_user`. The owner
+can also choose Complete or Pass in the app and explicitly confirm closing. Declining a completion request keeps a
+supervisor from accepting the same stretch of work before an Agent starts a new turn.
 
 A to-do it makes is the user's own (no `origin`), except a piece of a request it will hand out ("Requests in pieces") or a to-do it opens for a Lark topic ("Opening a to-do from a topic"): work for an agent still goes through `task_plan`. In a health conversation, anything that writes asks first (`confirmOutbound`, `health.md`). The generated CLAUDE.md tells the assistant to use `todo_create` when the user says to note a to-do or to remind them of something.
 
