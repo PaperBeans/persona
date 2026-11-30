@@ -728,6 +728,11 @@ func TestPRFollowupProviderHostUnsupportedAndRecovery(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// The MR is the to-do's delivery PR, as acceptance requires of a follow-up: its URL parses as no repository link,
+	// so the stage ledger's PR carries it.
+	if err := st.PutSetting(ctx, reportStagesKey, map[string]todoStage{fupTodo: {Stage: "review", PR: acmeMR}}); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.UpsertPRFollowups(ctx, fupTodo, fupSup, "conv_origin", []string{acmeMR}, t0); err != nil {
 		t.Fatal(err)
 	}
@@ -840,6 +845,7 @@ func TestPRFollowupGitLabAuthErrorRecordsHostNotConnectedAndRecovers(t *testing.
 	}); err != nil {
 		t.Fatal(err)
 	}
+	bindDeliveryPR(t, st, fupTodo, glMR)
 	if err := st.UpsertPRFollowups(ctx, fupTodo, fupSup, "conv_origin", []string{glMR}, t0); err != nil {
 		t.Fatal(err)
 	}
