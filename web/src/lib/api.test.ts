@@ -58,7 +58,8 @@ describe("readable hub errors", () => {
     expect(errorText(error)).toContain(error.message);
   });
 
-  it("declares client features including tool_views on REST requests unless overridden", async () => {
+  it("declares client features including counts_view and tool_views on REST requests unless overridden", async () => {
+    expect(CLIENT_FEATURES).toContain("counts_view");
     expect(CLIENT_FEATURES).toContain("tool_views");
     const fetch = vi.fn().mockImplementation(() => Promise.resolve(new Response("{}", { status: 200 })));
     vi.stubGlobal("fetch", fetch);

@@ -28,6 +28,8 @@ func (s *Service) modulePorts() modapi.Ports {
 		Delivery: briefDeliveryPort{s: s},
 		DayRecap: briefDayRecapPort{s: s},
 		Prompts:  briefPromptPort{},
+
+		WeeklyReview: weeklyReviewPort{s: s},
 	}
 }
 

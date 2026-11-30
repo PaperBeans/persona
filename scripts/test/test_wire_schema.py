@@ -216,6 +216,12 @@ def prompt_caches():
         yield "PromptCache", f"{where}.input.prompt_cache", c["input"]["prompt_cache"]
 
 
+def weekly_reviews():
+    """(definition, sample) of every weekly review shape weekly-review pins (#19125)."""
+    for where, c in domain_cases("weekly-review"):
+        yield c["expected"]["definition"], f"{where}.expected.value", c["expected"]["value"]
+
+
 def urgent_call_values():
     """(definition, sample) of every urgent-call bus wire value."""
     for where, c in domain_cases("urgent-call"):
@@ -228,7 +234,8 @@ SAMPLES = {"agent-view.schema.json": agent_views, "counts.schema.json": counts_v
            "recents.schema.json": recent_setups, "urgent-call.schema.json": urgent_call_values,
            "todo-board.schema.json": todo_boards,
            "todo-external-run.schema.json": todo_external_runs,
-           "todo-view.schema.json": todo_views, "todo-wait.schema.json": todo_waits}
+           "todo-view.schema.json": todo_views, "todo-wait.schema.json": todo_waits,
+           "weekly-review.schema.json": weekly_reviews}
 
 
 def walk(validator, here, schema, value, at, reached):

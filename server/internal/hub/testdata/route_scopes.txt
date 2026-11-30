@@ -215,6 +215,7 @@ machines.read        GET /api/v1/assistant/machine-resources
 -                    GET /api/v1/assistant/north-star
 -                    GET /api/v1/assistant/organization/snapshot
 -                    GET /api/v1/assistant/outbound-messages
+tasks.schedule       GET /api/v1/assistant/placement/audit
 tasks.schedule       GET /api/v1/assistant/placement/pending
 -                    GET /api/v1/assistant/places
 -                    GET /api/v1/assistant/readiness
@@ -497,6 +498,9 @@ todos.read           GET /api/v1/todos/{id}/workspace-rules
 -                    GET /api/v1/usage/projects
 -                    GET /api/v1/usage/projects/detail
 -                    GET /api/v1/usage/windows
+-                    GET /api/v1/weekly-review/settings
+-                    GET /api/v1/weekly-reviews
+-                    GET /api/v1/weekly-reviews/{id}
 agents.read          GET /api/v1/workspace-board
 agents.read          GET /api/v1/workspace-board/activity
 agents.read          GET /api/v1/workspace-board/activity/{revision}
@@ -772,6 +776,7 @@ agents.control       POST /api/v1/interactions/{id}/resolve
 -                    POST /api/v1/machines/{mid}/processes/{pid}/kill
 -                    POST /api/v1/machines/{mid}/reconnect
 -                    POST /api/v1/machines/{mid}/services/action
+-                    POST /api/v1/machines/{mid}/spaces/close
 -                    POST /api/v1/machines/{mid}/spaces/{wid}/rename
 -                    POST /api/v1/machines/{mid}/storage/cleanup
 -                    POST /api/v1/machines/{mid}/storage/trash
@@ -878,6 +883,7 @@ todos.write          POST /api/v1/todos/{id}/workspace-naming/preview
 -                    POST /api/v1/translate
 -                    POST /api/v1/translate/mail
 -                    POST /api/v1/translate/message
+-                    POST /api/v1/weekly-reviews
 -                    POST /api/v1/workspace-board
 -                    POST {adminUploadPath}
 -                    POST {base}/bindings/{key}/run
@@ -923,6 +929,7 @@ assistant.dispatch_policy PUT /api/v1/assistant/dispatch-policy
 -                    PUT /api/v1/assistant/health/items
 -                    PUT /api/v1/assistant/history
 -                    PUT /api/v1/assistant/memory/{name}
+tasks.schedule       PUT /api/v1/assistant/placement/machine-verdicts
 -                    PUT /api/v1/assistant/places/{id}
 -                    PUT /api/v1/assistant/repositories/{id}
 -                    PUT /api/v1/assistant/repositories/{id}/mirrors/{machine_id}
@@ -1020,6 +1027,7 @@ todos.write          PUT /api/v1/todos/{id}/repositories/{repo_id}/links
 todos.write          PUT /api/v1/todos/{id}/spaces/{mid}/{space...}
 -                    PUT /api/v1/todos/{id}/thread
 todos.write          PUT /api/v1/todos/{id}/workspace-rules
+-                    PUT /api/v1/weekly-review/settings
 -                    PUT /api/v1/workspace-board/settings
 -                    PUT {base}
 -                    PUT {base}/bindings/{key}

@@ -23,6 +23,8 @@ type Ports struct {
 	Delivery DeliveryPort
 	DayRecap DayRecapPort
 	Prompts  PromptPort
+	// WeeklyReview is the weekly-review module's (weekly_review.go).
+	WeeklyReview WeeklyReviewPort
 }
 
 // TaskPort reads task/board/direction/metric state and weekly setup suggestions from the core.

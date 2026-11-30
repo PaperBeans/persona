@@ -115,7 +115,7 @@ func (s *Service) ownSettings() []ownSetting {
 }
 
 // moduleSettingKeys are the keys below that a feature module serves (modules.go moduleStored).
-var moduleSettingKeys = map[string]bool{"assistant.briefing_waits": true}
+var moduleSettingKeys = map[string]bool{"assistant.briefing_waits": true, weeklyReviewSettingKey: true}
 
 func (s *Service) allOwnSettings() []ownSetting {
 	getSet := []string{"get", "set"}
@@ -357,6 +357,13 @@ func (s *Service) allOwnSettings() []ownSetting {
 			get: s.moduleSettingGet("assistant.briefing_waits"),
 			set: s.moduleSettingSet("assistant.briefing_waits", "change_briefing_waits",
 				"assistant.briefing_waits updated; the next briefing's deterministic wait lists use it.")},
+		{Setting: Setting{Key: weeklyReviewSettingKey, Title: "Weekly review", Actions: getSet,
+			About: "whether Persona prepares a review of the owner's last seven days on its own each week, on which weekday and at " +
+				"what local time, and which sources it may read; a review asked for by hand is prepared either way",
+			Value: "the whole object {enabled, weekday 1 (Monday)–7 (Sunday), time \"HH:MM\", sources {todos, assistant}}; null restores the defaults (off, Friday 17:00, every source)"},
+			get: s.moduleSettingGet(weeklyReviewSettingKey),
+			set: s.moduleSettingSet(weeklyReviewSettingKey, "change_weekly_review",
+				weeklyReviewSettingKey+" updated; the next weekly review follows it.")},
 		{Setting: Setting{Key: "assistant.interject_background", Title: "Move running work to the background when I interject", Actions: getSet,
 			About: "off (the default): a message the user sends while a Claude conversation is still answering waits until the command " +
 				"or subagent running in the foreground ends; on: that work moves to the background (it goes on and reports when done) " +

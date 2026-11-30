@@ -48,6 +48,7 @@ import { unlistedConversations } from "./conversation-origins";
 import { directionTreeAwaitsHello } from "./direction-tree";
 import { configureMessageFeedback, resetMessageFeedback } from "./message-send";
 import { afterEvent, afterHello, graceUntil, isResumed, NO_CURSOR, RESTART_FAST_MS, retryDelay, shownConn, wsQuery, type Drop, type EventCursor } from "./reconnect";
+import { currentCountsHub, parseCountsView, readCountsViews, reduceCountsViews, writeCountsViews, type CountsViewEvent, type KeptCountsViews } from "./counts-view";
 
 export type Conn = "connecting" | "online" | "offline";
 
@@ -84,6 +85,8 @@ export interface State {
   /** Compact list rows never overwrite a chat's complete details in sessions. */
   sessionSummaries: Session[];
   sessionCounts: ListCounts | null;
+  /** The last accepted counts view of each hub and manager (lib/counts-view.ts). */
+  countsViews: KeptCountsViews;
   /** List rows of open tasks' agents the Agents window does not hold, by runtimeIdentity (#3274): the list's deltas
    *  for them and an exact lookup for one no list has, so a task's state never reads a missing agent as stopped. */
   taskRows: Record<string, Session>;
@@ -177,6 +180,7 @@ let state: State = {
   sessions: {},
   sessionSummaries: [],
   sessionCounts: null,
+  countsViews: readCountsViews(),
   taskRows: {},
   seen: {},
   interactions: [],
@@ -1129,6 +1133,25 @@ export function onHello(f: () => void): () => void {
 // The assistant's live updates about the page itself rather than one conversation: only the shown manager's count.
 const PAGE_EVENTS = new Set(["assistant_schedule", "assistant_saved_prompts", "assistant_starred"]);
 
+function applyCountsView(event: CountsViewEvent) {
+  const countsViews = reduceCountsViews(state.countsViews, event);
+  if (countsViews === state.countsViews) return;
+  writeCountsViews(countsViews);
+  set({ countsViews });
+}
+
+/** The roster removes views of managers it no longer lists and of online managers that lost the capability. */
+export function syncCountsRoster(roster: { managers: readonly { id: string; online: boolean; installing?: string; counts_view?: boolean }[] } | null) {
+  if (!roster) return;
+  const hub = currentCountsHub();
+  const capable = state.features.includes("counts_view");
+  for (const id of Object.keys(state.countsViews[hub] ?? {})) {
+    const manager = roster.managers.find((m) => m.id === id && !m.installing);
+    if (!manager) applyCountsView({ event: "leftRoster", hub, manager: id });
+    else if (capable && manager.online && manager.counts_view !== true) applyCountsView({ event: "unavailable", hub, manager: id });
+  }
+}
+
 function onMessage(msg: Record<string, unknown>) {
   cursor = msg.type === "hello" ? afterHello(cursor, msg) : afterEvent(cursor, msg);
   switch (msg.type) {
@@ -1149,6 +1172,7 @@ function onMessage(msg: Record<string, unknown>) {
         hubName: typeof msg.hub_name === "string" ? msg.hub_name : "",
         mesh: Array.isArray(mesh) ? mesh : [],
       });
+      if (!state.features.includes("counts_view")) applyCountsView({ event: "unsupported", hub: currentCountsHub() });
       // After the state has this hello's features: a hook reads them. The desktop's registration (lib/attention-signals.ts)
       // took an empty list for a hub without desktop_unregister and closed this socket, so a desktop app with system
       // notifications off never got a live update after loading. Also: a hub that came back may serve a new web build
@@ -1227,6 +1251,16 @@ function onMessage(msg: Record<string, unknown>) {
       machinesRev++;
       set({ machines: stableMachines(state.machines, (msg.machines as Machine[] | null) ?? []) });
       break;
+    case "counts": {
+      if (typeof msg.manager !== "string" || !msg.manager) break;
+      const hub = currentCountsHub();
+      if (msg.view === null) applyCountsView({ event: "arrivedEmpty", hub, manager: msg.manager });
+      else {
+        const view = parseCountsView(msg.view);
+        if (view) applyCountsView({ event: "arrived", hub, manager: msg.manager, view });
+      }
+      break;
+    }
     case "sessions_list":
       // A hint is not a checkpoint. Even resumed connections must check the HTTP epoch.
       runtimeSessions.invalidate(msg);
@@ -2473,11 +2507,13 @@ export function reset() {
   clearTimeout(handoffTimer);
   handoffTimer = undefined;
   Object.values(state.launches).forEach((launch) => releaseAttachments(launch.attachments));
+  writeCountsViews({});
   set({
     machines: [],
     sessions: {},
   sessionSummaries: [],
   sessionCounts: null,
+    countsViews: {},
     taskRows: {},
     seen: {},
     interactions: [],

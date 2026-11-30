@@ -125,6 +125,9 @@ SERVER = {
     "briefing": {},
     "office": {},
     "phone-extra": {},
+    # The weekly review's list and settings answer on the test hub (an empty list, the defaults); POST would start a
+    # review, which the gate leaves alone.
+    "weekly-review": {"routes": ["/api/v1/weekly-reviews", "/api/v1/weekly-review/settings"]},
 }
 
 # What the web app shows of a module (web/e2e/module-gate.mjs). An entry:
