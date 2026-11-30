@@ -592,6 +592,10 @@ const (
 	CodeMachinePending  = "machine_pending"  // the machine has not been confirmed as the user's yet
 	CodeClaudeMissing   = "claude_missing"   // Claude Code is not installed (or not on the launcher's PATH) there
 	CodeLauncherMissing = "launcher_missing" // the launcher (a ~/.zshrc function or alias) is not there
+	// CodeLauncherIncompatible: the resolved or requested launcher cannot run this execution mode or origin (for
+	// example an unattested runtime on origin:inbox, or TRAE CLI outside an attested Inbox conversation). Permanent;
+	// retrying cannot help.
+	CodeLauncherIncompatible = "launcher_incompatible"
 	// CodeTerminalNotReady: the new tab's terminal would not take the start command (herdr's pane_send_failed), or the
 	// start line never showed in an Orca tab and never ran (node/startevidence.go, #10588); nothing ran, the tab is
 	// closed, a retry may work (node/typedstart.go). 503, retryable.
@@ -603,6 +607,9 @@ const (
 	// computer, so no wait would bring its session up. The launcher's sign-in (launcher health's auth), not a stalled
 	// start; the new tab is closed, and someone runs `codex login` on that computer.
 	CodeCodexNotLoggedIn = "codex_not_logged_in"
+	// CodeCodexInvalidConfigModel: a Codex config.toml specifies an invalid model value (e.g. a display name with spaces)
+	// that Codex CLI would reject; refused before launching until cleared or fixed to a valid slug.
+	CodeCodexInvalidConfigModel = "codex_invalid_config_model"
 	// CodeShellWaiting: the new tab's shell stopped on a question of its startup files (an update prompt, [Y/n]) before
 	// the start command was typed (#2570). Nothing ran; the tab is kept a while for someone to answer (node/shellsettle.go).
 	CodeShellWaiting = "shell_waiting"
@@ -629,6 +636,17 @@ const (
 	// CodeModesUnsupported: an agent in a terminal whose mode, effort and model are its start's (cursor, agy).
 	CodeModesUnsupported    = "modes_unsupported"
 	CodeEffortChangePending = "effort_change_pending"
+	// CodeModesProcessUnknown: Allow Everything needs a restart, and Persona cannot tell which Claude Code process runs
+	// the session yet, so it could not tell when that process exits.
+	CodeModesProcessUnknown = "modes_process_unknown"
+	// CodeModesBypassUnavailable: Allow Everything is not in this running Claude Code process's shift+tab cycle and the
+	// session cannot be restarted automatically into it.
+	CodeModesBypassUnavailable = "modes_bypass_unavailable"
+	// CodeModesNoComposer: Claude Code's input box / footer is not visible in the terminal (for example scrolled away
+	// or covered by a menu), so Persona pressed nothing.
+	CodeModesNoComposer = "modes_no_composer"
+	// CodeModesTUIFailed: cycling shift+tab in the terminal did not reach the requested permission mode.
+	CodeModesTUIFailed = "modes_tui_failed"
 	// A Codex on the terminal route, whose model and effort the node types as `/model <model> --reasoning=<level>`
 	// (node/codex_terminal_modes.go, #12572). CodeModesCodexVersion: a Codex older than 0.169 started the session, and
 	// its /model takes no arguments. CodeModesCodexNoRollout: the session has no rollout yet to confirm a change by.

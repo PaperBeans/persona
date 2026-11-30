@@ -635,7 +635,7 @@ export class ClientModel {
         this.stopReconnect(); this.error = error.resultUnknown ? 'result_unknown' : error.code; return;
       }
       if (error.status === 401 || error.status === 403) this.stopReconnect();
-      this.error = error.resultPending ? 'pending' : error.resultUnknown ? 'result_unknown' : error.status === 401 ? 'welcome' :
+      this.error = error.resultPending ? 'pending' : error.userMessage ? error.userMessage : error.resultUnknown ? 'result_unknown' : error.status === 401 ? 'welcome' :
         error.status === 403 ? 'permission_denied' : error.status === 409 || error.status === 410 ? 'request_updated' : 'failed';
     } else this.error = ['offline', 'pending_action'].includes(error.message) ? error.message : 'failed';
   }

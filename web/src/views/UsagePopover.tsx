@@ -10,6 +10,7 @@ import { useShownManager } from "../lib/manager-choice";
 import { getState } from "../lib/store";
 import { balanceEmpty, balanceText } from "../lib/usage-balance";
 import { useCloseOnBack } from "../lib/back-close";
+import { useUsageAlertAt } from "../lib/sidebar-usage";
 import { accountPace } from "../lib/usage-pace";
 import { groupByProvider, planNote, providerTitle, remainingText, TIMELINE_CAP_MS, TIMELINE_TICKS_HOURS, timelinePosition, type PopoverAccount, type ProviderGroup } from "../lib/usage-popover";
 import {
@@ -456,11 +457,26 @@ export function UsagePopover({
       setTick(Date.now());
     } else if (phase === "open") setPhase("closing");
   }
+  useUsageAlertAt(); // the bars' tones follow the alert level (lib/sidebar-usage.ts)
   const dialogRef = useRef<HTMLDivElement>(null);
   const narrow = useMedia(NARROW_QUERY);
   const close = useCallback(() => onClose?.(), [onClose]);
   // On a narrow screen Back closes the popover before the drawer under it (lib/back-close.ts).
   useCloseOnBack(open, close, narrow);
+  // A press outside closes it, whichever host opened it (the sidebar's strip, Settings › General). A press on the
+  // trigger is the host's own: the strip's toggles it, Settings' opens it. Escape is the host's too (useEscapeClose),
+  // so it works while this chunk still loads and closes only the topmost overlay.
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: PointerEvent) => {
+      const target = e.target;
+      if (target instanceof Node && anchor?.contains(target)) return;
+      if (target instanceof Element && target.closest("[data-usage-popover]")) return;
+      close();
+    };
+    addEventListener("pointerdown", down, true);
+    return () => removeEventListener("pointerdown", down, true);
+  }, [open, anchor, close]);
   // Opened: the keyboard focus moves into the popover. Closed (Escape, Back, its trigger): it goes back to the trigger,
   // unless the close moved it elsewhere on purpose (a click on another control).
   useLayoutEffect(() => {

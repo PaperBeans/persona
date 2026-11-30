@@ -908,6 +908,20 @@ workbench, topics and pushes, about 10k lines) is moving into the `lark` module 
   Switched off in the `modules` row it is the same: `larkhost`, `botport` and `cliport` all follow the switch ("The
   switch").
 
+### Weekly review
+
+The weekly review is a built-in module (`server/internal/modules/weekly-review`, #19125; `docs/assistant/weekly-review.md`).
+It was written as a module from its first line, so it reaches the core only through `modapi`:
+
+- **The module owns** its setting's meaning (`assistant.weekly_review`: defaults, validation, card text), the five
+  routes under `/api/v1/weekly-reviews` and `/api/v1/weekly-review/settings`, the `weekly-review` job that prepares the
+  scheduled and requested reviews, and every page's numbers and words.
+- **The core keeps** the stored setting (`Settings.WeeklyReview`, byte for byte), the to-dos and the reply-wait events it
+  reads, and the module's records as settings rows under `weekly_review.`, all behind `modapi.WeeklyReviewPort`
+  (`server/internal/assistant/modules_weekly_review.go`).
+- **With the module absent** the routes answer 404, no review is prepared, `module.weekly-review` is not announced and
+  `assistant.weekly_review` is hidden from persona_settings; the stored setting and the kept reviews stay.
+
 ### How to add a module
 
 These steps move a feature of this repository into an in-tree module, and step 3 changes Core paths (the

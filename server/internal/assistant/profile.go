@@ -270,6 +270,10 @@ type Settings struct {
 	// defaults (the supervision thresholds); changes go through persona_settings' ordinary owner approval (modules.go),
 	// except the administrator's exact reversible-setting switch for this key.
 	BriefingWaits moduleValue `json:"briefing_waits,omitempty"`
+	// WeeklyReview is the weekly-review module's setting (internal/modules/weekly-review, #19125): when the review is
+	// prepared on its own and which sources it reads. Kept here as stored, also while the module is off; nil uses the
+	// module's defaults.
+	WeeklyReview moduleValue `json:"weekly_review,omitempty"`
 	// InterjectBackground: a message the user sends while a Claude conversation is still answering moves what runs in
 	// the foreground (Bash commands, subagents) to the background, so the message is taken up at once instead of after
 	// them (Claude Code 2.1.139 or later, node/assistant_interject.go). nil is off (the default). A round the

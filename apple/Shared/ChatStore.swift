@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 import PersonaWire
 
 /// One tool invocation with its result, as shown in a chat.
@@ -566,12 +567,20 @@ final class ChatStore {
     func applyNative(_ new: [Item], span: ItemSpan, backlog: Bool = false, hasMore: Bool? = nil, moreAfter: Bool = false) -> Gap {
         let new = new.publicRefusals()
         arrivedAt = .now
-        defer { newestArrived() }
+        let before = (history, covered, self.hasMore, awaitsCacheBaseline)
+        defer {
+            if before != (history, covered, self.hasMore, awaitsCacheBaseline) { scheduleSave() }
+            newestArrived()
+        }
         if let h = span.history, let mine = history, h != mine {
+            let needsReload = (span.from ?? 0) > 0
+            if needsReload { flushCache() } // submit any valid old snapshot before clearing the store
             reset()
             history = h
-            if let from = span.from, from > 0 { return .reload } // the rest of a file we never saw from its start
+            awaitsCacheBaseline = needsReload
+            if needsReload { return .reload }
         }
+        if span.from == 0 || (span.from == nil && (backlog || span.to != nil)) { awaitsCacheBaseline = false }
         if let h = span.history { history = h }
         guard let to = span.to else {
             mergeNative(new, backlog: backlog, hasMore: hasMore)
@@ -1032,19 +1041,24 @@ final class ChatStore {
         }
     }
 
-    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    /// Match the app snapshot cadence. Tail selection, encoding and comparison all happen on the disk queue.
+    @ObservationIgnored private let cacheSaver = Throttle(gap: .seconds(60))
+    @ObservationIgnored private var keepsCache = true
+    /// A continuation from a different history cannot replace the cached tail until a baseline arrives.
+    @ObservationIgnored private var awaitsCacheBaseline = false
 
-    /// Writes the last two exchanges to the disk cache, a moment after the latest change.
+    func flushCache() { cacheSaver.flush() }
+
+    func stopCaching() {
+        keepsCache = false
+        cacheSaver.cancel()
+    }
+
     private func scheduleSave() {
-        saveTask?.cancel()
-        let key = key, cacheFolder = cacheFolder
-        saveTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled, let self else { return }
-            let tail = ChatCache.tail(self.items, turns: 2)
-            let more = self.hasMore || tail.count < self.items.count
-            let history = self.history, covered = self.covered
-            Task.detached(priority: .utility) { ChatCache.save(key, items: tail, hasMore: more, history: history, covered: covered, in: cacheFolder) }
+        guard keepsCache, !awaitsCacheBaseline else { return }
+        cacheSaver.run { [weak self] in
+            guard let self else { return }
+            ChatCache.queueSave(key, items: items, hasMore: hasMore, history: history, covered: covered, in: cacheFolder)
         }
     }
 
@@ -1076,6 +1090,7 @@ final class ChatStore {
         let latest = latest.publicRefusals()
         arrivedAt = .now
         defer { newestArrived() }
+        awaitsCacheBaseline = false
         // Pushes that came in while the page was on its way, past what it holds, stay (the next push finds the hole
         // between, if any). Not after another history: those seqs belong to the old file.
         let keep = span.history == nil || span.history == history ? items.filter { $0.seq > (span.to ?? .max) } : []
@@ -1090,7 +1105,8 @@ final class ChatStore {
         mergeNative(latest)
         mergeNative(keep)
         covered = span.to ?? lastSeq
-        scheduleRebuild() // also when the page is empty
+        scheduleSave() // also when a replacement page is empty
+        scheduleRebuild()
     }
 
     /// The node's `<persona-view-errors>` feedback after the assistant's snapshot (its last rich views failed their
@@ -1516,7 +1532,7 @@ nonisolated enum ScreenParser {
 /// On-disk copy of each conversation's last exchanges (Caches/chats), so opening or switching to a chat never
 /// shows a blank page while the hub catches up.
 nonisolated enum ChatCache {
-    private struct Entry: Codable {
+    private struct Entry: Codable, Sendable {
         var items: [Item]
         var hasMore: Bool
         var history: String?
@@ -1606,10 +1622,91 @@ nonisolated enum ChatCache {
         for f in files where f.pathExtension == "json" { try? FileManager.default.removeItem(at: f) }
     }
 
+    private struct CacheLocation: Hashable, Sendable {
+        let key: SessionKey
+        let root: URL?
+    }
+
+    private struct PendingWrite: Sendable {
+        let id: UUID
+        let entry: Entry
+        let trimsTail: Bool
+
+        var snapshot: Entry { trimsTail ? ChatCache.tailEntry(entry) : entry }
+    }
+
+    private struct Removal: Sendable {
+        let root: URL?
+        let group: String
+        let key: SessionKey?
+
+        func matches(_ location: CacheLocation) -> Bool {
+            root == location.root && group == location.key.group && (key == nil || key == location.key)
+        }
+    }
+
+    private struct Pending: Sendable {
+        var writes: [CacheLocation: PendingWrite] = [:]
+        var removals: [UUID: Removal] = [:]
+    }
+    private static let pending = OSAllocatedUnfairLock(initialState: Pending())
+
+    /// Keep the latest submitted value for a chat that reopens before its write reaches disk. Queued work carries
+    /// only the location and id, so superseded snapshots do not pile up behind a slow write.
+    @MainActor
+    static func queueSave(_ key: SessionKey, items: [Item], hasMore: Bool, history: String?, covered: Int?, in root: URL?,
+                          trimsTail: Bool = true) {
+        let location = CacheLocation(key: key, root: root)
+        let id = UUID()
+        let entry = Entry(items: items, hasMore: hasMore, history: history, covered: covered)
+        pending.withLock { $0.writes[location] = PendingWrite(id: id, entry: entry, trimsTail: trimsTail) }
+        CacheWrites.enqueue {
+            guard let write = pending.withLock({ $0.writes[location] }), write.id == id else { return }
+            let entry = write.snapshot
+            if entry.items.isEmpty {
+                remove(key, in: root)
+            } else {
+                save(key, items: entry.items, hasMore: entry.hasMore, history: entry.history, covered: entry.covered, in: root)
+            }
+            pending.withLock {
+                if $0.writes[location]?.id == id { $0.writes[location] = nil }
+            }
+        }
+    }
+
+    /// Order deletions after submitted writes and hide the old file from a chat opened while deletion is queued.
+    @MainActor
+    static func queueRemoval(group: String, key: SessionKey? = nil, in root: URL?) {
+        let id = UUID()
+        let removal = Removal(root: root, group: group, key: key)
+        pending.withLock {
+            $0.removals[id] = removal
+            $0.writes = $0.writes.filter { !removal.matches($0.key) }
+        }
+        CacheWrites.enqueue {
+            if let key { remove(key, in: root) } else { removeGroup(group, in: root) }
+            _ = pending.withLock { $0.removals.removeValue(forKey: id) }
+        }
+    }
+
+    private static func tailEntry(_ entry: Entry) -> Entry {
+        let items = tail(entry.items, turns: 2)
+        return Entry(items: items, hasMore: entry.hasMore || items.count < entry.items.count,
+                     history: entry.history, covered: entry.covered)
+    }
+
     static func load(_ key: SessionKey, in root: URL? = nil) -> (items: [Item], hasMore: Bool, history: String?, covered: Int?)? {
-        guard let url = url(key, in: root), let data = try? Data(contentsOf: url),
-              let e = try? JSON.decoder.decode(Entry.self, from: data) else { return nil }
-        return (e.items, e.hasMore, e.history, e.covered)
+        let location = CacheLocation(key: key, root: root)
+        let (queued, removing) = pending.withLock {
+            ($0.writes[location], $0.removals.values.contains { $0.matches(location) })
+        }
+        if let queued {
+            let entry = queued.snapshot
+            return entry.items.isEmpty ? nil : (entry.items, entry.hasMore, entry.history, entry.covered)
+        }
+        guard !removing, let url = url(key, in: root), let data = try? Data(contentsOf: url),
+              let entry = try? JSON.decoder.decode(Entry.self, from: data) else { return nil }
+        return (entry.items, entry.hasMore, entry.history, entry.covered)
     }
 
     static func removeAll() {
@@ -1626,14 +1723,13 @@ nonisolated enum ChatCache {
     static func save(_ key: SessionKey, items: [Item], hasMore: Bool, history: String? = nil, covered: Int? = nil, in root: URL? = nil) {
         guard let url = url(key, in: root), !items.isEmpty else { return }
         var entry = Entry(items: items, hasMore: hasMore, history: history, covered: covered)
-        guard var data = try? JSON.encoder.encode(entry) else { return }
+        guard var data = try? CacheWrites.encoder.encode(entry) else { return }
         if data.count > maxBytes { // screenshots make turns huge: keep the words, drop the pictures
             entry.items = items.filter { $0.kind != .image }
-            guard let slim = try? JSON.encoder.encode(entry) else { return }
+            guard let slim = try? CacheWrites.encoder.encode(entry) else { return }
             data = slim
         }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
+        CacheWrites.writeIfChanged(data, to: url)
     }
 
     /// Items from the `turns`-th last user question on; automatic prompts do not consume the budget (never half a transcript line: what a page before

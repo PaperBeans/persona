@@ -1724,7 +1724,7 @@ private struct AgentsList: View {
         // What this visit showed as Unread or Just finished: each keeps that place once seen, here or elsewhere (#12514);
         // noted again when rows that are read stay is chosen once more (the list's rows have not changed since).
         let noted: [SessionKey: AgentListOrder.Held] = model.seenRows == .stay ? needsSeen : [:]
-        let list = AnyView(sheets)
+        let queryObserved = AnyView(AnyView(sheets)
         .task(id: listQuery) {
             paginationArmed = false
             if !query.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
@@ -1740,6 +1740,8 @@ private struct AgentsList: View {
         .onChange(of: searching) { _, now in SearchTrace.shared.note("searching \(now)") }
         .onChange(of: query) { _, now in SearchTrace.shared.note("query '\(now)'") }
         #endif
+        )
+        let filterObserved = AnyView(AnyView(queryObserved)
         .onChange(of: machineFilter) { _, _ in kept = []; releaseSeenRows() }
         .onChange(of: hubFilter) { _, _ in releaseSeenRows() }
         .onChange(of: model.agentsHighlightsEnabled) { was, now in
@@ -1747,7 +1749,8 @@ private struct AgentsList: View {
         }
         .onChange(of: highlights.isUnsupported) { _, unsupported in
             if unsupported { storedHighlightsSelected = false }
-        }
+        })
+        let list = AnyView(AnyView(filterObserved)
         // Narrowed to one hub, another one made current (#11657): a computer of the hub before is not on this list, also
         // when the switch was made while the list was not there.
         .modifier(MachineFilterFollowsHub(hubFilter: hubFilter, machineFilter: $machineFilter))
@@ -1771,7 +1774,7 @@ private struct AgentsList: View {
             if showingHighlights { highlights.setHeld(phase != .idle) }
         }
         // Another section in front (the page stays in the window behind it, `MacPageStack`).
-        .background { PageFrontWatcher { front in feed.hold.set(.behind, !front) } }
+        .background { PageFrontWatcher { front in feed.hold.set(.behind, !front) } })
         // The row being read, brought back when a change took it off screen (`ReaderAnchor.reveal`). Around a local:
         // the chain above in a closure is type-checked with all of it.
         return ScrollViewReader { proxy in

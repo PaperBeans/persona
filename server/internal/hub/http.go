@@ -594,6 +594,7 @@ func (h *Hub) withMachine(fn func(http.ResponseWriter, *http.Request, *Machine))
 			writeErrCode(w, http.StatusGone, "conversation_deleted", i18n.Err("assistant-conversation_delete.deleted"))
 			return
 		}
+		w = apierr.WithMachine(w, m.name())
 		if sid := r.PathValue("sid"); sid != "" {
 			w = &conversationResponseWriter{ResponseWriter: w, machine: m, id: sid, header: w.Header().Clone()}
 		}
@@ -603,7 +604,9 @@ func (h *Hub) withMachine(fn func(http.ResponseWriter, *http.Request, *Machine))
 
 func callErr(w http.ResponseWriter, err error) {
 	if errors.Is(err, errManagerOffline) { // the manager that carries the machine is not there (devices_link.go)
-		writeErrCode(w, http.StatusServiceUnavailable, assistantwire.CodeAssistantOffline, errAssistantOffline)
+		body := apierr.CodeBody(w, http.StatusServiceUnavailable, assistantwire.CodeAssistantOffline, errAssistantOffline)
+		apierr.AttachMachineUserMessage(w, body, "apierr-apierr.manager_offline_machine", "apierr-apierr.manager_offline")
+		writeErrorBody(w, http.StatusServiceUnavailable, body)
 		return
 	}
 	apierr.Call(w, err)
@@ -611,6 +614,7 @@ func callErr(w http.ResponseWriter, err error) {
 
 // callNode relays a raw JSON result and keeps each caller's timeout and error mapping.
 func (h *Hub) callNode(w http.ResponseWriter, r *http.Request, m *Machine, method string, params any, timeout time.Duration, outdated string, args i18n.Args, handle ...func(error) bool) (json.RawMessage, bool) {
+	w = apierr.WithMachine(w, m.name())
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	if strings.HasPrefix(method, "git.") {
@@ -1000,9 +1004,10 @@ type sessionStartRequest struct {
 	DesktopProjectID string             `json:"desktop_project_id"`
 	// Host: the machine's enabled engine host to open in (herdr, orca, paseo…; #2576); empty: its default host.
 	// Checked by the node (an older node ignores it and starts in its engine).
-	Host           string `json:"host,omitempty"`
-	PermissionMode string `json:"permission_mode,omitempty"`
-	Effort         string `json:"effort,omitempty"`
+	Host           string                    `json:"host,omitempty"`
+	PermissionMode string                    `json:"permission_mode,omitempty"`
+	Effort         string                    `json:"effort,omitempty"`
+	Orchestrator   *proto.OrchestratorConfig `json:"orchestrator,omitempty"`
 	// LauncherDefaultEffort keeps an explicit launcher's effort at its native default.
 	LauncherDefaultEffort bool   `json:"launcher_default_effort,omitempty"`
 	Speed                 string `json:"speed,omitempty"`
@@ -1063,9 +1068,18 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 		writeErr(w, http.StatusBadRequest, errors.New("model_aliases require a new Claude Code session"))
 		return
 	}
+	if err := p.Orchestrator.Validate(); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	p.Orchestrator = p.Orchestrator.Normalized()
+	if p.Orchestrator != nil && p.ResumeSessionID != "" {
+		writeErr(w, http.StatusBadRequest, errors.New("orchestrator settings require a new Antigravity session"))
+		return
+	}
 	orig := p
 	replay := heldStartReplayOf(r.Context())
-	if strings.HasPrefix(p.ClientMsgID, proto.A2ADeliveryPrefix) {
+	if strings.HasPrefix(p.ClientMsgID, proto.A2ADeliveryPrefix) || strings.HasPrefix(p.ClientMsgID, proto.SegmentOnceIDPrefix) {
 		writeErrCode(w, http.StatusBadRequest, "client_msg_id_reserved", i18n.Err("hub-send.reserved_id"))
 		return
 	}

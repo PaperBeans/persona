@@ -183,11 +183,13 @@ describe("Agents list Filter menu (#4397) on the title row, the search in ⌘K (
     expect(host.querySelector('[data-testid="scoped-filter-strip"]')).toBeNull();
     expect(host.querySelectorAll('[data-testid="agent-chatlist-row"]')).toHaveLength(2);
 
-    // Search as Code: off the list until turned on in the menu, then its plan bar, which closes it again
+    // Search as Code lives under Search in, not the root controls; its existing plan bar still opens and closes.
     await act(async () => {
       document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     await openFilterMenu();
+    expect(menuRow(t("lib-agent-filter.search_as_code"))).toBeUndefined();
+    await chooseRow(t("lib-agent-filter.search_in"));
     await chooseRow(t("lib-agent-filter.search_as_code"));
     expect(host.querySelector('[data-testid="search-as-code-plan"]')).not.toBeNull();
     await act(async () => {

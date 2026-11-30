@@ -78,34 +78,52 @@ nonisolated struct TimelineDropMap: Equatable {
     }
 }
 
-/// Where on a month a dragged to-do would land: the day under the finger, from the grid's part in sight (the scroll
-/// view, in the month's coordinate space), how far it is scrolled and a day's height.
+/// Where on the months a dragged to-do would land (#18857, months scrolling up and down): the day under the finger, from
+/// each month's grid as laid out in the scroll's content (`blocks`, which scrolling does not move), the part of it in
+/// sight (`viewport`, in the month's coordinate space) and how far it is scrolled.
 nonisolated struct MonthDropMap: Equatable {
-    var grid = CGRect.zero
-    var scrolled: CGFloat = 0
-    var cell: CGFloat = 1
-    var rows = 1
-
-    /// The index of the day under `p` (0 is the first day shown), nil off the grid.
-    func day(_ p: CGPoint) -> Int? {
-        guard grid.contains(p), grid.width > 0, cell > 0 else { return nil }
-        let column = min(Int(((p.x - grid.minX) / (grid.width / 7)).rounded(.down)), 6)
-        let row = Int(((p.y - grid.minY + scrolled) / cell).rounded(.down))
-        guard row >= 0, row < rows, column >= 0 else { return nil }
-        return row * 7 + column
+    /// A month's grid in the content: its frame, the empty places before its 1st, its days and a week's height.
+    nonisolated struct Block: Equatable {
+        var grid: CGRect
+        var lead: Int
+        var days: [Date]
+        var cell: CGFloat
     }
 
-    /// How far the grid scrolls: its weeks' height past the part in sight.
-    var scrollRange: CGFloat { max(0, cell * CGFloat(rows) - grid.height) }
+    var viewport = CGRect.zero
+    var scrolled: CGFloat = 0
+    /// The content's height: how far it can scroll.
+    var content: CGFloat = 0
+    var blocks: [Date: Block] = [:]
 
-    /// Which way the grid scrolls while a finger is near its top or bottom edge (within `edge`), or past it: -1 up,
-    /// 1 down, 0 not, nor when the weeks all fit.
+    /// The day under `p`, nil off the months' days (an empty place, a title, out of sight).
+    func day(_ p: CGPoint) -> Date? {
+        guard viewport.contains(p) else { return nil }
+        let at = CGPoint(x: p.x - viewport.minX, y: p.y - viewport.minY + scrolled)
+        guard let block = blocks.values.first(where: { $0.grid.contains(at) }), block.grid.width > 0, block.cell > 0 else { return nil }
+        let column = min(Int(((at.x - block.grid.minX) / (block.grid.width / 7)).rounded(.down)), 6)
+        let row = Int(((at.y - block.grid.minY) / block.cell).rounded(.down))
+        let i = row * 7 + column - block.lead
+        return block.days.indices.contains(i) ? block.days[i] : nil
+    }
+
+    /// How far the months scroll: their height past the part in sight.
+    var scrollRange: CGFloat { max(0, content - viewport.height) }
+
+    /// Which way the months scroll while a finger is near the top or bottom of the part in sight (within `edge`), or
+    /// past it: -1 up, 1 down, 0 not, nor when they all fit.
     func autoscroll(_ p: CGPoint, edge: CGFloat) -> Int {
-        guard scrollRange > 0, grid.height > edge * 2 else { return 0 }
-        if p.y > grid.maxY - edge { return 1 }
-        if p.y < grid.minY + edge { return -1 }
+        guard scrollRange > 0, viewport.height > edge * 2 else { return 0 }
+        if p.y > viewport.maxY - edge { return 1 }
+        if p.y < viewport.minY + edge { return -1 }
         return 0
     }
+}
+
+/// The months' geometry, kept out of SwiftUI's sight: it changes on every frame of a scroll, and only a drag reads it.
+/// Lazy, so making the holder (a view's `@State`) costs nothing (P3).
+@MainActor final class MonthDropHolder {
+    lazy var map = MonthDropMap()
 }
 
 /// Saving a moved to-do: drawn there at once (the store), a toast that says where it went with Undo, and a failed save

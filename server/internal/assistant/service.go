@@ -317,6 +317,7 @@ type Service struct {
 	tbriefs          taskBriefBook          // task_brief.go
 	handoffs         todoHandoffRecordStore // test store, used only when the manager has no database
 	search           searchIndex            // search_index.go
+	kbDisk           kbDiskUse              // kb_stats.go: the data directory's size, measured again every kbStatsDiskEvery
 
 	deletedConversations conversationDeleteBook // conversation_delete.go
 	convSpaces           convSpaceBook          // conversation_space.go
@@ -430,6 +431,7 @@ type Service struct {
 	mcpWaitMu            sync.Mutex
 	mcpWaits             map[string]*mcpWaitReporter // live opted-in mcp.call requests, by their validated call id
 	agentArchives        agentArchiveBook
+	spaceCloses          spaceCloseBook            // close a space's previews and undos (space_close.go)
 	orphans              orphanBook                // tasks_orphan.go: the open to-dos nobody works on
 	agentNative          agentNativeBook           // the tools' own archives (agent_archive_native.go)
 	switchQ              switchQueue               // agents_switch's switches waiting for their agents' turns to end (agents_switch.go)
@@ -540,6 +542,7 @@ func New(o Options) *Service {
 	s.executionRoutes()     // execution_routes.go
 	s.executionPoolRoutes() // execution_pools_routes.go
 	s.agentArchiveRoutes()
+	s.spaceCloseRoutes()
 	s.idleArchiveRoutes()
 	s.agentNamingRoutes()  // agent_naming_request.go
 	s.questionReadRoutes() // question_reads.go

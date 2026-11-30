@@ -769,6 +769,10 @@ nonisolated enum Theme {
         static let gutterNarrow: CGFloat = 40
         /// A day of the month grid, at the least: its date and two lines.
         static let monthCell: CGFloat = 92
+        /// A day of the month in its compact and list styles (#18857): its date and a row of dots.
+        static let monthCellCompact: CGFloat = 58
+        /// Months the month view scrolls on to, either side of the one it opens on (#18857).
+        static let monthSpan = 12
         /// The width from which the week shows each to-do's own block with its time and state (iPad, Mac); narrower,
         /// a block is a few characters and the to-dos due at one time share one.
         static let wide: CGFloat = 600
@@ -778,8 +782,6 @@ nonisolated enum Theme {
         static let tint: Double = 0.14
         /// A done to-do, faded.
         static let doneFade: Double = 0.5
-        /// A day of the month grid that belongs to the month before or after.
-        static let outsideFade: Double = 0.45
         /// A to-do being dragged, where it was (#2045): where it would land is drawn in full.
         static let liftedFade: Double = 0.3
         /// How far the axis scrolls each frame while a dragged to-do is held near its top or bottom edge.

@@ -265,7 +265,7 @@ private fun ChatPage(
     val foldsBackground = pageTrays.foldsBackground
     val supervisingConversation = pageTrays.supervisingConversation
     val pageRequests = rememberChatPageRequests(key, chrome, renderStyle, composerService, snapshot, sessionList, machines,
-        allRequests, allMessages)
+        allRequests, allMessages, session)
     val machine = pageRequests.machine
     var taps by pageRequests.taps
     var interactionFeedback by pageRequests.interactionFeedback

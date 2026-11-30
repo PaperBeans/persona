@@ -264,28 +264,31 @@ struct TodoCalendarTests {
         #expect(map.autoscroll(CGPoint(x: 150, y: 60), edge: 44) == 0)
     }
 
-    /// The month: the day under the finger with the scroll counted, none off the grid.
-    @Test func whichDayOfTheMonthAFingerIsOver() {
-        let map = MonthDropMap(grid: CGRect(x: 0, y: 100, width: 350, height: 500), scrolled: 0, cell: 100, rows: 5)
-        #expect(map.day(CGPoint(x: 10, y: 110)) == 0)
-        #expect(map.day(CGPoint(x: 349, y: 110)) == 6)
-        #expect(map.day(CGPoint(x: 120, y: 350)) == 2 * 7 + 2)
-        #expect(map.day(CGPoint(x: 120, y: 90)) == nil)
+    /// The months (#18857): the day under the finger from the month's grid in the scroll's content, with the scroll
+    /// counted; none on an empty place, off the months or out of sight.
+    @Test func whichDayOfTheMonthsAFingerIsOver() {
+        let november = TodoCalendar.monthGrid(at(9, 0), calendar: cal)
+        var map = MonthDropMap(viewport: CGRect(x: 0, y: 100, width: 350, height: 500), scrolled: 0, content: 1200)
+        // November 2026's grid 40 points into the content, weeks of 100: the 1st is a Sunday, the seventh place
+        map.blocks[november.days[0]] = MonthDropMap.Block(grid: CGRect(x: 0, y: 40, width: 350, height: 600), lead: november.lead,
+                                                          days: november.days, cell: 100)
+        #expect(map.day(CGPoint(x: 349, y: 145)) == november.days[0])
+        #expect(map.day(CGPoint(x: 10, y: 145)) == nil) // an empty place before the 1st
+        #expect(map.day(CGPoint(x: 120, y: 350)) == november.days[2 * 7 + 2 - november.lead])
+        #expect(map.day(CGPoint(x: 120, y: 120)) == nil) // the month's title
+        #expect(map.day(CGPoint(x: 120, y: 90)) == nil) // out of sight
         var scrolled = map
         scrolled.scrolled = 100
-        #expect(scrolled.day(CGPoint(x: 120, y: 350)) == 3 * 7 + 2)
-        #expect(scrolled.day(CGPoint(x: 120, y: 590)) == nil) // past the last week
-        // five weeks of 100 fit in 500: nothing to scroll
-        #expect(map.autoscroll(CGPoint(x: 120, y: 595), edge: 44) == 0)
-        // six don't (a phone on its side): down near the bottom or below it, up near the top or above it
-        var tall = map
-        tall.rows = 6
-        #expect(tall.scrollRange == 100)
-        #expect(tall.autoscroll(CGPoint(x: 120, y: 580), edge: 44) == 1)
-        #expect(tall.autoscroll(CGPoint(x: 120, y: 700), edge: 44) == 1)
-        #expect(tall.autoscroll(CGPoint(x: 120, y: 120), edge: 44) == -1)
-        #expect(tall.autoscroll(CGPoint(x: 120, y: 50), edge: 44) == -1)
-        #expect(tall.autoscroll(CGPoint(x: 120, y: 350), edge: 44) == 0)
+        #expect(scrolled.day(CGPoint(x: 120, y: 350)) == november.days[3 * 7 + 2 - november.lead])
+        // 1200 of content in 500: down near the bottom or below it, up near the top or above it
+        #expect(map.scrollRange == 700)
+        #expect(map.autoscroll(CGPoint(x: 120, y: 580), edge: 44) == 1)
+        #expect(map.autoscroll(CGPoint(x: 120, y: 700), edge: 44) == 1)
+        #expect(map.autoscroll(CGPoint(x: 120, y: 120), edge: 44) == -1)
+        #expect(map.autoscroll(CGPoint(x: 120, y: 350), edge: 44) == 0)
+        var short = map
+        short.content = 400
+        #expect(short.autoscroll(CGPoint(x: 120, y: 580), edge: 44) == 0)
     }
 
     /// A move is drawn at once and saved as `due_date` / `due_at`; a failed save puts only that to-do back.

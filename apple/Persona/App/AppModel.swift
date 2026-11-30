@@ -999,7 +999,13 @@ final class AppModel {
         for name in leaving {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { @Sendable [weak self] _ in
                 MainActor.assumeIsolated {
-                    self?.flushSnapshot()
+                    guard let self else { return }
+                    self.flushSnapshot()
+                    self.flushChatCaches()
+                    if self.stateFolder == nil { TodoStore.flushSharedCache() }
+                    if name == UIApplication.didEnterBackgroundNotification {
+                        AppDelegate.inBackground("disk-caches", done: {}) { await CacheWrites.drain() }
+                    }
                     #if os(iOS)
                     HomeWidgetWriter.shared.flush() // the widgets keep what the app last showed
                     #endif
@@ -1389,7 +1395,11 @@ final class AppModel {
         healthReports = [:]
         if let k = assistantCurrent, demo.contains(k) { assistantCurrent = nil }
         if let k = openChat, demo.contains(k) { openChat = nil }
-        for key in demo { ChatCache.remove(key, in: stateFolder) }
+        for key in demo {
+            chats[key]?.stopCaching()
+            AgentSync.stopDiskPull(key)
+            ChatCache.queueRemoval(group: key.group, key: key, in: stateFolder)
+        }
     }
 
     /// Sign Out of everything: every group, every hub (Settings › Disconnect with one group, a revoked credential of this device).
@@ -1443,6 +1453,7 @@ final class AppModel {
         pendingSessions = [:] // a burst from the hub left before this
         interactions = [:]
         muteWhileDesktop = false
+        for chat in chats.values { chat.stopCaching() }
         chats = [:]
         subscribers = [:]
         shown = []
@@ -2294,6 +2305,7 @@ final class AppModel {
         chatTick += 1
         chatUse[key] = chatTick
         if let c = chats[key] { return c }
+        AgentSync.stopDiskPull(key)
         let c = ChatStore(key: key, cacheFolder: stateFolder)
         c.onArrived = { [weak self] in self?.saveOutbox() }
         if let current = session(key), current.assistant == true {
@@ -2312,6 +2324,8 @@ final class AppModel {
 
     /// Forgets a chat held in memory (its group went away).
     func dropChat(_ key: SessionKey) {
+        chats[key]?.stopCaching()
+        AgentSync.stopDiskPull(key)
         #if DEBUG && os(iOS)
         if let store = chats[key] { ProductionContinuityShadow.shared.close(store) }
         #endif
@@ -2333,6 +2347,8 @@ final class AppModel {
         }
         guard idle.count > Self.keptChats else { return }
         for k in idle.sorted(by: { chatUse[$0, default: 0] < chatUse[$1, default: 0] }).prefix(idle.count - Self.keptChats) {
+            chats[k]?.flushCache()
+            chats[k]?.stopCaching()
             #if DEBUG && os(iOS)
             if let store = chats[k] { ProductionContinuityShadow.shared.close(store) }
             #endif
@@ -2654,6 +2670,7 @@ final class AppModel {
         guard var owners = subscribers[key], owners.remove(owner) != nil else { return }
         guard owners.isEmpty else { subscribers[key] = owners; return }
         subscribers[key] = nil
+        chats[key]?.flushCache()
         #if os(iOS)
         pendingSpeechBacklog.remove(key)
         #endif
@@ -5453,6 +5470,10 @@ final class AppModel {
     /// The snapshot waiting for its turn, written now: the app is going to the background or quitting.
     func flushSnapshot() { snapshotWriter.flush() }
 
+    func flushChatCaches() {
+        for chat in chats.values { chat.flushCache() }
+    }
+
     func saveSnapshot() {
         snapshotWriter.run { [weak self] in
             guard let self, self.isPaired else { return }
@@ -5482,7 +5503,9 @@ final class AppModel {
         machines = machines.filter { !gone.contains($0.group) }
         sessionsByMachine = sessionsByMachine.filter { !gone.contains($0.key.group) }
         interactions = interactions.filter { !gone.contains($0.value.group) }
+        AgentSync.stopDiskPulls(in: gone)
         for key in chats.keys where gone.contains(key.group) { dropChat(key) }
+        for group in gone { ChatCache.queueRemoval(group: group, in: stateFolder) }
         drafts = drafts.filter { !gone.contains($0.key.group) }
         heldAttachments = heldAttachments.filter { !gone.contains($0.key.group) }
         healthReports = healthReports.filter { !gone.contains($0.key) }
@@ -5492,7 +5515,6 @@ final class AppModel {
         if let k = assistantCurrent, gone.contains(k.group) { assistantCurrent = nil }
         for g in gone {
             StateCache.remove(Self.snapshotName(g), in: stateFolder)
-            ChatCache.removeGroup(g, in: stateFolder)
             PinsStore.forget(suffix: g)
             AgentsDisplayStore.forget(group: g, in: stateFolder)
             assistantPicks[g] = nil
