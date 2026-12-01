@@ -1,3 +1,5 @@
+import CoreGraphics
+import EventKit
 import Foundation
 import Testing
 @testable import Persona
@@ -223,6 +225,54 @@ struct TodoCalendarTests {
         let month = zoom.place(ofMonth: at(11, 9), calendar: cal)
         #expect(abs(month.x - 1.5 / 3) < 0.001)
         #expect(abs(month.y - 3.75 / 4.5) < 0.001)
+    }
+
+    // MARK: The phone's events (#18857)
+
+    private func event(_ id: String, _ start: Date, _ end: Date, allDay: Bool = false) -> CalendarEntry {
+        CalendarEntry(source: .event(id), title: id, start: start, end: end, allDay: allDay, state: .notStarted, stateLabel: "",
+                      done: false, overdue: false, highPriority: false, reminding: false)
+    }
+
+    /// An event is on every day it covers (a trip of three days, a release past midnight); a to-do on its own day.
+    @Test func eventsAreOnEveryDayTheyCover() {
+        let trip = event("trip", at(10, 0), at(13, 0), allDay: true)
+        let late = event("late", at(9, 23), at(10, 0, 30))
+        let todo = entry("todo", at(9, 23, 59))
+        let all = [trip, late, todo]
+        #expect(TodoCalendar.on(at(9, 0), all, calendar: cal).map(\.title) == ["late", "todo"])
+        #expect(TodoCalendar.on(at(10, 0), all, calendar: cal).map(\.title) == ["trip", "late"])
+        #expect(TodoCalendar.on(at(12, 0), all, calendar: cal).map(\.title) == ["trip"])
+        #expect(TodoCalendar.on(at(13, 0), all, calendar: cal).isEmpty)
+        #expect(trip.isEvent && !todo.isEvent && trip.id == "event:trip")
+    }
+
+    /// Overlapping events side by side, each group as wide as it needs: 9:00, 9:30 and 10:00 share two lanes (the third
+    /// takes the first's lane once it ended); a ten-minute event takes half an hour, as it is drawn.
+    @Test func eventsSideBySide() {
+        let placed = TodoCalendar.eventLanes([
+            event("a", at(9, 9), at(9, 10)), event("b", at(9, 9, 30), at(9, 10, 30)), event("c", at(9, 10), at(9, 11)),
+            event("d", at(9, 13), at(9, 13, 10)), event("e", at(9, 13, 20), at(9, 14)), event("f", at(9, 16), at(9, 17)),
+        ], minutes: 30)
+        let by = Dictionary(uniqueKeysWithValues: placed.map { ($0.entry.title, ($0.lane, $0.lanes)) })
+        #expect(by["a"]! == (0, 2) && by["b"]! == (1, 2) && by["c"]! == (0, 2))
+        #expect(by["d"]! == (0, 2) && by["e"]! == (1, 2))
+        #expect(by["f"]! == (0, 1))
+    }
+
+    /// An event read from the phone: its own start and end, all day or not, told apart from another occurrence by its
+    /// start; its calendar's color in sRGB.
+    @MainActor @Test func aPhoneEventBecomesAnEntry() throws {
+        let store = EKEventStore()
+        let e = EKEvent(eventStore: store)
+        e.title = "Stand-up"
+        e.startDate = at(9, 9)
+        e.endDate = at(9, 9, 30)
+        let entry = PhoneCalendarEvents.entry(e)
+        #expect(entry.isEvent && entry.title == "Stand-up" && entry.start == at(9, 9) && entry.end == at(9, 9, 30) && !entry.allDay)
+        #expect(entry.id.hasSuffix("@" + String(Int(at(9, 9).timeIntervalSince1970))))
+        let red = try #require(PhoneCalendarEvents.tint(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)))
+        #expect(abs(red.red - 1) < 0.01 && abs(red.green) < 0.01 && abs(red.blue) < 0.01)
     }
 
     // MARK: Moving one (#2045)

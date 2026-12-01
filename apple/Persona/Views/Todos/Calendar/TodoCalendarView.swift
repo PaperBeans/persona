@@ -1,3 +1,4 @@
+import EventKit
 import SwiftUI
 
 /// The to-dos page's two views (#2029): the list, or the calendar of the to-dos that have a due date.
@@ -240,6 +241,13 @@ struct TodoCalendarView: View {
 
     @StoredValue("todos.calendar.showDone") private var showDone = true
     @StoredValue("todos.calendar.monthStyle") private var monthStyle = TodoCalendarMonthStyle.stacked
+    /// The phone's calendar events, once turned on in Settings › Phone Data (#18857, `PhoneCalendarEvents`): read for the
+    /// range shown, again when the phone's calendar changes; never asked for here.
+    @StoredValue(PhoneCalendarEvents.enabledKey) private var showEvents = false
+    @State private var phoneEvents: [CalendarEntry] = []
+    @State private var calendarChanges = 0
+    /// An event tapped: what it is, read only.
+    @State private var shownEvent: CalendarEntry?
     /// The month in sight while the months scroll: the Back above names its year (the anchor stays the picked day).
     @State private var monthInSight: Date?
     @State private var adding: TodoCalendarSlot?
@@ -306,6 +314,20 @@ struct TodoCalendarView: View {
         .sheet(item: $adding) { slot in
             TodoQuickAddSheet(slot: slot)
         }
+        .sheet(item: $shownEvent) { event in
+            CalendarEventSheet(event: event)
+        }
+        .task(id: EventsRead(range: showEvents && mode != .year ? shownRange : nil, changes: calendarChanges)) {
+            guard showEvents, mode != .year else {
+                phoneEvents = []
+                return
+            }
+            let read = await PhoneCalendarEvents.shared.entries(in: shownRange)
+            if !Task.isCancelled { phoneEvents = read }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in
+            if showEvents { calendarChanges += 1 }
+        }
         .sheet(item: $rescheduling) { todo in
             TodoRescheduleSheet(todo: todo)
                 #if DEBUG
@@ -346,6 +368,14 @@ struct TodoCalendarView: View {
     /// turns a week), for a month the months around, for a year the years around.
     private var entries: [CalendarEntry] {
         let source = TodoEntrySource(todos: todos, state: state ?? sessionState, showDone: showDone)
+        let range = shownRange
+        let todos = source.entries(in: range, calendar: calendar, now: .now)
+        // the phone's events (#18857), read for this range in `.task` (a mode or day changed meanwhile: the ones in it)
+        guard showEvents, mode != .year else { return todos }
+        return todos + phoneEvents.filter { $0.start < range.end && ($0.end ?? $0.start) > range.start }
+    }
+
+    private var shownRange: DateInterval {
         let unit: TodoCalendarMode = mode == .day ? .week : mode
         let pages = switch mode {
         case .year: TodoCalendarYear.around
@@ -354,7 +384,14 @@ struct TodoCalendarView: View {
         }
         let before = TodoCalendar.range(unit, anchor: TodoCalendar.step(anchor, mode: unit, by: -pages, calendar: calendar), calendar: calendar)
         let after = TodoCalendar.range(unit, anchor: TodoCalendar.step(anchor, mode: unit, by: pages, calendar: calendar), calendar: calendar)
-        return source.entries(in: DateInterval(start: before.start, end: after.end), calendar: calendar, now: .now)
+        return DateInterval(start: before.start, end: after.end)
+    }
+
+    /// What the phone's events are read for: the range shown (none for the year, which counts to-dos, or while they are
+    /// off), and the phone's calendar's changes counted.
+    private struct EventsRead: Equatable {
+        var range: DateInterval?
+        var changes: Int
     }
 
     /// What a finger held on an empty slot makes: the caller's New To-Do, else the calendar's own sheet.
@@ -419,6 +456,7 @@ struct TodoCalendarView: View {
     private func openEntry(_ entry: CalendarEntry) {
         switch entry.source {
         case .todo(let id): open(id)
+        case .event: shownEvent = entry
         }
     }
 

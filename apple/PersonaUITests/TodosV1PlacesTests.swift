@@ -24,6 +24,12 @@ final class TodosV1PlacesTests: XCTestCase {
     }
 
     /// The app on To-dos: on an iPhone in its own layout; on an iPad only in the Sidebar layout (its frames).
+    ///
+    /// With V1, the hub's to-do features are remembered as a phone that has met this hub before remembers them
+    /// (`-hubTodoFeatures.` 11: `todo_view`, `todo_places` and `todo_asks`, as `MOCK_TODO_VIEW=1` lists them; #19214). The
+    /// page launched onto is made before this run's hello, and decides then, once, whether it is the V1 list: from what
+    /// the last hello listed, which is otherwise whatever the hub of the test before this one said (none, from the default
+    /// mock). A later hello never swaps it, so no wait could. `TodosV1ListTests` sets the same argument.
     @MainActor private func launch(_ hub: String, _ extra: [String] = [], layout: String = "separate", v1: Bool = true) throws {
         let pad = UIDevice.current.userInterfaceIdiom == .pad
         guard !pad || layout == "sidebar" else { throw XCTSkip("iPhone only") }
@@ -31,7 +37,7 @@ final class TodosV1PlacesTests: XCTestCase {
         let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
         app.launchArguments = ["-pairURL", pair, "-tab", "assistant", "-openShellPage", "todos", "-app.navigation", layout]
             + (pad ? ["-app.tab", "assistant", "-openSplitFresh", "YES"] : [])
-            + (v1 ? ["-showTodosV1", "YES"] : []) + extra
+            + (v1 ? ["-showTodosV1", "YES", "-hubTodoFeatures.", "11"] : []) + extra
         app.launchPinned()
     }
 

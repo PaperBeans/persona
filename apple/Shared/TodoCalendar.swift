@@ -23,6 +23,8 @@ nonisolated struct CalendarEntry: Identifiable, Sendable, Equatable {
     /// Where it comes from, and what tapping it opens.
     nonisolated enum Source: Sendable, Equatable, Hashable {
         case todo(String)
+        /// One of the phone's calendar events (#18857): read on the device, shown, never changed.
+        case event(String)
     }
 
     var source: Source
@@ -40,12 +42,28 @@ nonisolated struct CalendarEntry: Identifiable, Sendable, Equatable {
     var highPriority: Bool
     /// A reminder still to be pushed (the list's bell).
     var reminding: Bool
+    /// An event's calendar: its color and its name (nil for a to-do).
+    var tint: CalendarTint? = nil
+    var calendarName: String? = nil
 
     var id: String {
         switch source {
         case .todo(let id): "todo:" + id
+        case .event(let id): "event:" + id
         }
     }
+
+    var isEvent: Bool {
+        if case .event = source { return true }
+        return false
+    }
+}
+
+/// A calendar's color as its sRGB components (an event's, #18857), kept as plain values so the entries stay Sendable.
+nonisolated struct CalendarTint: Sendable, Equatable, Hashable {
+    var red: Double
+    var green: Double
+    var blue: Double
 }
 
 /// Where a to-do dragged on the calendar lands (#2045): due at a moment (`at`), or all day on `day` (its start)
@@ -177,7 +195,44 @@ nonisolated enum TodoCalendar {
 
     /// A day's entries in the order they are drawn: all-day first, then by time; at one time open before done, then by title.
     static func on(_ day: Date, _ entries: [CalendarEntry], calendar: Calendar) -> [CalendarEntry] {
-        entries.filter { calendar.isDate($0.start, inSameDayAs: day) }.sorted(by: drawOrder)
+        let start = calendar.startOfDay(for: day)
+        let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(24 * 60 * 60)
+        return entries.filter { e in
+            // an event is on every day it covers (a trip of three days, a meeting past midnight); a to-do on its own
+            guard let finish = e.end, finish > e.start else { return calendar.isDate(e.start, inSameDayAs: day) }
+            return e.start < end && finish > start
+        }
+        .sorted(by: drawOrder)
+    }
+
+    /// A day's timed events side by side where they overlap (#18857, as the system Calendar draws them): each with its
+    /// lane and how many lanes its group of overlapping events has. An event shorter than `minutes` takes that much
+    /// room, as it is drawn.
+    static func eventLanes(_ events: [CalendarEntry], minutes: Double) -> [(entry: CalendarEntry, lane: Int, lanes: Int)] {
+        let sorted = events.sorted { $0.start != $1.start ? $0.start < $1.start : ($0.end ?? $0.start) > ($1.end ?? $1.start) }
+        func finish(_ e: CalendarEntry) -> Date { max(e.end ?? e.start, e.start.addingTimeInterval(minutes * 60)) }
+        var out: [(entry: CalendarEntry, lane: Int, lanes: Int)] = []
+        var group: [(entry: CalendarEntry, lane: Int)] = []
+        var ends: [Date] = []
+        var groupEnd = Date.distantPast
+        func close() {
+            out += group.map { ($0.entry, $0.lane, max(ends.count, 1)) }
+            group = []
+            ends = []
+        }
+        for e in sorted {
+            if e.start >= groupEnd { close() }
+            if let free = ends.firstIndex(where: { $0 <= e.start }) {
+                ends[free] = finish(e)
+                group.append((e, free))
+            } else {
+                ends.append(finish(e))
+                group.append((e, ends.count - 1))
+            }
+            groupEnd = max(groupEnd, finish(e))
+        }
+        close()
+        return out
     }
 
     static func drawOrder(_ a: CalendarEntry, _ b: CalendarEntry) -> Bool {

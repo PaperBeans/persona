@@ -15,29 +15,33 @@ struct TodoCalendarSlot: Identifiable, Equatable {
 struct CalendarEntryLook {
     var entry: CalendarEntry
 
-    var color: Color { entry.overdue ? Theme.danger : entry.state.todoTone.dot }
+    /// An event (#18857) has its calendar's color, as in the system Calendar.
+    var color: Color { entry.tint?.color ?? (entry.overdue ? Theme.danger : entry.state.todoTone.dot) }
     var text: Color { entry.overdue ? Theme.danger : entry.state.todoTone.text }
     /// A chip's ground: its state's color, faint; an overdue one keeps the neutral fill, its bar saying it is late
     /// (#18857: a whole evening of red hid what each to-do waits on).
     var ground: Color { entry.overdue ? Theme.Fill.chip : color.opacity(Theme.CalendarGrid.tint) }
     var fade: Double { entry.done ? Theme.CalendarGrid.doneFade : 1 }
 
-    /// "18:00", or "Was due 11:30" once it has passed.
+    /// "18:00", or "Was due 11:30" once it has passed; an event's "9:00 – 10:30".
     var time: String {
+        if let end = entry.end, end > entry.start {
+            return (entry.start..<end).formatted(.interval.hour().minute())
+        }
         let t = entry.start.formatted(date: .omitted, time: .shortened)
         return entry.overdue ? String(localized: "Was due \(t)") : t
     }
 
-    /// What VoiceOver reads: the title, its state and when.
+    /// What VoiceOver reads: the title, its state and when; an event's calendar.
     var spoken: String {
         let when = entry.allDay ? String(localized: "All Day") : time
-        return [entry.title, entry.stateLabel, when].joined(separator: ", ")
+        return [entry.title, entry.stateLabel, when, entry.calendarName ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     /// The one thing a row says at its trailing end (#18857): overdue, else a state someone acts on in its color
     /// (needs you, working, waiting, finished unread), else nothing.
     var trailing: (text: String, color: Color)? {
-        if entry.done { return nil }
+        if entry.done || entry.isEvent { return nil }
         if entry.overdue { return (String(localized: "Overdue [To-dos Due]"), Theme.danger) }
         switch entry.state {
         case .needsYou, .working, .waiting, .unread: return (entry.stateLabel, entry.state.todoTone.text)
@@ -190,6 +194,57 @@ struct CalendarNewLine: View {
     }
 }
 
+/// Where a to-do's tick would be, an event's mark (#18857): a bar in its calendar's color (an event is shown, not ticked).
+struct CalendarEventMark: View {
+    var entry: CalendarEntry
+    var small = false
+
+    var body: some View {
+        Capsule()
+            .fill(CalendarEntryLook(entry: entry).color)
+            .frame(width: small ? Theme.Size.rule : Theme.Size.bar)
+            .scaledFrame(width: small ? Theme.Size.markXS : Theme.Size.iconXS, height: small ? Theme.Size.markXS : Theme.Size.iconXS)
+            .accessibilityHidden(true)
+    }
+}
+
+/// One of the phone's calendar events on the axis (#18857, as the system Calendar draws one): as long as it lasts, in its
+/// calendar's color with a bar at its leading edge, its title and, where there is room, its time.
+struct CalendarEventBlock: View {
+    var entry: CalendarEntry
+    var narrow = false
+
+    var body: some View {
+        let look = CalendarEntryLook(entry: entry)
+        VStack(alignment: .leading, spacing: Theme.Space.flush) {
+            Text(entry.title)
+                .font(narrow ? Theme.Font.labelStrong : Theme.Font.captionStrong)
+                .foregroundStyle(Color.primary)
+                .lineLimit(2)
+            if !narrow {
+                Text(look.time)
+                    .font(Theme.Font.label)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+        }
+        .padding(.leading, narrow ? Theme.Space.xs : Theme.Space.s)
+        .padding(.trailing, Theme.Space.xxs)
+        .padding(.vertical, Theme.Space.xxs)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(alignment: .leading) {
+            Rectangle().fill(look.color).frame(width: narrow ? Theme.Size.rule : Theme.Size.bar)
+        }
+        .background(look.ground)
+        .clipShape(.rect(cornerRadius: Theme.Radius.badge))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(look.spoken)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("todo.calendar.event")
+    }
+}
+
 /// A pinch of the axis under way (#18857): the hour's height now, the zoom it started from, and the moment that was
 /// between the fingers, `y` below the top of the part in sight.
 struct CalendarPinch: Equatable {
@@ -209,7 +264,11 @@ struct CalendarStackList: View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
             ForEach(entries) { e in
                 HStack(spacing: Theme.Space.s) {
-                    if let tick { CalendarTick(entry: e) { tick(e) } }
+                    if e.isEvent {
+                        CalendarEventMark(entry: e)
+                    } else if let tick {
+                        CalendarTick(entry: e) { tick(e) }
+                    }
                     Button { open(e) } label: {
                         HStack(spacing: Theme.Space.xs) {
                             Text(e.title)
@@ -220,7 +279,8 @@ struct CalendarStackList: View {
                             CalendarEntryMarks(entry: e)
                                 .font(Theme.Font.label)
                             Spacer(minLength: Theme.Space.m)
-                            Text(e.allDay ? String(localized: "All Day") : e.start.formatted(date: .omitted, time: .shortened))
+                            Text(e.allDay ? String(localized: "All Day") : e.isEvent ? CalendarEntryLook(entry: e).time
+                                 : e.start.formatted(date: .omitted, time: .shortened))
                                 .font(Theme.Font.caption)
                                 .foregroundStyle(e.overdue ? Theme.danger : Color.secondary)
                                 .monospacedDigit()
@@ -273,7 +333,7 @@ struct CalendarEntryChip: View {
         .opacity(look.fade)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(look.spoken)
-        .accessibilityIdentifier("todo.calendar.entry")
+        .accessibilityIdentifier(entry.isEvent ? "todo.calendar.event" : "todo.calendar.entry")
     }
 
     private func row(look: CalendarEntryLook, time: Bool) -> some View {
@@ -693,6 +753,9 @@ struct TodoCalendarTimeline: View {
     }
 
     private var timed: [CalendarEntry] { entries.filter { !$0.allDay } }
+    /// The timed to-dos, drawn as lines; the phone's timed events (#18857) are blocks under them.
+    private var timedTodos: [CalendarEntry] { timed.filter { !$0.isEvent } }
+    private var timedEvents: [CalendarEntry] { timed.filter(\.isEvent) }
 
     private var firstHour: Int {
         TodoCalendar.firstHour(days: days, timed: timed, now: .now, calendar: calendar)
@@ -797,8 +860,15 @@ struct TodoCalendarTimeline: View {
                     .calendarLanding()
             }
             ForEach(fit.shown) { e in
-                CalendarTodoLine(entry: e, tick: tick) {
-                    carried(CalendarEntryRow(entry: e), e)
+                Group {
+                    if e.isEvent {
+                        Button { open(e) } label: { CalendarEntryChip(entry: e) }
+                            .buttonStyle(.plain)
+                    } else {
+                        CalendarTodoLine(entry: e, tick: tick) {
+                            carried(CalendarEntryRow(entry: e), e)
+                        }
+                    }
                 }
                 .scaledFrame(height: Theme.Size.iconS)
             }
@@ -833,7 +903,12 @@ struct TodoCalendarTimeline: View {
                     .calendarLanding()
             }
             ForEach(fit.shown) { e in
-                carried(CalendarEntryChip(entry: e, compact: narrow), e)
+                if e.isEvent {
+                    Button { open(e) } label: { CalendarEntryChip(entry: e, compact: narrow) }
+                        .buttonStyle(.plain)
+                } else {
+                    carried(CalendarEntryChip(entry: e, compact: narrow), e)
+                }
             }
             if fit.more > 0 {
                 Text(verbatim: "+\(fit.more)")
@@ -985,6 +1060,16 @@ struct TodoCalendarTimeline: View {
     /// the end.
     private var axisHeight: CGFloat { hour * 24 + TodoCalendar.axisTail(hour: Double(hour), rowMinutes: rowMinutes, margin: Double(Theme.Space.l)) }
 
+    /// An event's block in its day's column (#18857): from its start to its end within the day (a meeting past midnight
+    /// runs to the axis's end, and on from its top the next day), at least a line high, in its lane's share of the width.
+    private func eventFrame(_ e: CalendarEntry, lane: Int, lanes: Int, in day: Date, width: CGFloat) -> CGRect {
+        let top = max(TodoCalendar.minutes(e.start, in: day, calendar: calendar), 0)
+        let bottom = min(TodoCalendar.minutes(e.end ?? e.start, in: day, calendar: calendar), 24 * 60)
+        let share = (width - Theme.Space.xs) / CGFloat(max(lanes, 1))
+        let height = max(y(bottom) - y(top), hour * rowMinutes / 60) - Theme.Space.xxs
+        return CGRect(x: Theme.Space.xxs + share * CGFloat(lane), y: y(top) + pixel, width: share - Theme.Space.xxs, height: height)
+    }
+
     /// A to-do's line in its day's column (#18857): its top edge at the time it is due, half an hour high, the column wide.
     private func rowFrame(_ start: Date, in day: Date, width: CGFloat) -> CGRect {
         CGRect(x: Theme.Space.xxs, y: y(TodoCalendar.minutes(start, in: day, calendar: calendar)) + pixel,
@@ -992,8 +1077,9 @@ struct TodoCalendarTimeline: View {
     }
 
     @ViewBuilder private func dayColumn(_ day: Date, width: CGFloat, now: Date) -> some View {
-        let mine = TodoCalendar.on(day, timed, calendar: calendar)
+        let mine = TodoCalendar.on(day, timedTodos, calendar: calendar)
         let groups = TodoCalendar.clusters(mine, minutes: rowMinutes)
+        let events = TodoCalendar.eventLanes(TodoCalendar.on(day, timedEvents, calendar: calendar), minutes: rowMinutes)
         let lines = groups.map { rowFrame($0[0].start, in: day, width: width) }
         // A finger held where no to-do is places a new one (`makesNew`). The column's, around its lines, as a month's
         // day is around its chips: on a view beside the lines it took an iPad's finger from them (#2045). A to-do's own
@@ -1003,6 +1089,12 @@ struct TodoCalendarTimeline: View {
                 .accessibilityIdentifier("todo.calendar.axis")
             if days.count > 1 {
                 Rectangle().fill(Theme.CalendarGrid.line).frame(width: pixel)
+            }
+            // the phone's events (#18857), under the to-dos' lines: as long as they last, side by side where they overlap
+            ForEach(events, id: \.entry.id) { placed in
+                Button { open(placed.entry) } label: { CalendarEventBlock(entry: placed.entry, narrow: narrow) }
+                    .buttonStyle(.plain)
+                    .calendarPlaced(eventFrame(placed.entry, lane: placed.lane, lanes: placed.lanes, in: day, width: width))
             }
             ForEach(groups, id: \.first?.id) { group in
                 Group {
@@ -1071,6 +1163,8 @@ struct MonthDayAccess: ViewModifier {
     var wide: Bool
     var label: String
     var count: Int
+    /// The phone's calendar events on it (#18857).
+    var events = 0
 
     func body(content: Content) -> some View {
         if wide {
@@ -1081,7 +1175,9 @@ struct MonthDayAccess: ViewModifier {
             content
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(label)
-                .accessibilityValue(count > 0 ? String(localized: "\(count) to-dos") : "")
+                .accessibilityValue([count > 0 ? String(localized: "\(count) to-dos") : "",
+                                     events > 0 ? String(localized: "\(events) events [To-dos Calendar]") : ""]
+                    .filter { !$0.isEmpty }.joined(separator: ", "))
                 .accessibilityAddTraits(.isButton)
         }
     }

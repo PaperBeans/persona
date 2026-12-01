@@ -11345,6 +11345,29 @@
         }
       }
     },
+    "%lld events [To-dos Calendar]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld events"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "予定 %lld 件"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个日程"
+          }
+        }
+      }
+    },
     "%lld expired": {
       "extractionState": "manual",
       "localizations": {
@@ -85655,6 +85678,29 @@
       },
       "extractionState": "manual"
     },
+    "From this iPhone's Calendar. Change it there; nothing is written back from here. [To-dos Calendar]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From this iPhone's Calendar. Change it there; nothing is written back from here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このiPhoneのカレンダーの予定です。変更はカレンダーで行ってください。ここからは書き戻しません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "来自这台 iPhone 的日历。要改请去日历里改，这里不会写回。"
+          }
+        }
+      }
+    },
     "From your image": {
       "extractionState": "manual",
       "localizations": {
@@ -137621,6 +137667,29 @@
       },
       "extractionState": "manual"
     },
+    "Open in Calendar [To-dos Calendar]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in Calendar"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カレンダーで開く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在日历中打开"
+          }
+        }
+      }
+    },
     "Open in Files": {
       "localizations": {
         "en": {
@@ -174401,6 +174470,29 @@
       },
       "extractionState": "manual"
     },
+    "Show Events in the To-dos Calendar": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Events in the To-dos Calendar"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ToDoカレンダーに予定を表示"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在待办日历里显示日程"
+          }
+        }
+      }
+    },
     "Show Fewer [Workflow Phase]": {
       "extractionState": "manual",
       "localizations": {
@@ -207599,6 +207691,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "本机 iPhone · 云端现在用不了"
+          }
+        }
+      }
+    },
+    "This iPhone's calendar events appear in the to-dos calendar, read on this iPhone only: nothing goes to the hub, and nothing is written back to Calendar. iOS asks for calendar access when you turn this on. [Phone Events]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This iPhone's calendar events appear in the to-dos calendar, read on this iPhone only: nothing goes to the hub, and nothing is written back to Calendar. iOS asks for calendar access when you turn this on."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このiPhoneのカレンダーの予定をToDoカレンダーに表示します。読み取りはこのiPhoneだけで行い、ハブには送らず、カレンダーにも書き戻しません。オンにするとiOSがカレンダーへのアクセスを求めます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台 iPhone 日历里的日程会显示在待办日历里，只在这台 iPhone 上读取：不发给 hub，也不写回日历。打开时 iOS 会请求日历权限。"
           }
         }
       }

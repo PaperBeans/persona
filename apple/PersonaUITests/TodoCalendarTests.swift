@@ -443,6 +443,95 @@ final class TodoCalendarTests: XCTestCase {
         try resetReview(hub, to: Calendar.current.date(bySettingHour: 10, minute: 0, second: 0, of: .now)!)
     }
 
+    /// The phone's calendar events (#18857): off by default (Settings › Advanced › This iPhone); turned on there (made-up
+    /// events, `-calendarSampleEvents`, so no system prompt), the day draws them as long as they last, side by side where
+    /// they overlap, and the month's days count them; one tapped shows what it is, read only, with the way to the system
+    /// Calendar; turned off, they are gone.
+    @MainActor func testPhoneEventsWhenTurnedOn() throws {
+        guard let hub = ProcessInfo.processInfo.environment["PERSONA_MOCK_HUB"] else {
+            throw XCTSkip("needs scripts/mock/mock_hub.py (PERSONA_MOCK_HUB)")
+        }
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("a phone's Settings") }
+        continueAfterFailure = false
+        func settingsSwitch() -> XCUIElement {
+            app = XCUIApplication()
+            let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
+            app.launchArguments = ["-pairURL", pair, "-tab", "settings", "-dev.openChat", "", "-calendarSampleEvents", "YES",
+                                   "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            app.launchPinned()
+            XCTAssertTrue(app.openSettingsAdvancedPage(), "no Settings › Advanced:\n\(app.debugDescription)")
+            app.settingsAdvancedRow("settings-phone-data").tap()
+            let toggle = app.switches["在待办日历里显示日程"]
+            for _ in 0..<8 where !(toggle.exists && toggle.isHittable) { app.swipeUp() }
+            XCTAssertTrue(toggle.waitForExistence(timeout: 10), "no switch:\n\(app.debugDescription)")
+            return toggle
+        }
+        var toggle = settingsSwitch()
+        if toggle.value as? String == "1" { toggle.switches.firstMatch.tap() } // left on by a run that failed
+        XCTAssertEqual(toggle.value as? String, "0", "off by default")
+        toggle.switches.firstMatch.tap()
+        XCTAssertTrue(wait { toggle.value as? String == "1" }, "not on")
+        shot("events-settings")
+        app.terminate()
+
+        start(hub, ["-calendarStartsAt", "day", "-calendarSampleEvents", "YES"], events: nil)
+        let calendarSwitch = app.buttons["日历"]
+        XCTAssertTrue(calendarSwitch.waitForExistence(timeout: 60))
+        if !calendarSwitch.isSelected { calendarSwitch.tap() }
+        let review = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == 'todo.calendar.event' AND label BEGINSWITH '设计评审'")).firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 30), "no event:\n\(app.debugDescription)")
+        XCTAssertTrue(review.label.contains("工作"), review.label)
+        // the two in the evening side by side
+        let dinner = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == 'todo.calendar.event' AND label BEGINSWITH '和小林吃饭'")).firstMatch
+        let weekly = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == 'todo.calendar.event' AND label BEGINSWITH '周会'")).firstMatch
+        XCTAssertTrue(dinner.exists && weekly.exists)
+        XCTAssertLessThanOrEqual(dinner.frame.maxX, weekly.frame.minX + 1, "\(dinner.frame) \(weekly.frame)")
+        bringIntoView(review)
+        shot("events-day")
+        review.tap()
+        let open = app.buttons["todo.calendar.openInCalendar"]
+        XCTAssertTrue(open.waitForExistence(timeout: 10), "no event card:\n\(app.debugDescription)")
+        shot("events-card")
+        app.buttons["sheet-close"].firstMatch.tap()
+        XCTAssertTrue(open.waitForNonExistence(timeout: 10))
+        level(.month)
+        let today = monthDay(.now)
+        XCTAssertTrue(today.waitForExistence(timeout: 10))
+        XCTAssertTrue((today.value as? String ?? "").contains("个日程"), "the month's day counts its events: \(today.value ?? "nil")")
+        shot("events-month")
+        app.terminate()
+
+        toggle = settingsSwitch()
+        toggle.switches.firstMatch.tap()
+        XCTAssertTrue(wait { toggle.value as? String == "0" }, "not off")
+        app.terminate()
+        start(hub, ["-calendarStartsAt", "day", "-calendarSampleEvents", "YES"], events: nil)
+        XCTAssertTrue(app.buttons["日历"].waitForExistence(timeout: 60))
+        if !app.buttons["日历"].isSelected { app.buttons["日历"].tap() }
+        XCTAssertTrue(entry("检查 PR #42").waitForExistence(timeout: 30))
+        XCTAssertFalse(app.descendants(matching: .any)["todo.calendar.event"].exists, "events shown while off")
+    }
+
+    /// Turned on, the calendar never asks for calendar access itself (the owner's rule): it reads only what was allowed
+    /// in Settings, so opening it brings no system prompt, whatever this simulator was asked before.
+    @MainActor func testTheCalendarNeverAsksForCalendarAccess() throws {
+        guard let hub = ProcessInfo.processInfo.environment["PERSONA_MOCK_HUB"] else {
+            throw XCTSkip("needs scripts/mock/mock_hub.py (PERSONA_MOCK_HUB)")
+        }
+        start(hub, ["-calendarStartsAt", "day"], events: true)
+        let calendarSwitch = app.buttons["日历"]
+        XCTAssertTrue(calendarSwitch.waitForExistence(timeout: 60))
+        if !calendarSwitch.isSelected { calendarSwitch.tap() }
+        XCTAssertTrue(entry("检查 PR #42").waitForExistence(timeout: 30))
+        level(.month)
+        sleep(3)
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCTAssertEqual(springboard.alerts.count + app.alerts.count, 0, "a prompt came up:\n\(springboard.debugDescription)")
+    }
+
     /// The axis pinched (#18857): together, the hours are at their shortest (40 pt); apart, taller, and kept on the device
     /// (the next launch opens with them). Launched without the zoom other tests start from.
     @MainActor func testPinchZoomsTheAxis() throws {
@@ -639,7 +728,7 @@ final class TodoCalendarTests: XCTestCase {
     /// (PERSONA_APPEARANCE, set for every test: the first one in a configuration doesn't inherit it), the axis at its
     /// default zoom unless `zoomed` (the zoom a pinch keeps on the device). A first launch on a fresh simulator can pair
     /// after the page was asked for and stay on the assistant's home: then once more.
-    @MainActor private func start(_ hub: String, _ extra: [String] = [], zoomed: Bool = false) {
+    @MainActor private func start(_ hub: String, _ extra: [String] = [], zoomed: Bool = false, events: Bool? = false) {
         switch ProcessInfo.processInfo.environment["PERSONA_APPEARANCE"] {
         case "dark": XCUIDevice.shared.appearance = .dark
         case "light": XCUIDevice.shared.appearance = .light
@@ -650,8 +739,10 @@ final class TodoCalendarTests: XCTestCase {
         // the month stacked unless a test says otherwise: the style is kept on the device from run to run
         let style = extra.contains("-calendarMonthStyle") ? [] : ["-calendarMonthStyle", "stacked"]
         let zoom = zoomed ? [] : ["-todos.calendar.hourZoom", "1"]
+        // the phone's events off (a simulator's own calendar would add to the to-dos), unless a test says (nil: as stored)
+        let phoneEvents = events.map { ["-todos.calendar.phoneEvents", $0 ? "YES" : "NO"] } ?? []
         app.launchArguments = ["-pairURL", pair, "-tab", "assistant", "-openAssistantPage", "todos",
-                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + style + zoom + extra
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + style + zoom + phoneEvents + extra
         app.launchPinned()
         if !app.buttons["日历"].waitForExistence(timeout: 45) {
             app.terminate()
