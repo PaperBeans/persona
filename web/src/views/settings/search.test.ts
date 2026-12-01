@@ -238,6 +238,14 @@ describe("the settings search's index", () => {
     }));
   });
 
+  it("hides the Web Shell search entry until at least one web_shells extension is installed", () => {
+    const { t, searchSettings } = english;
+    const label = t("settings-webshell.label");
+    expect(searchSettings(label, false, undefined, false).groups.some((g) => g.anchor === "web-shell")).toBe(false);
+    expect(searchSettings(label, false, undefined, true).groups).toContainEqual(expect.objectContaining({ tab: "appearance", anchor: "web-shell" }));
+    expect(searchSettings(label, true, false, true).groups).toContainEqual(expect.objectContaining({ tab: "appearance", anchor: "web-shell" }));
+  });
+
   it.each(languages)("finds the Agents Highlights tab switch in Labs in $lang", ({ t, searchSettings }) => {
     const title = t("settings-labs.agents_highlights_title");
     expect(searchSettings(title).groups).toContainEqual(expect.objectContaining({

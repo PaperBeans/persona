@@ -321,7 +321,8 @@ final class NodeActions {
     /// The space whose Close Space… sheet is open (#19202): its Agents as the list has them when it is asked.
     var closingSpace: CloseSpaceTarget?
 
-    func askCloseSpace(_ g: SpaceGroup) { closingSpace = .of(g, all: model.allSessions) }
+    /// Every Agent when it is tapped, unwatched (`sessionsNow`, `AllSessionsReadersTests`): the workspace's other Agents.
+    func askCloseSpace(_ g: SpaceGroup) { closingSpace = .of(g, all: model.sessionsNow) }
 
     private var model: AppModel { AppModel.shared }
 

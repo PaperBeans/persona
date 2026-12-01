@@ -297,6 +297,7 @@ func (m *Machine) establishViaOnce(ctx context.Context, p *nodePath, via string,
 		"file.copy":              true,
 		"file.zip":               true,
 		nodeproto.StopIfIdle:     true,
+		"usage.windows.refresh":  true,
 	}
 	for _, rm := range devicewire.ReadCallMethods() {
 		peer.Cancels[rm] = true

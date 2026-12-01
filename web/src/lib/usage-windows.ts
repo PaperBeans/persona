@@ -3,7 +3,7 @@
 // countdowns, sample age and what the sidebar in views/UsageBars.tsx shows.
 import { useSyncExternalStore } from "react";
 import { formatDate, formatRelative, t as tr } from "../i18n";
-import { api, ApiError } from "./api";
+import { api, ApiError, credentialOwner } from "./api";
 import { USAGE_ALERT_DEFAULT, usageAlertAt } from "./sidebar-usage";
 
 export interface UsageWindow {
@@ -45,6 +45,9 @@ export interface UsageAccount {
   local?: boolean;
   /** Present only for values read from a saved Codex session. Older hubs omit the field. */
   reading_source?: "rollout";
+  /** A local collector named this account's email or plan: the dialog asks GET /api/v1/usage/windows/details for them
+   *  (docs/server/usage-windows.md "Account details"). The values never enter this shared answer. */
+  has_account_details?: boolean;
   sources?: string[];
   /** The computers (by name) that read it (#1907); an older hub only says `local`. */
   machines?: string[];
@@ -566,19 +569,56 @@ function publishUsage(accounts: UsageAccount[], ready = usageReady, hidden = usa
   for (const listener of listeners) listener();
 }
 
+/** What POST /api/v1/usage/windows/refresh answers: the ordinary answer plus `details`, the same accounts as the
+ *  details route names them (docs/server/usage-windows.md "Refresh now"). */
+export interface UsageRefresh {
+  accounts: UsageAccount[];
+  hidden_providers?: string[];
+  can_refresh?: boolean;
+  details?: UsageAccount[];
+}
+
+// The poll and Refresh now share one sequence: the newest request decides, whichever kind it is.
+let sequence = 0;
+/** The hub's manager answers Refresh now: its last answer said `can_refresh` (an older one does not). */
+let refreshable = false;
+export const usageCanRefresh = () => refreshable;
+/** The Refresh now in flight, for the credential it was made with: the poll leaves the windows to it meanwhile. */
+let refreshing: { owner: string } | undefined;
+
+function take(r: UsageRefresh) {
+  refreshable = r.can_refresh === true;
+  if (listeners.size) publishUsage(r.accounts ?? emptyAccounts, true, r.hidden_providers?.map(canonicalUsageProvider) ?? noProviders);
+}
+
+/** A Refresh now starts (lib/usage-refresh.ts, which only the usage dialog loads): the poll waits for it, its answer
+ *  counts while it is still the newest request for this credential, and `take` puts that answer in the store. */
+export function startUsageRefresh(owner: string) {
+  const mine = ++sequence;
+  const hold = { owner };
+  refreshing = hold;
+  return {
+    current: () => sequence === mine && owner === credentialOwner(),
+    take,
+    end: () => {
+      if (refreshing === hold) refreshing = undefined;
+    },
+  };
+}
+
 function pollUsage() {
   let dead = false;
-  // The tab coming back to the front can overlap the poll. Only the newest reply counts.
-  let seq = 0;
+  // The tab coming back to the front can overlap the poll or a refresh. Only the newest reply counts.
   const load = () => {
-    if (document.visibilityState !== "visible") return;
-    const mine = ++seq;
-    const current = () => !dead && mine === seq;
-    api<{ accounts?: UsageAccount[]; hidden_providers?: string[] }>("/usage/windows")
-      .then((r) => current() && publishUsage(r.accounts ?? emptyAccounts, true, r.hidden_providers?.map(canonicalUsageProvider) ?? noProviders))
+    if (document.visibilityState !== "visible" || refreshing?.owner === credentialOwner()) return;
+    const mine = ++sequence;
+    const current = () => !dead && mine === sequence;
+    api<UsageRefresh>("/usage/windows")
+      .then((r) => current() && take(r))
       .catch((e: unknown) => {
         if (!current()) return;
         const missing = e instanceof ApiError && e.status === 404;
+        if (missing) refreshable = false;
         publishUsage(missing ? emptyAccounts : usageAccounts.slice(), missing ? false : usageReady, missing ? noProviders : usageHidden);
       });
   };
@@ -600,6 +640,9 @@ function subscribeUsage(listener: () => void) {
     if (listeners.size === 0) {
       stopPolling?.();
       stopPolling = undefined;
+      sequence++;
+      refreshing = undefined;
+      refreshable = false;
       usageAccounts = emptyAccounts;
       usageHidden = noProviders;
       usageReady = false;

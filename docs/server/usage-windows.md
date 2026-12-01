@@ -51,6 +51,42 @@ The gateway's `rate_limits.spend_limit` (an amount of money) is not a window and
 > Not verified: the status line field format comes from Claude Code's changelog ("5-hour and 7-day windows with `used_percentage` and `resets_at`"),
 > and the unit tests use samples written from it; the unit of `resets_at` has not been checked against real status line input from a Claude session.
 
+### Account details
+
+A local collector that knows which account its numbers belong to (one that reads several subscriptions, each into its own
+`claude-<name>.json`) can say so in a top-level `persona_account` object next to `rate_limits`:
+
+```json
+{"rate_limits": {"five_hour": {"used_percentage": 12, "resets_at": 1767225600}},
+ "persona_account": {"email": "me@example.com", "plan": "max"}}
+```
+
+Both fields are optional strings (an email of at most 254 bytes, a plan of at most 64); an empty object is ignored. The node
+passes them to the manager on the node RPC only (`UsageNodeAccount.persona_account`), never into an answer the apps share:
+
+- **Merging**: samples of one provider with the same email (compared without case) are one account on every computer, also
+  after their windows rolled over; samples with two different emails are never one, even with a reset second in common
+  (Claude's windows often reset on the hour), and never fold into one usage extension row together. A sample with no
+  email (a CLI probe, a stream reading, another drop) joins a named account by its reset seconds only when none of its
+  seconds is shared by two named accounts; otherwise it groups only with other such samples. A sample whose
+  `persona_account` has a plan but no email keeps a row of its own. On the node, a newer CLI reading of the same account
+  (its resets within a few seconds) takes the place of an older named drop and carries its name, so the account keeps
+  one row; when a fresh drop or one at least as new replaces that reading, the named drop keeps its place and its name,
+  and joins the newer drop as above, on a reset second they share exactly. A reading that matches the drops of two
+  named accounts takes neither's place nor name.
+- **Row ID**: built from the windows as for any account, so nothing in it comes from the email. When two named seats
+  share one (their longest windows reset together), the numbers (`-2`) follow their emails, not how full they are. The
+  dialog draws such an account whole from the details answer (its numbers with its email), only while the accounts' IDs
+  are the ones it read them for, and asks again when an account's numbers change.
+- **Usage extensions**: one named seat that matches an extension's row folds into it and keeps its details there; a
+  named seat and an unnamed row the merging kept apart never fold into one extension row together.
+- **What the apps see**: `GET /api/v1/usage/windows` keeps the account's usual name ("Claude", "Claude 2") and adds only
+  `has_account_details: true`. The web's usage dialog then asks `GET /api/v1/usage/windows/details`, the same answer with
+  each such account named by its email and plan, `Cache-Control: private, no-store`. The hub answers it only for one of
+  the user's own signed-in devices (not the hub's token, a pairing code, an extension's token or a read-only device).
+  A name the user gave the account in the dialog still wins over the email.
+- Keep the collector's files private to the node's user: they name the account.
+
 ## Collection and merging
 
 - **node** (`server/internal/node/usagewindows.go`, `usagewindows_codex.go`, `usagewindows_claude.go`, `usagewindows_claudestream.go`): refreshes every 5 minutes (the first time 20 seconds after connecting to the hub, so the hub's `node.configure` delivers the switch first).
@@ -302,6 +338,23 @@ User decision: the hub is only a communication center, and computers belong to t
   No judgment and no tick for an out-of-date account either (`accountPace`; iOS `UsageWindows.pace(_:stale:now:)`, Android `pace(w, now, stale)`, #12411): an old reading says nothing about how fast the window is used now, so its numbers and reset stay, faded and dated, without a verdict.
 - **Providers without data**: an active launcher with no account gets a row that says why in plain words, with **Set up with assistant** handing a prompt to the main chat. Claude Code's and the other built-in subscriptions (Codex, Antigravity) "haven't been read yet"; any other launcher, a provider run through Claude Code included, is one Persona "can't read by itself" unless its relay reports usage. Engineering terms (status line, gateway source) stay in the prompt, not the row (#12411).
 - Refreshes once a minute; no requests while the page is not in the foreground. A failed refresh keeps the last answer (iOS / Mac and Android do the same), which turns out of date at its `stale_at`; only a 404 (an older hub) hides the block.
+
+### Refresh now
+
+The dialog's header has **Refresh now** next to the view switch, shown only when the usage answer says `can_refresh: true`
+(a manager from before it says nothing, and the button is not drawn; a hub older than its manager, for the moment of an
+upgrade, answers the press 404, which the dialog shows as a failed refresh). It sends `POST /api/v1/usage/windows/refresh` (the
+hub answers it only for one of the user's own signed-in devices, as the details above). The manager does not answer from
+its kept result: after a poll already in flight, it asks every online computer for `usage.windows.refresh`, for up to 90
+seconds each; a press while another is in flight takes that one's answer, and an ordinary read meanwhile gets the kept
+answer at once. The manager cancels a computer's call when it stops waiting. The node runs one polling round as its schedule does (Codex app-server, rollouts, the status line drops, the
+Claude probe within its own minimum interval) and answers the new snapshot. A node from before this method answers
+"unknown method" and is read as usual. The answer is the ordinary one plus `details`, the same accounts as the details
+route names them; the shared sidebar takes only `accounts`.
+
+It fails with 503 only when no computer answered; the dialog then says the refresh failed and keeps what it showed. A
+refresh reads again what the sources have: a status line file changes only when the agent writes it, and a gateway is
+read on its own schedule.
 
 ## Provider cards and the reset timeline (#13173)
 

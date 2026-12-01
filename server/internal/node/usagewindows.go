@@ -48,6 +48,7 @@ const (
 )
 
 type usageWindowsState struct {
+	round        sync.Mutex // one refreshUsageWindows at a time: the schedule's and usage.windows.refresh's
 	mu           sync.Mutex
 	off          bool // the hub said usage_windows false
 	cancel       context.CancelFunc
@@ -92,6 +93,8 @@ func (n *Node) runUsageWindows(ctx context.Context) {
 // last sample while the CLIs check accounts. Disabling polling also cancels and discards an in-flight round.
 func (n *Node) refreshUsageWindows(ctx context.Context) {
 	st := &n.usageWin
+	st.round.Lock()
+	defer st.round.Unlock()
 	st.mu.Lock()
 	if st.off || st.cancel != nil || ctx.Err() != nil {
 		st.mu.Unlock()
@@ -294,7 +297,7 @@ func (n *Node) collectUsageWindows(now time.Time, homes []string) map[string]pro
 			continue
 		}
 		if a, ok := parseClaudeStatusLimits(data, st.ModTime(), now); ok {
-			out["claude:"+filepath.Base(p)] = proto.UsageNodeAccount{UsageAccount: a}
+			out["claude:"+filepath.Base(p)] = proto.UsageNodeAccount{UsageAccount: a, Details: parseClaudeStatusAccount(data)}
 		}
 	}
 	return out
@@ -534,4 +537,27 @@ func parseClaudeStatusLimits(data []byte, mod, now time.Time) (proto.UsageAccoun
 		return proto.UsageAccount{}, false
 	}
 	return proto.UsageAccount{Provider: "claude", Name: "Claude", Windows: wins, SampledAt: mod.UTC()}, true
+}
+
+// parseClaudeStatusAccount reads the persona_account object a local collector may write beside rate_limits
+// (docs/server/usage-windows.md "Account details"): the email and plan of the account the windows are for. nil when the
+// drop has none, or only empty or oversized values.
+func parseClaudeStatusAccount(data []byte) *proto.UsageAccountDetails {
+	var in struct {
+		Account *proto.UsageAccountDetails `json:"persona_account"`
+	}
+	if json.Unmarshal(data, &in) != nil || in.Account == nil {
+		return nil
+	}
+	email, plan := strings.TrimSpace(in.Account.Email), strings.TrimSpace(in.Account.Plan)
+	if len(email) > 254 {
+		email = ""
+	}
+	if len(plan) > 64 {
+		plan = ""
+	}
+	if email == "" && plan == "" {
+		return nil
+	}
+	return &proto.UsageAccountDetails{Email: email, Plan: plan}
 }

@@ -648,10 +648,19 @@ var MetricsRoutes = []string{
 	"GET /api/v1/usage/projects/detail",
 }
 
+// The usage dialog's routes (docs/server/usage-windows.md "Account details" and "Refresh now"): the accounts under the
+// email and plan local collectors reported, and Refresh now. The hub relays them for a user's own device only.
+const (
+	UsageDetailsRoute = "GET /api/v1/usage/windows/details"
+	UsageRefreshRoute = "POST /api/v1/usage/windows/refresh"
+)
+
 // UsageRoutes are the subscription usage windows' routes (internal/devices usagewindows.go, docs/server/usage-windows.md),
 // relayed the same way: the manager asks the machines it connects and the account-pool gateways, and merges them.
 var UsageRoutes = []string{
 	"GET /api/v1/usage/windows",
+	UsageDetailsRoute,
+	UsageRefreshRoute,
 }
 
 // AdminUsageRoutes are the admin UI's usage sources page (internal/devices admin_usage.go): the hub relays them from
