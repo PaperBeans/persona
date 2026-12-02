@@ -131,6 +131,9 @@ type uidSearch struct {
 // matches the caller can use (a page and one more); only a local search stops early on it, or at the page's
 // deadline (localScan.time after started, when the page's IMAP work began).
 func (s *Service) searchUIDs(ctx context.Context, c *imapclient.Client, a *MailAccount, mailbox string, beforeUID uint32, query string, want int, started time.Time) (uidSearch, error) {
+	if beforeUID == 1 {
+		return uidSearch{}, nil
+	}
 	if query != "" && a.Provider == ProviderGmail {
 		// Gmail query syntax needs X-GM-RAW, which the IMAP client library
 		// cannot express; use a short-lived raw connection.
@@ -196,6 +199,9 @@ func (s *Service) localScanLimits() localScan {
 // stops once it has want matches or when the page's budget (messages looked at, time) is spent; scannedTo then says
 // where the next page continues.
 func (s *Service) searchLocally(c *imapclient.Client, beforeUID uint32, query string, want int, started time.Time) (uidSearch, error) {
+	if beforeUID == 1 {
+		return uidSearch{headersOnly: true}, nil
+	}
 	data, err := c.UIDSearch(belowUID(beforeUID), nil).Wait()
 	if err != nil {
 		return uidSearch{}, err

@@ -20,6 +20,9 @@ import (
 // Gmail's query language ("from:foo has:attachment", ...) is far more useful
 // than SEARCH TEXT, so it is worth the extra connection.
 func (s *Service) gmailSearch(ctx context.Context, a *MailAccount, mailbox, query string, beforeUID uint32) ([]imap.UID, error) {
+	if beforeUID == 1 {
+		return nil, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, networkTimeout)
 	defer cancel()
 

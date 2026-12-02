@@ -31,17 +31,44 @@ func waterAt(t time.Time, minutes int) time.Time {
 // scheduleWater ports the water extension's calendar rules. Overdue occurrences collapse to
 // one send at now; dates and window boundaries follow the phone's last reported time zone.
 func scheduleWater(c healthWaterSettings, s waterReminderState, rows []assistantwire.HealthIntakeRow, now time.Time, loc *time.Location) waterPlan {
+	if loc == nil {
+		loc = time.UTC
+	}
 	now = now.In(loc)
 	start, ok := waterClock(c.Start)
 	end, okEnd := waterClock(c.End)
-	if !ok || !okEnd || start >= end {
+	if !ok || !okEnd || start >= end || c.Interval <= 0 {
 		return waterPlan{Reason: "invalid"}
 	}
 	if !c.Remind {
 		return waterPlan{Reason: "off"}
 	}
+	last := s.Last
+	for _, r := range rows {
+		if r.Kind == "water" && r.DeletedAt == nil && r.At.After(last) {
+			last = r.At
+		}
+	}
+	activeSnooze := !s.Snooze.IsZero() && (last.IsZero() || s.Snooze.After(last))
 	nextDay := func(reason string) waterPlan {
 		d := now.AddDate(0, 0, 1)
+		if activeSnooze {
+			sn := s.Snooze.In(loc)
+			if sn.After(waterAt(d, start)) {
+				if snDay := waterAt(sn, start); snDay.After(waterAt(d, start)) {
+					d = snDay
+				}
+				for !c.Weekends && (d.Weekday() == time.Saturday || d.Weekday() == time.Sunday) {
+					d = d.AddDate(0, 0, 1)
+				}
+				if sn.After(waterAt(d, start)) && !sn.After(waterAt(d, end)) {
+					return waterPlan{sn, reason}
+				}
+				if sn.After(waterAt(d, end)) {
+					d = d.AddDate(0, 0, 1)
+				}
+			}
+		}
 		for !c.Weekends && (d.Weekday() == time.Saturday || d.Weekday() == time.Sunday) {
 			d = d.AddDate(0, 0, 1)
 		}
@@ -60,19 +87,13 @@ func scheduleWater(c healthWaterSettings, s waterReminderState, rows []assistant
 		return nextDay("closed")
 	}
 	next := waterAt(now, start)
-	last := s.Last
-	for _, r := range rows {
-		if r.Kind == "water" && r.DeletedAt == nil && r.At.After(last) {
-			last = r.At
-		}
-	}
 	if !last.IsZero() {
 		candidate := last.In(loc).Add(time.Duration(c.Interval) * time.Minute)
 		if candidate.After(next) {
 			next = candidate
 		}
 	}
-	if !s.Snooze.IsZero() && (last.IsZero() || s.Snooze.After(last)) {
+	if activeSnooze {
 		next = s.Snooze.In(loc)
 		if next.Before(waterAt(now, start)) {
 			next = waterAt(now, start)

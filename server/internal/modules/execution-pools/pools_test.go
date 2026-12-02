@@ -3,8 +3,11 @@ package executionpools
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -247,5 +250,72 @@ func TestAdmissionLimitAndHandleBus(t *testing.T) {
 	relOut, err := svc.HandleBus(ctx, assistantwire.MethodExecutionPoolRelease, func(v any) error { return json.Unmarshal(relRaw, v) })
 	if err != nil || !relOut.(assistantwire.ExecutionPoolReleaseResult).Released {
 		t.Fatalf("HandleBus release = %+v, err=%v", relOut, err)
+	}
+}
+
+func TestDefaultPoolFallbackAllowedMachinesAndHTTPGuards(t *testing.T) {
+	h := newFakeHost(t)
+	svc := New(h)
+	ctx := context.Background()
+
+	// 1a. Invalid or reserved ProjectRoute.DefaultPool is rejected on topology save.
+	for _, badPool := range []string{"../bad", "rollback"} {
+		body := `{"zones":[{"id":"office","machines":["m2"]}],"project_routes":[{"id":"site","zone":"office","default_pool":"` + badPool + `"}]}`
+		if code, resp := callRoute(t, svc, http.MethodPut, "/api/v1/execution/topology", body, "full"); code != http.StatusBadRequest {
+			t.Fatalf("PUT topology with default_pool=%q = %d %s, want 400", badPool, code, resp)
+		}
+	}
+
+	// 1b. Valid ProjectRoute.DefaultPool resolves when Pool is omitted, and blank AllowedMachines fails closed.
+	if code, resp := callRoute(t, svc, http.MethodPut, "/api/v1/execution/pools/coding", `{"spec":{"runtime":"codex","channel":"gw","model":"m1"}}`, "full"); code != http.StatusOK {
+		t.Fatalf("PUT pool = %d %s", code, resp)
+	}
+	if code, resp := callRoute(t, svc, http.MethodPut, "/api/v1/execution/topology", `{
+		"zones": [{"id":"office","machines":["m2"]}],
+		"project_routes": [{"id":"site","zone":"office","default_pool":"coding"}]
+	}`, "full"); code != http.StatusOK {
+		t.Fatalf("PUT topology = %d %s", code, resp)
+	}
+	resProj, err := svc.resolveExecutionPool(ctx, proto.ExecutionPoolResolveRequest{Project: "site"}, i18n.En)
+	if err != nil || resProj.PoolID != "coding" || resProj.Machine != "m2" || resProj.MatchedProject != "site" {
+		t.Fatalf("resolveExecutionPool via DefaultPool = %+v, err=%v", resProj, err)
+	}
+	resBlankAllow, err := svc.resolveExecutionPool(ctx, proto.ExecutionPoolResolveRequest{
+		Pool:            "coding",
+		AllowedMachines: []string{"   "},
+	}, i18n.En)
+	if err != nil || resBlankAllow.Machine != "" || resBlankAllow.Reason != poolReasonNoReadyMachine {
+		t.Fatalf("blank AllowedMachines fell open: %+v, err=%v", resBlankAllow, err)
+	}
+
+	// 2. Multi-value RoleHeader cannot bypass fullRole; blank/duplicate ?revision= fails with 400.
+	mux := http.NewServeMux()
+	svc.Routes(func(pattern string, fn http.HandlerFunc) { mux.HandleFunc(pattern, fn) })
+	for _, roles := range [][]string{{"", "read"}, {"full", "read"}} {
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/execution/pools/coding", strings.NewReader(`{"spec":{"runtime":"codex","channel":"gw","model":"m1"}}`))
+		req.Header[assistantwire.RoleHeader] = roles
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("roles=%v: status=%d, want 403", roles, rec.Code)
+		}
+	}
+	for _, badQuery := range []string{"?revision=", "?revision=1&revision=1"} {
+		if code, resp := callRoute(t, svc, http.MethodDelete, "/api/v1/execution/pools/coding"+badQuery, "", "full"); code != http.StatusBadRequest {
+			t.Fatalf("DELETE %s = %d %s, want 400", badQuery, code, resp)
+		}
+	}
+
+	// 3. Trailing JSON tokens fail with 400; chunked empty body (ContentLength == -1) on rollback succeeds.
+	if code, resp := callRoute(t, svc, http.MethodPost, "/api/v1/execution/pools/rollback", `{"revision":1}{}`, "full"); code != http.StatusBadRequest {
+		t.Fatalf("trailing JSON rollback = %d %s, want 400", code, resp)
+	}
+	chunkedReq := httptest.NewRequest(http.MethodPost, "/api/v1/execution/pools/rollback", io.NopCloser(strings.NewReader("")))
+	chunkedReq.ContentLength = -1
+	chunkedReq.Header.Set(assistantwire.RoleHeader, "full")
+	chunkedRec := httptest.NewRecorder()
+	mux.ServeHTTP(chunkedRec, chunkedReq)
+	if chunkedRec.Code != http.StatusOK {
+		t.Fatalf("chunked empty rollback = %d %s, want 200", chunkedRec.Code, chunkedRec.Body.String())
 	}
 }

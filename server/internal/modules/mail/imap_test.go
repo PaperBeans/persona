@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"mime"
+	"net"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -820,5 +821,92 @@ func TestTextFromRawNestedMultipart(t *testing.T) {
 		"--A--\r\n")
 	if got := strings.TrimSpace(textFromRaw(htmlFirst)); got != "html first" {
 		t.Fatalf("html-first alternative: %q, want %q", got, "html first")
+	}
+}
+
+func TestListMessagesBeforeUIDOne(t *testing.T) {
+	srv := newTestIMAP(t)
+	s := newServiceWithAccount(t, srv)
+	ctx := context.Background()
+
+	for _, subj := range []string{"One", "Two", "Three", "Four"} {
+		srv.appendMessage(t, "INBOX", rawMessage(subj, "alice@example.com", "Body of "+subj))
+	}
+
+	// Plain listing below UID 1 must be empty rather than repeating the newest page.
+	res, err := s.ListMessages(ctx, ListOptions{AccountID: "acc_test", Limit: 2, BeforeUID: 1})
+	if err != nil {
+		t.Fatalf("ListMessages(BeforeUID=1): %v", err)
+	}
+	if len(res.Messages) != 0 || res.HasMore || res.NextBeforeUID != 0 || res.UIDValidity == 0 {
+		t.Fatalf("ListMessages(BeforeUID=1) = %+v, want empty page with HasMore=false and non-zero UIDValidity", res)
+	}
+
+	// Server keyword search below UID 1 must also be empty.
+	res, err = s.ListMessages(ctx, ListOptions{AccountID: "acc_test", Limit: 2, BeforeUID: 1, Query: "Body"})
+	if err != nil {
+		t.Fatalf("search(BeforeUID=1): %v", err)
+	}
+	if len(res.Messages) != 0 || res.HasMore || res.NextBeforeUID != 0 {
+		t.Fatalf("search(BeforeUID=1) = %+v, want empty page", res)
+	}
+
+	// Local header-matching fallback below UID 1 must also be empty.
+	srv.blindSearch.Store(true)
+	res, err = s.ListMessages(ctx, ListOptions{AccountID: "acc_test", Limit: 2, BeforeUID: 1, Query: "One"})
+	if err != nil {
+		t.Fatalf("local search(BeforeUID=1): %v", err)
+	}
+	if len(res.Messages) != 0 || res.HasMore || res.NextBeforeUID != 0 {
+		t.Fatalf("local search(BeforeUID=1) = %+v, want empty page", res)
+	}
+
+	// Direct gmailSearch below UID 1 must return empty without matching unfiltered X-GM-RAW hits.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = conn.Write([]byte("* OK ready\r\n"))
+		buf := make([]byte, 1024)
+		for {
+			n, err := conn.Read(buf)
+			if err != nil {
+				return
+			}
+			for _, line := range strings.Split(strings.TrimSpace(string(buf[:n])), "\r\n") {
+				tag, cmd, ok := strings.Cut(line, " ")
+				if !ok {
+					continue
+				}
+				if strings.HasPrefix(cmd, "UID SEARCH X-GM-RAW ") && !strings.Contains(cmd, " UID ") {
+					_, _ = conn.Write([]byte("* SEARCH 1 2 3\r\n"))
+				}
+				_, _ = conn.Write([]byte(tag + " OK done\r\n"))
+			}
+		}
+	}()
+	gmailAcct := &MailAccount{
+		ID:           "acc_gmail",
+		Provider:     ProviderGmail,
+		Auth:         AuthPassword,
+		Username:     "alice@example.com",
+		Password:     "secret",
+		IMAPHost:     "127.0.0.1",
+		IMAPPort:     ln.Addr().(*net.TCPAddr).Port,
+		IMAPSecurity: "none",
+	}
+	uids, err := s.gmailSearch(ctx, gmailAcct, "INBOX", "from:alice@example.com", 1)
+	if err != nil {
+		t.Fatalf("gmailSearch(beforeUID=1): %v", err)
+	}
+	if len(uids) != 0 {
+		t.Fatalf("gmailSearch(beforeUID=1) = %v, want empty", uids)
 	}
 }

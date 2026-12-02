@@ -204,3 +204,8 @@ func words(role string) string {
 	}
 	return b.String()
 }
+
+// roleWords normalizes a camelCase, PascalCase, snake_case, kebab-case or space-separated role to lowercase words.
+func roleWords(role string) string {
+	return strings.Join(strings.Fields(words(strings.NewReplacer("_", " ", "-", " ").Replace(role))), " ")
+}

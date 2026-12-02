@@ -412,7 +412,16 @@ type poolHeadroom struct {
 }
 
 func (s *Service) resolveExecutionPoolWorking(ctx context.Context, req proto.ExecutionPoolResolveRequest, lang i18n.Lang) (proto.ExecutionPoolResolveResult, int, error) {
-	ep, ok := s.lookupEffectivePool(ctx, req.Pool)
+	var matchedRoute *proto.ProjectRoute
+	var projMachines []string
+	if proj := strings.TrimSpace(req.Project); proj != "" {
+		matchedRoute, projMachines = s.resolveProjectPlacement(ctx, proj)
+	}
+	poolRef := strings.TrimSpace(req.Pool)
+	if poolRef == "" && matchedRoute != nil && matchedRoute.DefaultPool != "" {
+		poolRef = matchedRoute.DefaultPool.String()
+	}
+	ep, ok := s.lookupEffectivePool(ctx, poolRef)
 	if !ok {
 		return proto.ExecutionPoolResolveResult{}, 0, errPoolNotFound
 	}
@@ -425,6 +434,9 @@ func (s *Service) resolveExecutionPoolWorking(ctx context.Context, req proto.Exe
 		Kind:               p.Kind,
 		Of:                 len(cands),
 		MaxConcurrentTasks: p.MaxConcurrentTasks,
+	}
+	if matchedRoute != nil {
+		out.MatchedProject = matchedRoute.ID
 	}
 
 	if p.Kind == proto.ExecutionPoolAPI {
@@ -456,19 +468,16 @@ func (s *Service) resolveExecutionPoolWorking(ctx context.Context, req proto.Exe
 		}
 	}
 	allowed := cleanUniqueStrings(req.AllowedMachines)
-	projectConstrained := false
-	if proj := strings.TrimSpace(req.Project); proj != "" {
-		if route, projMachines := s.resolveProjectPlacement(ctx, proj); route != nil {
-			out.MatchedProject = route.ID
-			// A route that names where its project runs holds even while nothing is there (an empty zone): the
-			// project then has no computer, rather than every computer of the pool.
-			if route.Zone != "" || len(route.Machines) > 0 {
-				projectConstrained = true
-				if len(projMachines) == 0 {
-					allowed = nil
-				} else {
-					allowed = intersectMachineLists(allowed, projMachines)
-				}
+	constrained := len(req.AllowedMachines) > 0
+	if matchedRoute != nil {
+		// A route that names where its project runs holds even while nothing is there (an empty zone): the
+		// project then has no computer, rather than every computer of the pool.
+		if matchedRoute.Zone != "" || len(matchedRoute.Machines) > 0 {
+			constrained = true
+			if len(projMachines) == 0 || (len(req.AllowedMachines) > 0 && len(allowed) == 0) {
+				allowed = nil
+			} else {
+				allowed = intersectMachineLists(allowed, projMachines)
 			}
 		}
 	}
@@ -476,7 +485,7 @@ func (s *Service) resolveExecutionPoolWorking(ctx context.Context, req proto.Exe
 		out.AllowedMachines = slices.Clone(allowed)
 	}
 	var machines []string
-	if projectConstrained && len(allowed) == 0 {
+	if constrained && len(allowed) == 0 {
 		machines = nil
 	} else {
 		machines = poolCandidateMachines(p, decl, allowed)

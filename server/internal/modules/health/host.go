@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -113,8 +114,8 @@ func (s *Service) lang(ctx context.Context) i18n.Lang { return s.h.Lang(ctx) }
 
 // fullRole: r comes from a full device (the hub's role header, assistantwire.RoleHeader).
 func fullRole(r *http.Request) bool {
-	role := r.Header.Get(assistantwire.RoleHeader)
-	return role == "" || role == "full"
+	roles := r.Header.Values(assistantwire.RoleHeader)
+	return len(roles) == 0 || (len(roles) == 1 && strings.TrimSpace(roles[0]) == "full")
 }
 
 // intakeUUIDPattern is an entry's id.

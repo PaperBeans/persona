@@ -1,6 +1,11 @@
 package health
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -157,4 +162,68 @@ func fixtureSchedule(c healthWaterSettings, s waterPlanFixture, now time.Time) w
 
 func waterFixtureTotal(s waterPlanFixture, now time.Time, loc *time.Location) float64 {
 	return sumHealthIntake(s.Records, defaultHealthIntakeSettings(), now, loc, 1).Water.Today
+}
+
+func TestWaterScheduleImportAndItemsGuards(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. scheduleWater: nil loc safety, non-positive interval -> "invalid", and next-day future Snooze honored.
+	c := waterTestDefaults()
+	now := waterTestTime("2026-11-16T20:45:00Z")
+	if got := scheduleWater(c, waterReminderState{}, nil, waterTestTime("2026-11-16T08:00:00Z"), nil); !got.Next.Equal(waterTestTime("2026-11-16T09:00:00Z")) {
+		t.Fatalf("nil loc scheduleWater = %+v", got)
+	}
+	for _, badInterval := range []int{0, -15} {
+		bad := c
+		bad.Interval = badInterval
+		if got := scheduleWater(bad, waterReminderState{}, nil, now, time.UTC); got.Reason != "invalid" || !got.Next.IsZero() {
+			t.Fatalf("interval=%d scheduleWater = %+v, want invalid", badInterval, got)
+		}
+	}
+	wantSnooze := waterTestTime("2026-11-17T10:30:00Z")
+	if got := scheduleWater(c, waterReminderState{Snooze: wantSnooze}, nil, now, time.UTC); got.Reason != "closed" || !got.Next.Equal(wantSnooze) {
+		t.Fatalf("future next-day snooze scheduleWater = %+v, want Next=%v Reason=closed", got, wantSnooze)
+	}
+
+	// 2. pendingWaterExtension with nil store does not panic; readLegacyWater deduplicates identical records.
+	hub := &importWaterHub{
+		fakeHub: newFakeHub(),
+		water:   &assistantwire.WaterExtension{StorageKey: "water", Enabled: false},
+	}
+	nilStoreSvc := New(&fakeCore{o: Options{Hub: hub}})
+	if _, err := nilStoreSvc.pendingWaterExtension(ctx); err == nil {
+		t.Fatal("expected error from pendingWaterExtension when settings store is nil")
+	}
+	rows, _, err := readLegacyWater(&assistantwire.WaterExtension{
+		StorageKey: "water",
+		State:      json.RawMessage(`{"records":[{"id":"r1","at":"2026-11-16T10:00:00Z","ml":250},{"id":"r1","at":"2026-11-16T10:00:00Z","ml":250}]}`),
+	})
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("readLegacyWater duplicate records: len=%d err=%v, want 1", len(rows), err)
+	}
+
+	// 3. addHealthItem rejects unknown/blank IDs and trims known IDs; fullRole rejects multi-value RoleHeader.
+	st := &intakeTestStore{}
+	svc := New(&fakeCore{o: Options{Hub: newFakeHub(), Store: func() Store { return st }}})
+	for _, badID := range []string{"", "   ", "unknown_widget"} {
+		if _, err := svc.addHealthItem(ctx, badID); err == nil {
+			t.Fatalf("addHealthItem(%q) succeeded, want error", badID)
+		}
+	}
+	if _, err := svc.addHealthItem(ctx, "  strength  "); err != nil {
+		t.Fatalf("addHealthItem(trimmed strength): %v", err)
+	}
+	items, err := svc.Items(ctx)
+	if err != nil || items[len(items)-1] != "strength" {
+		t.Fatalf("Items after addHealthItem = %v, err=%v", items, err)
+	}
+	for _, roles := range [][]string{{"", "answer"}, {"full", "answer"}} {
+		req := httptest.NewRequest(http.MethodPut, itemsPath, strings.NewReader(`{"items":["water"],"revision":1}`))
+		req.Header[RoleHeader] = roles
+		rec := httptest.NewRecorder()
+		svc.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("roles=%v: status=%d, want 403", roles, rec.Code)
+		}
+	}
 }

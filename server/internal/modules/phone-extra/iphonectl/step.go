@@ -51,7 +51,7 @@ func resolve(cl *call, scr *Screen, st Step) (resolved, error) {
 				return nil, nil, fmt.Errorf("element [%d] is no longer on screen", t.N)
 			}
 			return placed(e)
-		case t.Label != "":
+		case strings.TrimSpace(t.Label) != "":
 			found := scr.byLabel(t.Label, t.Role)
 			switch len(found) {
 			case 0:
@@ -95,9 +95,13 @@ func placed(e Numbered) (*Numbered, *Point, error) {
 func (s *Screen) byLabel(label, role string) []Numbered {
 	norm := func(v string) string { return strings.Join(strings.Fields(strings.ToLower(v)), " ") }
 	want := norm(label)
+	if want == "" {
+		return nil
+	}
+	wantRole := roleWords(role)
 	var exact, partial []Numbered
 	for _, e := range s.Elements {
-		if role != "" && e.Role != role {
+		if wantRole != "" && roleWords(e.Role) != wantRole {
 			continue
 		}
 		switch l := norm(e.Label); {
