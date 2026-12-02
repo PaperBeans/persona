@@ -23,6 +23,8 @@ func (d *DB) PutPlacement(ctx context.Context, p PlacementRow) error {
 // ConfirmPendingPlacement promotes the latest unconfirmed placement row for taskID
 // once a session_id is observed asynchronously (for example via creation_id).
 // Scheduler verdict audit rows and already-failed rows are left untouched.
+// jsonb_build_object takes VARIADIC "any", so its parameters carry explicit casts: Postgres
+// cannot infer a bare parameter's type there and refuses the statement (42P08).
 func (d *DB) ConfirmPendingPlacement(ctx context.Context, taskID, machine, sessionID string) (bool, error) {
 	if taskID == "" || machine == "" || sessionID == "" {
 		return false, nil
@@ -30,7 +32,7 @@ func (d *DB) ConfirmPendingPlacement(ctx context.Context, taskID, machine, sessi
 	tag, err := d.pool.Exec(ctx, `UPDATE agent_placements
 		SET machine = $2,
 		    session_id = $3,
-		    decision = (decision || jsonb_build_object('status', 'chosen', 'target', $2, 'choice', $2, 'session_id', $3)) - 'error'
+		    decision = (decision || jsonb_build_object('status', 'chosen', 'target', $2::text, 'choice', $2::text, 'session_id', $3::text)) - 'error'
 		WHERE id = (
 			SELECT id FROM agent_placements
 			WHERE task_id = $1
