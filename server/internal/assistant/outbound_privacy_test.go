@@ -340,6 +340,7 @@ func TestSameOwnerInternalAgentSendStillGatesIsolatedAndExternalBoundaries(t *te
 	})
 
 	t.Run("private just-me turn stays gated", func(t *testing.T) {
+		needsRecordingModule(t) // Just me is the recording module's
 		e := newRouteEnv(t, nil, true)
 		worker := proto.Session{SessionID: "worker-jm", Cwd: "/code/app", Status: proto.StatusIdle, StartedByPersona: true}
 		e.sessions("mac", worker)
@@ -380,6 +381,7 @@ func TestSameOwnerInternalAgentSendStillGatesIsolatedAndExternalBoundaries(t *te
 	})
 
 	t.Run("ownedAgentFollowUp during Just me turn stays gated", func(t *testing.T) {
+		needsRecordingModule(t) // Just me is the recording module's
 		e := newRouteEnv(t, nil, true)
 		worker := e.agents[0]
 		e.s.justMeSent("server", "lead1")

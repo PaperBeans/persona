@@ -961,33 +961,41 @@ func TestOwnerStyleSamplesMailLedgerRedactedSpaceAndByteBudget(t *testing.T) {
 
 	// P0-3: "Just me" active session, Todo.Agents in SpaceHealth, and MergedFrom member linked to SpaceHealth Todo.
 	t.Run("just_me_todo_agents_and_merged_from_health_fail_closed", func(t *testing.T) {
-		// 1. Active "Just me" private turn on item's agent session fails closed.
-		h1, e1, _ := newOwnerStyleHub(t)
-		now := time.Now().In(e1.Store.Zone())
-		if _, err := e1.Ingest(ctx, ownerStyleKBSource{name: "lark"}, kb.SourceChat{ID: "f_justme", Name: "JM", Kind: "group"}, []kb.SourceMessage{
-			{ID: "jm1", At: now.Add(-10 * time.Minute), Text: "私密对话中的手打内容", Mine: true}, // i18n-ignore: test fixture
-		}); err != nil {
-			t.Fatal(err)
-		}
-		h1.Service.justMeSent("server", "sess_justme")
-		h1.Service.justMeStarted("server", "sess_justme", true, false)
-		itJM := &InboxItem{
-			ID:     "lark:f_justme:1",
-			Source: "lark",
-			Kind:   KindGroup,
-			Lark:   &InboxLark{FeedID: "f_justme", IsGroup: true},
-			Agent:  &InboxAgent{MachineID: "server", SessionID: "sess_justme"},
-		}
-		h1.inbox.mu.Lock()
-		h1.inbox.items[itJM.ID] = itJM
-		h1.inbox.mu.Unlock()
-		h1.inbox.loaded.Store(true)
-		if got := h1.ownerStyleSamples(ctx, "lark", "f_justme"); len(got) != 0 {
-			t.Fatalf("justMeNow active session leaked samples: %#v", got)
-		}
+		// 1. Active "Just me" private turn on item's agent session fails closed. Just me is the recording module's,
+		// so this step skips where the build leaves the module out; the steps after it run in every build.
+		t.Run("just_me_session", func(t *testing.T) {
+			needsRecordingModule(t)
+			h1, e1, _ := newOwnerStyleHub(t)
+			now := time.Now().In(e1.Store.Zone())
+			if _, err := e1.Ingest(ctx, ownerStyleKBSource{name: "lark"}, kb.SourceChat{ID: "f_justme", Name: "JM", Kind: "group"}, []kb.SourceMessage{
+				{ID: "jm1", At: now.Add(-10 * time.Minute), Text: "私密对话中的手打内容", Mine: true}, // i18n-ignore: test fixture
+			}); err != nil {
+				t.Fatal(err)
+			}
+			h1.Service.justMeSent("server", "sess_justme")
+			h1.Service.justMeStarted("server", "sess_justme", true, false)
+			if !h1.Service.justMeNow("server", "sess_justme") {
+				t.Fatal("fixture did not activate Just me turn")
+			}
+			itJM := &InboxItem{
+				ID:     "lark:f_justme:1",
+				Source: "lark",
+				Kind:   KindGroup,
+				Lark:   &InboxLark{FeedID: "f_justme", IsGroup: true},
+				Agent:  &InboxAgent{MachineID: "server", SessionID: "sess_justme"},
+			}
+			h1.inbox.mu.Lock()
+			h1.inbox.items[itJM.ID] = itJM
+			h1.inbox.mu.Unlock()
+			h1.inbox.loaded.Store(true)
+			if got := h1.ownerStyleSamples(ctx, "lark", "f_justme"); len(got) != 0 {
+				t.Fatalf("justMeNow active session leaked samples: %#v", got)
+			}
+		})
 
 		// 2. Todo with agent Cwd inside SpaceHealth (no Todo.Spaces set) fails closed.
 		h2, e2, _ := newOwnerStyleHub(t)
+		now := time.Now().In(e2.Store.Zone())
 		if _, err := e2.Ingest(ctx, ownerStyleKBSource{name: "lark"}, kb.SourceChat{ID: "f_ag_health", Name: "AG", Kind: "group"}, []kb.SourceMessage{
 			{ID: "ag1", At: now.Add(-10 * time.Minute), Text: "健康目录代理关联的消息", Mine: true}, // i18n-ignore: test fixture
 		}); err != nil {
