@@ -204,6 +204,9 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 		if assistant && toolSetOf(ctx) == toolSetSupervise {
 			tools = roundTools(tools)
 		}
+		if assistant && s.asideListing(ctx, machine, session) {
+			tools = s.asideTools(tools) // a side chat's read-only tools (aside_policy.go)
+		}
 		return tools, nil
 	}
 	tools := guestTools(s.mcpTools(ctx, assistant), allowed)
@@ -248,6 +251,9 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 	}
 	if res, refused := s.inboxModelRefusal(ctx, machine, session, origin, name); refused {
 		return res
+	}
+	if res, refused := s.asideModelRefusal(ctx, machine, session, origin, name, assistant); refused {
+		return res // a side chat reads only (aside_policy.go)
 	}
 	if res, refused := s.inboxVisibilityToolRefusal(ctx, machine, session, origin, name, args); refused {
 		return res

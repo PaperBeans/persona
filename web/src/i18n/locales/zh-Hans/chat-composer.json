@@ -38,8 +38,5 @@
   "queue_hint": "排队发送：当前回复完成后自动发送（Enter）",
   "cmd_permissions_desc": "切换权限模式",
   "files_uploading": "文件正在上传，请等待上传完成后再发送。",
-  "see_files": "请查看附件",
-  "confirm_run_title": "执行 {word}？",
-  "confirm_ok": "确定",
-  "confirm_cancel": "取消"
+  "see_files": "请查看附件"
 }

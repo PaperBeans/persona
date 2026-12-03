@@ -68,7 +68,7 @@ describe("Smart Categories in To-dos", () => {
     expect(group?.textContent).toContain("Code review");
     expect(group?.querySelector('[data-todo="personal_plain"]')).not.toBeNull();
     expect(host.querySelector('[data-group="todos-category:cat_follow_up"]')).toBeNull();
-    expect(host.querySelector('[data-testid="todos-kind-filter"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="todos-filter"]')?.getAttribute("data-kind")).toBe("todos");
   });
 
   it("sets up starter categories on demand and requires an explicit automation choice", async () => {

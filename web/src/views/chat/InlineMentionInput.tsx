@@ -22,7 +22,7 @@ export interface InlineMentionInputHandle {
 }
 
 export interface InlineMentionInputProps extends Pick<HTMLAttributes<HTMLElement>,
-  "className" | "style" | "title" | "onFocus" | "onBlur" | "onKeyDown" | "onPaste" | "onCompositionStart" | "onCompositionEnd"> {
+  "className" | "style" | "onFocus" | "onBlur" | "onKeyDown" | "onPaste" | "onCompositionStart" | "onCompositionEnd"> {
   inputRef: Ref<InlineMentionInputHandle>;
   value: InlineDocument;
   label: string;
@@ -111,7 +111,7 @@ function preview(ref: ContextRef): string {
 
 /** The browser owns draft text and composition nodes. React only renders icons in the atomic spans we create. */
 export function InlineMentionInput({ inputRef, label, placeholder, value, onChange, onSelectionChange, onFocus, onBlur,
-  onKeyDown, onPaste, onCompositionStart, onCompositionEnd, disabled, readOnly, composerInput, className, style, title,
+  onKeyDown, onPaste, onCompositionStart, onCompositionEnd, disabled, readOnly, composerInput, className, style,
 }: InlineMentionInputProps) {
   const root = useRef<HTMLDivElement>(null);
   const current = useRef<InlineDocument>([]);
@@ -279,7 +279,6 @@ export function InlineMentionInput({ inputRef, label, placeholder, value, onChan
       data-composer-input={composerInput ? "" : undefined}
       data-empty={value.length === 0 && !inComposition ? "" : undefined}
       data-placeholder={placeholder}
-      title={title}
       className={`${className ?? ""} whitespace-pre-wrap data-[empty]:before:pointer-events-none data-[empty]:before:absolute data-[empty]:before:text-ink-3 data-[empty]:before:content-[attr(data-placeholder)]`}
       style={style}
       onFocus={onFocus}

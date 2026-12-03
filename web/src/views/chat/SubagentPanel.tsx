@@ -474,7 +474,7 @@ function SubagentPanelView({
             {status === "needs_you" ? (
               <>
                 <StatusMark state="needs_you" size="sm" label={false} />
-                <span className="font-medium text-attention">{t("chat-sessionoverview.status_needs_you")}</span>
+                <span className="font-medium text-status-needs-ink">{t("chat-sessionoverview.status_needs_you")}</span>
               </>
             ) : status === "running" ? (
               <>

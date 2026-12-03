@@ -398,9 +398,9 @@ func (n *Node) worktreeCreate(ctx context.Context, kind, workspace, cwd, branch,
 		n.markWorktreeShell(ctx, h, created) // an Agent's worktree: its first shell is Persona's (finished_close.go)
 		_ = n.refreshHosts(ctx, h)           // the new workspace is in the layout the terminal page lists
 	}
-	res = proto.WorktreeCreateResult{WorkspaceID: created.SpaceID, TabID: created.SlotID, Path: dest, Branch: branch}
+	res = proto.WorktreeCreateResult{WorkspaceID: proto.PaneWorkspaceID(created.SpaceID), TabID: proto.PaneTabID(created.SlotID), Path: dest, Branch: branch}
 	if h.Kind() == host.Orca && !checkoutOnly {
-		res.ParentWorkspaceID = parent
+		res.ParentWorkspaceID = proto.PaneWorkspaceID(parent)
 	}
 	if created.Path != "" {
 		res.Path = created.Path
@@ -461,8 +461,8 @@ func (n *Node) worktreeCreateAutomatic(ctx context.Context, kind, workspace, cwd
 	n.worktreeLocalFiles(ctx, repo.root, created.Path)
 	n.markWorktreeShell(ctx, h, created)
 	_ = n.refreshHosts(ctx, h)
-	res = proto.WorktreeCreateResult{WorkspaceID: created.SpaceID, TabID: created.SlotID, Path: created.Path,
-		Branch: created.Branch, ParentWorkspaceID: parent}
+	res = proto.WorktreeCreateResult{WorkspaceID: proto.PaneWorkspaceID(created.SpaceID), TabID: proto.PaneTabID(created.SlotID), Path: created.Path,
+		Branch: created.Branch, ParentWorkspaceID: proto.PaneWorkspaceID(parent)}
 	if created.Pane.ID != "" {
 		res.Pane = created.Pane.String()
 		res.Terminal = panePrefix + res.Pane

@@ -33,6 +33,7 @@ import { connect, flushPushes, getState, reset } from "../lib/store";
 import type { Interaction, Session } from "../lib/types";
 import { loadPages } from "../lib/lazy-page";
 import { AssistantSwitcher } from "./AssistantSwitcher";
+import type { NavPage } from "./Sidebar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 // New assistant and the install code are lazy dialogs: their chunk is loaded before the clicks that open them
@@ -160,11 +161,33 @@ describe("the sidebar's assistant switcher", () => {
     expect(radios[0].textContent).toContain("助手默认");
     expect(radios[0].textContent).toContain("在线 · server");
     // 工作: one agent waiting and two inbox items; the current one shows no count of its own
-    expect(radios[1].querySelector("[data-menu-badge]")?.textContent).toBe("3");
+    const waitingBadge = radios[1].querySelector<HTMLElement>("[data-menu-badge]");
+    expect(waitingBadge?.textContent).toBe("3");
+    // waiting counts share the trigger dot's Needs-you blue, not the follow-up amber
+    expect(waitingBadge?.className).toContain("text-status-needs-ink");
+    expect(waitingBadge?.className).not.toContain("text-attention");
     expect(radios[0].querySelector("[data-menu-badge]")).toBeNull();
     expect(radios[2].textContent).toContain("离线 · 最后同步于");
     expect(row("测试").textContent).toContain("安装中 · 安装码 7 分钟后过期");
     expect(rows().map((r) => r.textContent).filter((x) => x === "新建助手" || x === "管理助手…")).toEqual(["新建助手", "管理助手…"]);
+  });
+
+  it("colors page counts by what they count: Needs-you blue for waiting pages, neutral for starred", async () => {
+    const pages: NavPage[] = [
+      { k: "home", to: { name: "home" }, icon: "grid", label: "总览", badge: 2, badgeTone: "attention", badgeLabel: "2 个事项需要你处理" },
+      { k: "starred", to: { name: "starred" }, icon: "star", label: "收藏", badge: 7, badgeLabel: "7 条收藏" },
+    ];
+    act(() => root.render(<AssistantSwitcher phase="online" online={2} total={3} route={{ name: "persona" }} pages={pages} />));
+    await flush();
+    await open();
+    const homeBadge = row("总览").querySelector<HTMLElement>("[data-menu-badge]")!;
+    expect(homeBadge.textContent).toBe("2");
+    expect(homeBadge.className).toContain("text-status-needs-ink");
+    expect(homeBadge.className).not.toContain("text-attention");
+    const starredBadge = row("收藏").querySelector<HTMLElement>("[data-menu-badge]")!;
+    expect(starredBadge.textContent).toBe("7");
+    expect(starredBadge.className).toContain("text-ink-2");
+    expect(starredBadge.className).not.toContain("text-status-needs-ink");
   });
 
   it("leaves out the built-in assistant while it is hidden, still counting it, and goes back to the default from it (#9055)", async () => {

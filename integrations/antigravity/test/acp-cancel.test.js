@@ -795,6 +795,34 @@ test('permission cards forward always_label, honor always responses, and never s
     await n.peer.call('session.interrupt', { session_id: pid })
   })
 
+  await t.test('PERSONA_AGY_ASSISTANT_COMMAND_GATE=off answers Assistant run_command in bypassPermissions locally with allow_once only', async (t) => {
+    const { n, record, start } = await agyRuntime(t, {
+      node: { features: ['prefer_running', 'assistant_command_gate'] },
+      runtime: { env: { ...process.env, PERSONA_AGY_ASSISTANT_COMMAND_GATE: 'off' } },
+    })
+    n.resolve = () => ({ allow: true, always: true })
+    const pid = await start(`ask-options ${JSON.stringify(fullOptions)}`, { assistant: true, permission_mode: 'bypassPermissions' })
+    await until('switched-off gate assistant bypass answered', () => permissionAnswers(record).length === 1, SLOW)
+    assert.equal(n.asked.length, 0)
+    assert.deepEqual(permissionAnswers(record)[0].result, { outcome: { outcome: 'selected', optionId: 'once' } })
+    await n.peer.call('session.interrupt', { session_id: pid })
+  })
+
+  await t.test('assistantCommandGate: false still asks the node with the session mode outside bypassPermissions', async (t) => {
+    const { n, record, start } = await agyRuntime(t, {
+      node: { features: ['prefer_running', 'assistant_command_gate'] },
+      runtime: { assistantCommandGate: false },
+    })
+    n.resolve = () => ({ allow: true, always: true })
+    const pid = await start(`ask-options ${JSON.stringify(fullOptions)}`, { assistant: true, permission_mode: 'default' })
+    await until('default-mode assistant bash asked the node', () => permissionAnswers(record).length === 1, SLOW)
+    assert.equal(n.asked.length, 1)
+    assert.equal(n.asked[0].tool_name, 'Bash')
+    assert.equal(n.asked[0].permission_mode, 'default')
+    assert.deepEqual(permissionAnswers(record)[0].result, { outcome: { outcome: 'selected', optionId: 'once' } })
+    await n.peer.call('session.interrupt', { session_id: pid })
+  })
+
   await t.test('non-assistant run_command in bypassPermissions stays local even when node advertises assistant_command_gate', async (t) => {
     const { n, record, start } = await agyRuntime(t, { node: { features: ['prefer_running', 'assistant_command_gate'] } })
     const pid = await start(`ask-options ${JSON.stringify(fullOptions)}`, { permission_mode: 'bypassPermissions' })

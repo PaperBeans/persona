@@ -450,6 +450,7 @@ test('ModelProfilesSection UI IDs, SettingsPage wiring, and 4-locale resources a
   assert.match(sectionSrc, /private loadEditDraft\([\s\S]*?this\.editRevision = this\.revision;/);
   assert.doesNotMatch(sectionSrc, /this\.draft\.(name|description|purposes|tiers)\s*=/);
   assert.match(sectionSrc, /onWillDismiss:[\s\S]*?this\.clearErrors\(\)/);
+  assert.doesNotMatch(sectionSrc, /\}\s*\)\s*\.bindSheet\(/, 'ModelProfilesSection must not chain two .bindSheet() modifiers on the same ArkUI node');
 
   const baseDraft = {
     name: 'A',

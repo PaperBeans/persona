@@ -85,4 +85,10 @@ struct QuestionDockTests {
             #expect(!InteractionPanel.noSkipReason(reason).lowercased().contains("terminal"))
         }
     }
+
+    @Test func crossConversationCardsOfferViewInChat() {
+        #expect(QuestionDockLogic.opensSourceInOtherChat(sessionID: "lead", conversation: "main"))
+        #expect(!QuestionDockLogic.opensSourceInOtherChat(sessionID: "main", conversation: "main"))
+        #expect(!QuestionDockLogic.opensSourceInOtherChat(sessionID: "", conversation: "main"))
+    }
 }

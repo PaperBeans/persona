@@ -73,8 +73,8 @@ export function DirectionDetail({ id, manager: named, onToggleSidebar }: {
                 <span>{t("todos.v2_direction_active_count", { count: activeTodos.length })}</span>
               </span>
               {needsYouCount > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-field px-2 py-0.5 text-submeta font-medium text-attention tabular-nums">
-                  <span className="size-1.5 rounded-full bg-attention" aria-hidden />
+                <span className="inline-flex items-center gap-1 rounded-full bg-field px-2 py-0.5 text-submeta font-medium text-status-needs-ink tabular-nums">
+                  <span className="size-1.5 rounded-full bg-status-needs" aria-hidden />
                   {t("todos.v2_header_needs_you", { count: needsYouCount })}
                 </span>
               )}

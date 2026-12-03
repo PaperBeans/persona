@@ -1,5 +1,173 @@
 package proto
 
+import "github.com/nwverse/persona/server/internal/wireids"
+
+// PaneTabID identifies a terminal tab on the wire. IDs are host-local and opaque.
+type PaneTabID string
+
+// String returns the tab ID as it is on the wire.
+func (id PaneTabID) String() string { return string(id) }
+
+// PaneWorkspaceID identifies a terminal workspace on the wire. IDs are host-local and opaque.
+type PaneWorkspaceID string
+
+// String returns the workspace ID as it is on the wire.
+func (id PaneWorkspaceID) String() string { return string(id) }
+
+// WorktreePresetID identifies a worktree preset on the wire.
+type WorktreePresetID string
+
+// String returns the preset ID as it is on the wire.
+func (id WorktreePresetID) String() string { return string(id) }
+
+// PaneHostID identifies a terminal host in a worktree deletion preview on the wire.
+type PaneHostID string
+
+// String returns the host ID as it is on the wire.
+func (id PaneHostID) String() string { return string(id) }
+
+// WorktreeInstanceID identifies a runtime worktree instance in a deletion preview on the wire.
+type WorktreeInstanceID string
+
+// String returns the instance ID as it is on the wire.
+func (id WorktreeInstanceID) String() string { return string(id) }
+
+// PaneHostKind classifies a terminal host. A value this side does not know keeps its raw string on JSON round-trips
+// and is not Valid.
+type PaneHostKind string
+
+const (
+	PaneHostKindHerdr     PaneHostKind = "herdr"
+	PaneHostKindOrca      PaneHostKind = "orca"
+	PaneHostKindHerdrCore PaneHostKind = "herdr-core"
+	PaneHostKindBotmux    PaneHostKind = "botmux"
+	PaneHostKindTern      PaneHostKind = "tern"
+	PaneHostKindRex       PaneHostKind = "rex"
+	PaneHostKindTmux      PaneHostKind = "tmux"
+)
+
+// PaneHostKinds lists every known PaneHostKind, in order.
+var PaneHostKinds = []PaneHostKind{
+	PaneHostKindHerdr,
+	PaneHostKindOrca,
+	PaneHostKindHerdrCore,
+	PaneHostKindBotmux,
+	PaneHostKindTern,
+	PaneHostKindRex,
+	PaneHostKindTmux,
+}
+
+// Valid reports whether kind is one of PaneHostKinds.
+func (kind PaneHostKind) Valid() bool {
+	switch kind {
+	case PaneHostKindHerdr, PaneHostKindOrca, PaneHostKindHerdrCore, PaneHostKindBotmux,
+		PaneHostKindTern, PaneHostKindRex, PaneHostKindTmux:
+		return true
+	default:
+		return false
+	}
+}
+
+// PaneItemStatus is the host-reported state of an agent in a pane. A value this side does not know keeps its raw
+// string on JSON round-trips and is not Valid.
+type PaneItemStatus string
+
+const (
+	PaneItemStatusIdle        PaneItemStatus = "idle"
+	PaneItemStatusWorking     PaneItemStatus = "working"
+	PaneItemStatusBlocked     PaneItemStatus = "blocked"
+	PaneItemStatusDone        PaneItemStatus = "done"
+	PaneItemStatusUnknown     PaneItemStatus = "unknown"
+	PaneItemStatusOffline     PaneItemStatus = "offline"
+	PaneItemStatusInterrupted PaneItemStatus = "interrupted"
+)
+
+// PaneItemStatuses lists every known PaneItemStatus, in order.
+var PaneItemStatuses = []PaneItemStatus{
+	PaneItemStatusIdle,
+	PaneItemStatusWorking,
+	PaneItemStatusBlocked,
+	PaneItemStatusDone,
+	PaneItemStatusUnknown,
+	PaneItemStatusOffline,
+	PaneItemStatusInterrupted,
+}
+
+// Valid reports whether status is one of PaneItemStatuses.
+func (status PaneItemStatus) Valid() bool {
+	switch status {
+	case PaneItemStatusIdle, PaneItemStatusWorking, PaneItemStatusBlocked, PaneItemStatusDone,
+		PaneItemStatusUnknown, PaneItemStatusOffline, PaneItemStatusInterrupted:
+		return true
+	default:
+		return false
+	}
+}
+
+// WorktreeDeletePreviewKind classifies the owner that handles a worktree deletion preview. A value this side does not
+// know keeps its raw string on JSON round-trips and is not Valid.
+type WorktreeDeletePreviewKind string
+
+const (
+	WorktreeDeletePreviewKindHerdr  WorktreeDeletePreviewKind = "herdr"
+	WorktreeDeletePreviewKindOrca   WorktreeDeletePreviewKind = "orca"
+	WorktreeDeletePreviewKindPaseo  WorktreeDeletePreviewKind = "paseo"
+	WorktreeDeletePreviewKindCindy  WorktreeDeletePreviewKind = "cindy"
+	WorktreeDeletePreviewKindT3Code WorktreeDeletePreviewKind = "t3code"
+)
+
+// WorktreeDeletePreviewKinds lists every known WorktreeDeletePreviewKind, in order.
+var WorktreeDeletePreviewKinds = []WorktreeDeletePreviewKind{
+	WorktreeDeletePreviewKindHerdr,
+	WorktreeDeletePreviewKindOrca,
+	WorktreeDeletePreviewKindPaseo,
+	WorktreeDeletePreviewKindCindy,
+	WorktreeDeletePreviewKindT3Code,
+}
+
+// Valid reports whether kind is one of WorktreeDeletePreviewKinds.
+func (kind WorktreeDeletePreviewKind) Valid() bool {
+	switch kind {
+	case WorktreeDeletePreviewKindHerdr, WorktreeDeletePreviewKindOrca, WorktreeDeletePreviewKindPaseo,
+		WorktreeDeletePreviewKindCindy, WorktreeDeletePreviewKindT3Code:
+		return true
+	default:
+		return false
+	}
+}
+
+// WorktreeDeleteResultState is the observed state of a worktree deletion. A value this side does not know keeps its
+// raw string on JSON round-trips and is not Valid.
+type WorktreeDeleteResultState string
+
+const (
+	WorktreeDeleteResultStateUnknown        WorktreeDeleteResultState = "unknown"
+	WorktreeDeleteResultStatePresent        WorktreeDeleteResultState = "present"
+	WorktreeDeleteResultStateRemoving       WorktreeDeleteResultState = "removing"
+	WorktreeDeleteResultStateRemoved        WorktreeDeleteResultState = "removed"
+	WorktreeDeleteResultStatePreviewRevoked WorktreeDeleteResultState = "preview_revoked"
+)
+
+// WorktreeDeleteResultStates lists every known WorktreeDeleteResultState, in order.
+var WorktreeDeleteResultStates = []WorktreeDeleteResultState{
+	WorktreeDeleteResultStateUnknown,
+	WorktreeDeleteResultStatePresent,
+	WorktreeDeleteResultStateRemoving,
+	WorktreeDeleteResultStateRemoved,
+	WorktreeDeleteResultStatePreviewRevoked,
+}
+
+// Valid reports whether state is one of WorktreeDeleteResultStates.
+func (state WorktreeDeleteResultState) Valid() bool {
+	switch state {
+	case WorktreeDeleteResultStateUnknown, WorktreeDeleteResultStatePresent, WorktreeDeleteResultStateRemoving,
+		WorktreeDeleteResultStateRemoved, WorktreeDeleteResultStatePreviewRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
 // PanesResponse is a machine's terminal host layout for the terminal browser (docs/integrations/terminal.md "Standalone terminal"): every
 // workspace, tab and pane of each host, agent or plain shell. It is read from the snapshot the node already takes;
 // ids are host-local (classic herdr's also per herdr session: a named session's are "@<session>:<id>", herdr.QualifyID).
@@ -9,7 +177,7 @@ type PanesResponse struct {
 
 // PaneHost is one terminal host (herdr, herdr-core, Orca…) and what it can do with a pane.
 type PaneHost struct {
-	Kind string `json:"kind"`
+	Kind PaneHostKind `json:"kind"`
 	// Stream: the host streams a pane's terminal (observe); without it a pane can only be read once a second.
 	Stream bool `json:"stream"`
 	// Control: a phone can drive a pane at its own size ("Take over").
@@ -47,34 +215,34 @@ type PaneAbilities struct {
 }
 
 type PaneSpace struct {
-	ID     string `json:"id"`
-	Label  string `json:"label"`
-	Number int    `json:"number,omitempty"`
-	Cwd    string `json:"cwd,omitempty"`
-	Branch string `json:"branch,omitempty"`
+	ID     PaneWorkspaceID `json:"id"`
+	Label  string          `json:"label"`
+	Number int             `json:"number,omitempty"`
+	Cwd    string          `json:"cwd,omitempty"`
+	Branch string          `json:"branch,omitempty"`
 }
 
 type PaneTab struct {
-	ID          string `json:"id"`
-	WorkspaceID string `json:"workspace_id"`
-	Label       string `json:"label"`
-	Number      int    `json:"number,omitempty"`
+	ID          PaneTabID       `json:"id"`
+	WorkspaceID PaneWorkspaceID `json:"workspace_id"`
+	Label       string          `json:"label"`
+	Number      int             `json:"number,omitempty"`
 }
 
 // PaneItem is one pane. Terminal is what the terminal stream calls it ("pane:<pane>", docs/protocol/protocol.md "Terminal stream");
 // SessionID is set when an agent session of this machine runs in it (open that one instead: it shares the stream the
 // agent's own terminal panel uses).
 type PaneItem struct {
-	Pane        string `json:"pane"`
-	Terminal    string `json:"terminal"`
-	TabID       string `json:"tab_id"`
-	WorkspaceID string `json:"workspace_id"`
+	Pane        string          `json:"pane"`
+	Terminal    string          `json:"terminal"`
+	TabID       PaneTabID       `json:"tab_id"`
+	WorkspaceID PaneWorkspaceID `json:"workspace_id"`
 	// Agent is the kind of agent running there ("claude", "codex"…), "" for a plain shell.
-	Agent     string `json:"agent,omitempty"`
-	Status    string `json:"status,omitempty"` // the host's status for the agent (Status*)
-	Title     string `json:"title,omitempty"`
-	Cwd       string `json:"cwd,omitempty"`
-	SessionID string `json:"session_id,omitempty"`
+	Agent     string            `json:"agent,omitempty"`
+	Status    PaneItemStatus    `json:"status,omitempty"` // the host's status for the agent (Status*)
+	Title     string            `json:"title,omitempty"`
+	Cwd       string            `json:"cwd,omitempty"`
+	SessionID wireids.SessionID `json:"session_id,omitempty"`
 	// Foreground is the program in front of a pane with no agent ("zsh" at its prompt, "vim", "npm"…), as the host
 	// names it; nothing on the screen is read (#4754). "" when the host could not say in time.
 	Foreground string `json:"foreground,omitempty"`
@@ -85,9 +253,9 @@ type PaneItem struct {
 
 // NewShellResult is what panes.new opened.
 type NewShellResult struct {
-	Pane     string `json:"pane"`
-	Terminal string `json:"terminal"`
-	TabID    string `json:"tab_id,omitempty"`
+	Pane     string    `json:"pane"`
+	Terminal string    `json:"terminal"`
+	TabID    PaneTabID `json:"tab_id,omitempty"`
 }
 
 // PaneSplitResult is what panes.split opened: the new pane next to the one split.
@@ -152,18 +320,18 @@ type WorktreeComposer struct {
 }
 
 type WorktreePreset struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name,omitempty"`
-	Directories []string `json:"directories"`
+	ID          WorktreePresetID `json:"id"`
+	Name        string           `json:"name,omitempty"`
+	Directories []string         `json:"directories"`
 }
 
 // WorktreeAdded is the worktree worktree.add made for a new agent (#6115): its checkout, its branch, the repository's root.
 // WorkspaceID is the workspace a runtime engine made it as (Paseo's, docs/integrations/runtimes.md "Workspaces"), when one did.
 type WorktreeAdded struct {
-	Path        string `json:"path"`
-	Branch      string `json:"branch"`
-	Root        string `json:"root"`
-	WorkspaceID string `json:"workspace_id,omitempty"`
+	Path        string          `json:"path"`
+	Branch      string          `json:"branch"`
+	Root        string          `json:"root"`
+	WorkspaceID PaneWorkspaceID `json:"workspace_id,omitempty"`
 }
 
 // WorktreeSnapshot is what worktree.snapshot made (#2173): a detached checkout of Root's HEAD at Path with Root's
@@ -200,35 +368,35 @@ type WorktreeRemoved struct {
 
 // WorktreeCreateResult is what worktree.create opened: the new workspace, and the checkout it is in.
 type WorktreeCreateResult struct {
-	WorkspaceID       string `json:"workspace_id"`
-	ParentWorkspaceID string `json:"parent_workspace_id,omitempty"`
-	TabID             string `json:"tab_id,omitempty"`
-	Pane              string `json:"pane,omitempty"`
-	Terminal          string `json:"terminal,omitempty"`
-	Path              string `json:"path"`
-	Branch            string `json:"branch"`
+	WorkspaceID       PaneWorkspaceID `json:"workspace_id"`
+	ParentWorkspaceID PaneWorkspaceID `json:"parent_workspace_id,omitempty"`
+	TabID             PaneTabID       `json:"tab_id,omitempty"`
+	Pane              string          `json:"pane,omitempty"`
+	Terminal          string          `json:"terminal,omitempty"`
+	Path              string          `json:"path"`
+	Branch            string          `json:"branch"`
 }
 
 // WorktreeDeletePreview binds confirmation to a host-owned workspace and an opaque, short-lived node token.
 type WorktreeDeletePreview struct {
-	WorkspaceID  string `json:"workspace_id"`
-	Kind         string `json:"kind"`
-	HostID       string `json:"host_id"`
-	InstanceID   string `json:"instance_id"`
-	Path         string `json:"path"`
-	Branch       string `json:"branch"`
-	Dirty        int    `json:"dirty"`
-	Folder       bool   `json:"folder"`
-	PreviewToken string `json:"preview_token"`
-	CloseOnly    bool   `json:"close_only,omitempty"`
+	WorkspaceID  PaneWorkspaceID           `json:"workspace_id"`
+	Kind         WorktreeDeletePreviewKind `json:"kind"`
+	HostID       PaneHostID                `json:"host_id"`
+	InstanceID   WorktreeInstanceID        `json:"instance_id"`
+	Path         string                    `json:"path"`
+	Branch       string                    `json:"branch"`
+	Dirty        int                       `json:"dirty"`
+	Folder       bool                      `json:"folder"`
+	PreviewToken string                    `json:"preview_token"`
+	CloseOnly    bool                      `json:"close_only,omitempty"`
 }
 
 // WorktreeDeleteResult reports completion separately from runtime acceptance or an ambiguous transport outcome.
 type WorktreeDeleteResult struct {
-	WorkspaceID   string `json:"workspace_id"`
-	Removed       bool   `json:"removed"`
-	State         string `json:"state"`
-	BranchDeleted bool   `json:"branch_deleted,omitempty"`
+	WorkspaceID   PaneWorkspaceID           `json:"workspace_id"`
+	Removed       bool                      `json:"removed"`
+	State         WorktreeDeleteResultState `json:"state"`
+	BranchDeleted bool                      `json:"branch_deleted,omitempty"`
 	// Present only when this Herdr node can atomically surrender the exact device's unspent token.
 	CanRevokePreview    bool   `json:"can_revoke_preview,omitempty"`
 	RevokedPreviewToken string `json:"revoked_preview_token,omitempty"`

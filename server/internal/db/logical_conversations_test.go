@@ -465,6 +465,38 @@ func TestLogicalUnpublishedApprovalDoesNotRemainPending(t *testing.T) {
 	}
 }
 
+func TestPutConversationInteractionReactivatesMatchingRouteAndFencesConflict(t *testing.T) {
+	d, _ := historyDB(t)
+	ctx := t.Context()
+	if err := d.AdoptConversation(ctx, "m", "s", "one", "claude", "h"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PutConversationInteraction(ctx, "card", "m", "s", "m", "s", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.FinishConversationInteraction(ctx, "card"); err != nil {
+		t.Fatal(err)
+	}
+	var pending bool
+	if err := d.pool.QueryRow(ctx, `SELECT pending FROM conversation_interaction_routes WHERE interaction_id=$1`, "card").Scan(&pending); err != nil || pending {
+		t.Fatalf("after finish: pending=%v err=%v, want false", pending, err)
+	}
+	// A mismatched epoch/segment conflict must fail without flipping pending back to true.
+	if err := d.PutConversationInteraction(ctx, "card", "m", "s", "m", "other-seg", 2); !errors.Is(err, ErrConversationEpoch) {
+		t.Fatalf("conflicting route err = %v, want ErrConversationEpoch", err)
+	}
+	if err := d.pool.QueryRow(ctx, `SELECT pending FROM conversation_interaction_routes WHERE interaction_id=$1`, "card").Scan(&pending); err != nil || pending {
+		t.Fatalf("after conflicting upsert: pending=%v err=%v, want false", pending, err)
+	}
+	// Re-reserving the exact same route and epoch reactivates pending = true.
+	if err := d.PutConversationInteraction(ctx, "card", "m", "s", "m", "s", 1); err != nil {
+		t.Fatalf("matching route re-reserve err = %v", err)
+	}
+	if err := d.pool.QueryRow(ctx, `SELECT pending FROM conversation_interaction_routes WHERE interaction_id=$1`, "card").Scan(&pending); err != nil || !pending {
+		t.Fatalf("after matching re-reserve: pending=%v err=%v, want true", pending, err)
+	}
+}
+
 func TestLogicalRoutesDoNotChangeHubOnlyStores(t *testing.T) {
 	d, url := historyDB(t)
 	ctx := t.Context()

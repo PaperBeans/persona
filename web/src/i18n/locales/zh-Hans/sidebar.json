@@ -98,6 +98,8 @@
   "other_agents": "其他 Agent",
   "persona_main": "Persona 主对话",
   "main_chat": "主对话",
+  "main_waiting_badge_title": "主对话有 {count} 个请求需要你处理",
+  "pending_requests_badge_title": "{count} 个请求等待你处理",
   "more": "更多",
   "agent_actions": "Agent 操作",
   "back": "‹ 返回",

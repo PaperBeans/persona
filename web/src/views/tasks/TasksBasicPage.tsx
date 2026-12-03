@@ -10,9 +10,10 @@ import { ago } from "../../lib/format";
 import { defaultManager, useChosenManager, useShownManager } from "../../lib/manager-choice";
 import { multiManager, useRoster } from "../../lib/managers";
 import { navigate } from "../../lib/router";
+import { composing } from "../../lib/send-history";
 import { useStore } from "../../lib/store";
 import { ONE_PANE, useMedia } from "../../lib/viewport";
-import { Button, cx, IconButton, Loading, toast } from "../../ui/atoms";
+import { Button, cx, IconButton, Loading, Spinner, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { SearchField } from "../../ui/SearchField";
 import { SegmentedTrack } from "../../ui/Segmented";
@@ -151,11 +152,14 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
   const isInitialLoading = !cachedList && !listError && (loading || settledScope !== requestScope);
 
   const [query, setQuery] = useState("");
+  const [quickTitle, setQuickTitle] = useState("");
+  const [quickCreating, setQuickCreating] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [newNotes, setNewNotes] = useState("");
   const [creating, setCreating] = useState(false);
   const [viewMode, setViewMode] = useState<TasksViewMode>(readTasksViewPref);
+  const quickInputRef = useRef<HTMLInputElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -307,6 +311,28 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
   }, [listManager, filter, apiFilter, owner]);
 
   const canWriteList = !listCapability.known || listCapability.canWrite;
+
+  const handleQuickCreate = async () => {
+    const title = quickTitle.trim();
+    if (!title || quickCreating || !canWriteList) return;
+    setQuickCreating(true);
+    try {
+      const reply = await createTask({ title }, listManager);
+      setQuickTitle("");
+      refreshList();
+      const createdId = reply.task.id;
+      const createdMgr = reply.task.manager || listManager;
+      toast(t("tasks-core.created_quick", { title: reply.task.title || title }), "ok", {
+        label: t("tasks-core.view_details"),
+        run: () => selectTaskById(createdId, createdMgr),
+      });
+      requestAnimationFrame(() => quickInputRef.current?.focus());
+    } catch (err) {
+      toast(t("tasks-core.create_failed", { error: errorText(err) }), "error");
+    } finally {
+      setQuickCreating(false);
+    }
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -596,6 +622,45 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
                   tone="inset"
                   size="sm"
                 />
+
+                {canWriteList && (
+                  <div className="tasks-core-quick-add" data-testid="tasks-quick-add">
+                    <Icon name="plus" size={14} stroke={2.1} className="shrink-0 text-ink-3" />
+                    <input
+                      ref={quickInputRef}
+                      type="text"
+                      value={quickTitle}
+                      disabled={quickCreating}
+                      data-testid="tasks-quick-add-input"
+                      aria-label={t("tasks-core.quick_add_label")}
+                      placeholder={t("tasks-core.quick_add_placeholder")}
+                      onChange={(e) => setQuickTitle(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (composing(e.nativeEvent)) return;
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void handleQuickCreate();
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          setQuickTitle("");
+                          e.currentTarget.blur();
+                        }
+                      }}
+                      className="tasks-core-quick-input"
+                    />
+                    {quickCreating ? (
+                      <Spinner size={12} />
+                    ) : quickTitle.trim() ? (
+                      <IconButton
+                        icon="enter"
+                        size={24}
+                        iconSize={12}
+                        label={t("tasks-core.quick_add_submit")}
+                        onClick={() => void handleQuickCreate()}
+                      />
+                    ) : null}
+                  </div>
+                )}
               </div>
             )}
 

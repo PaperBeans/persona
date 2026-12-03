@@ -1,20 +1,22 @@
 // Safe "Compact and send again" recovery for image-limit turn failures (#13045):
 // - Persona assistant conversations trigger `assistant_compact` (POST .../compact), wait for session.compaction to
 //   settle, and resend the failed message only if compaction succeeded.
-// - Terminal Claude Code sessions send `/compact`, wait for a post-command compaction boundary after the session
-//   transitions through working back to idle (with no post-command error), and resend only if compaction succeeded.
+// - Terminal Claude Code and Antigravity (terminal pane or CLI companion runtime) sessions send `/compact`, wait for a
+//   post-command compaction boundary after the session transitions through working back to idle (with no post-command
+//   error), and resend only if compaction succeeded.
 // - Original user payload (raw text including contexts/files/attachments + full text + image bytes) is captured before
 //   compaction; if original content/image bytes cannot be recovered, automatic resend is withheld rather than silently
 //   dropping attachments or degrading to a generic prompt.
-// - Sessions that do not support compaction (non-Claude terminals, runtimes, botmux, offline, read-only, or hubs
-//   without `assistant_compact`) are not offered a broken action.
+// - Sessions that do not support compaction (Codex, Antigravity Desktop, other runtimes, external hosts, botmux,
+//   offline, read-only, or hubs without `assistant_compact`) are not offered a broken action.
 import { IMAGE_LIMIT_CODE, isRetryText } from "./api-errors";
 import { replaceContextBlocks } from "./compatibility";
+import { isAgyCompanion } from "./composer-commands";
 import { sessionCan, activityOf } from "./format";
 import { isInterjectContext, tagAttrs, withoutViewErrors, type ChatLine, type UserMessage } from "./turns";
 import type { Item, Session } from "./types";
 
-export type CompactResendMode = "assistant" | "claude-terminal";
+export type CompactResendMode = "assistant" | "claude-terminal" | "agy";
 
 export interface CompactResendSupport {
   supported: boolean;
@@ -68,7 +70,8 @@ export function isImageLimitError(lineCode: string | undefined, sessionCode: str
  * Determines whether "Compact and send again" can be safely offered for `session`.
  * - Blocked (setup gate), offline/manager-offline, routed to a task, currently working/sending, stopped, or unable to send: never offered.
  * - Persona assistant conversations: requires hub `assistant_compact`.
- * - Agent chats: live terminal Claude Code sessions only (`!source_kind`, Claude agent, not botmux, not offline/needs_you).
+ * - Agent chats: live writable Claude Code terminal sessions (`!source_kind`) and Antigravity sessions (terminal pane
+ *   or CLI companion runtime), never botmux/external hosts/offline/needs_you.
  */
 export function compactResendSupport(session: Session | undefined, opts: CompactResendOptions): CompactResendSupport {
   if (!session || opts.blocked || opts.offline || opts.routed || opts.working || opts.outgoing || opts.stopped) {
@@ -81,12 +84,15 @@ export function compactResendSupport(session: Session | undefined, opts: Compact
     return { supported: true, mode: "assistant" };
   }
   if (opts.composerDisabled) return { supported: false, mode: null };
-  if (session.source_kind) return { supported: false, mode: null };
-  if (session.host === "botmux") return { supported: false, mode: null };
-  if (session.agent && session.agent !== "claude") return { supported: false, mode: null };
   const st = activityOf(session);
   if (st === "offline" || st === "needs_you" || st === "working") return { supported: false, mode: null };
-  return { supported: true, mode: "claude-terminal" };
+  if (session.host === "botmux") return { supported: false, mode: null };
+  if (session.source_kind) {
+    return isAgyCompanion(session) ? { supported: true, mode: "agy" } : { supported: false, mode: null };
+  }
+  if (!session.agent || session.agent === "claude") return { supported: true, mode: "claude-terminal" };
+  if (session.agent === "agy") return { supported: true, mode: "agy" };
+  return { supported: false, mode: null };
 }
 
 /**

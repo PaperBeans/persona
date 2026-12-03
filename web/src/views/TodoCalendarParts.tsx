@@ -33,7 +33,7 @@ export function dotColor(e: CalendarEntry): string {
     case "amber":
       return "bg-orange";
     case "attention":
-      return "bg-attention";
+      return "bg-status-needs";
     default:
       return "bg-ink-3";
   }

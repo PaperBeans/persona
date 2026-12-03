@@ -50,7 +50,7 @@ export function Segmented<T extends string>({ value, options, onChange, label, c
         >
           {o.swatch && <span aria-hidden className="size-2 shrink-0 rounded-full ring-1 ring-ink-3/60" style={{ background: o.swatch }} />}
           {o.label}
-          {o.dot && <span aria-hidden className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-attention" />}
+          {o.dot && <span aria-hidden className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-status-needs" />}
         </button>
       ))}
     </SegmentedTrack>
@@ -114,7 +114,7 @@ export function Empty({ icon, title, children, action }: { icon: IconName; title
 export function Tag({ children, tone = "neutral" }: { children: React.ReactNode; tone?: "accent" | "attention" | "orange" | "green" | "red" | "neutral" }) {
   const tones = {
     accent: "bg-accent-tint text-accent-ink",
-    attention: "bg-field text-attention",
+    attention: "bg-field text-status-needs-ink",
     orange: "bg-orange-tint text-orange",
     green: "bg-green-tint text-green",
     red: "bg-red-tint text-red",

@@ -34,9 +34,14 @@ export function claudeTerminal(s: Session | undefined): boolean {
   return !s.agent || s.agent === "claude";
 }
 
-/** An agent's own `/compact`, typed into its terminal: any terminal agent, never a runtime's session or the assistant. */
+/** Writable Antigravity CLI companion runtime (handles `/compact` natively via `session.send`). */
+export function isAgyCompanion(s: Session | undefined): boolean {
+  return Boolean(s && !s.assistant && s.source_kind === "runtime" && s.agent === "agy" && !s.host && sessionCan(s, "send"));
+}
+
+/** An agent's own `/compact`: any terminal agent or writable Antigravity CLI companion, never the assistant or other runtimes. */
 function takesTypedCommands(s: Session | undefined): boolean {
-  return !s || (!s.assistant && !s.source_kind);
+  return !s || (!s.assistant && !s.source_kind) || isAgyCompanion(s);
 }
 
 /** The agent commands the "/" list shows for `s`: /model wherever the model can switch (the same rule as the model pill,

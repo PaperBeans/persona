@@ -17,14 +17,21 @@ import (
 // directions' timers) keeps reading the store it is given, and a nil one crashed the whole test binary.
 type healthDeepStore struct {
 	Store
-	pools []db.PoolStat
-	ping  error
+	pools            []db.PoolStat
+	ping             error
+	lockWaits        []db.LockWait
+	lockNotAvailable int64
 }
 
 func (s healthDeepStore) QueryRow(context.Context, string, ...any) pgx.Row { return healthPing{s.ping} }
-func (s healthDeepStore) PoolStats() db.PoolStatsReport                    { return db.PoolStatsReport{Pools: s.pools} }
+func (s healthDeepStore) PoolStats() db.PoolStatsReport {
+	return db.PoolStatsReport{Pools: s.pools, LockNotAvailableTotal: s.lockNotAvailable}
+}
 func (s healthDeepStore) AgedIdleInTx(context.Context, time.Duration) ([]db.IdleInTx, error) {
 	return nil, nil
+}
+func (s healthDeepStore) LockWaits(context.Context, time.Duration) ([]db.LockWait, error) {
+	return s.lockWaits, nil
 }
 
 type healthPing struct{ err error }
@@ -40,14 +47,14 @@ func (p healthPing) Scan(dest ...any) error {
 // The manager's report names its pools by their closed roles and a failed probe by a closed code beside the driver's
 // words (#18792).
 func TestHealthDeepReportTypesRolesAndFailures(t *testing.T) {
-	s, _ := newQuietService(t)
+	s := &Service{}
 	ctx := t.Context()
 	mem := &memStore{}
 	s.setStore(func() Store {
 		return healthDeepStore{Store: mem, pools: []db.PoolStat{
 			{Role: db.PoolForeground.String(), MaxConns: 2, Acquired: 2, Waiting: 1},
 			{Role: db.PoolControl.String(), MaxConns: 2},
-		}}
+		}, lockWaits: []db.LockWait{{PID: 42, Application: "persona-manager:fg", Age: 250 * time.Millisecond, WaitEvent: "transactionid", Query: "SELECT ... FOR UPDATE"}}, lockNotAvailable: 2}
 	})
 	rep := s.healthDeepReport(ctx, nil)
 	if len(rep.Pools) != 2 || rep.Pools[0].Role != assistantwire.PoolRoleForeground || !rep.Pools[0].Saturated ||
@@ -56,6 +63,10 @@ func TestHealthDeepReportTypesRolesAndFailures(t *testing.T) {
 	}
 	if rep.OK || !rep.DBReachable || rep.DBError != "" {
 		t.Fatalf("a saturated foreground pool on a reachable database: %+v", rep)
+	}
+	if rep.DBLockWaiting != 1 || rep.DBLockNotAvailableTotal != 2 || len(rep.DBLockWaitRows) != 1 ||
+		rep.DBLockWaitRows[0].PID != 42 || rep.DBLockWaitRows[0].WaitEvent != "transactionid" || rep.DBLockWaitRows[0].AgeSeconds != 0.25 {
+		t.Fatalf("lock telemetry: %+v", rep)
 	}
 
 	s.setStore(func() Store {

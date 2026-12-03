@@ -56,6 +56,11 @@ func (n *Node) discoverMCP(ctx context.Context, params assistantwire.MCPToolsQue
 	if !live {
 		return assistantwire.MCPToolsReply{}, errors.New("Persona hub is not connected")
 	}
+	if params.ToolSet == "" && session != "" && n.assistantOrigin(session) == originAside {
+		// A side chat lists its read-only tools (assistant_aside.go) whichever agent runs it, before the manager's
+		// origin book may know it.
+		params.ToolSet = asideToolSet
+	}
 	var res assistantwire.MCPToolsReply
 	if err := n.peer.Call(ctx, assistantwire.NodeMCPTools, params, &res); err != nil {
 		return res, err

@@ -229,10 +229,22 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 	case "session_routes": // personad node doctor's multi-route session check (session_routes.go, #12604)
 		resp = map[string]any{"sessions": n.doctorSessionRoutesList()}
 	case "ask": // personad ask (scriptcli.go)
+		if n.asideCaller(c) { // a side chat asks nobody (assistant_aside.go)
+			resp = nodeclient.AskReply{Status: nodeclient.AskUnavailable, Error: asideScriptRefusal}
+			break
+		}
 		resp = n.handleAsk(ctx, req)
 	case "notify": // personad notify (scriptcli.go)
+		if n.asideCaller(c) {
+			resp = nodeclient.NotifyReply{Error: asideScriptRefusal}
+			break
+		}
 		resp = n.handleNotify(ctx, req)
 	case "direction.create", "direction.progress": // personad create-direction / write-progress
+		if n.asideCaller(c) {
+			resp = map[string]any{"status": "unavailable", "error": asideScriptRefusal}
+			break
+		}
 		var out map[string]any
 		if err := n.peer.Call(ctx, req.Kind, req.Input, &out); err != nil {
 			resp = map[string]any{"status": "unavailable", "error": err.Error()}
@@ -242,6 +254,10 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 			resp = out
 		}
 	case assistantwire.MethodDecisionRaise, assistantwire.MethodDecisionGet, assistantwire.MethodDecisionWithdraw:
+		if req.Kind != assistantwire.MethodDecisionGet && n.asideCaller(c) {
+			resp = assistantwire.OutsideDecisionReply{Code: "unavailable", Error: asideScriptRefusal}
+			break
+		}
 		resp = n.handleDecision(ctx, req) // personad decision: non-blocking, never spooled
 	case "launcher.env": // personad launch <name>
 		resp = n.launcherEnvFor(req)

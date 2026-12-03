@@ -351,8 +351,8 @@ func (n *Node) worktreeCompose(ctx context.Context, kind, id string, raw json.Ra
 	if in.Preset != "" {
 		found := false
 		for _, preset := range prepared.Composer.Presets {
-			if preset.ID == in.Preset {
-				p["sparseCheckout"] = map[string]any{"directories": preset.Directories, "presetId": preset.ID}
+			if string(preset.ID) == in.Preset {
+				p["sparseCheckout"] = map[string]any{"directories": preset.Directories, "presetId": string(preset.ID)}
 				found = true
 				break
 			}
@@ -431,8 +431,8 @@ func (n *Node) worktreeCompose(ctx context.Context, kind, id string, raw json.Ra
 	// A confirmed creation is always returned with the runtime's actual branch/path, including review suffixes.
 	// Rejecting an acknowledged result would turn a harmless naming choice into a duplicate creation on retry.
 	_ = n.refreshHosts(ctx, o)
-	return proto.WorktreeCreateResult{WorkspaceID: result.Worktree.ID, Path: result.Worktree.Path,
-		Branch: actualBranch, ParentWorkspaceID: in.Parent}, nil
+	return proto.WorktreeCreateResult{WorkspaceID: proto.PaneWorkspaceID(result.Worktree.ID), Path: result.Worktree.Path,
+		Branch: actualBranch, ParentWorkspaceID: proto.PaneWorkspaceID(in.Parent)}, nil
 }
 
 type worktreeSource struct {

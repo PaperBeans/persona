@@ -25,7 +25,7 @@ func (s *Service) agentTasks(ctx context.Context) bool {
 
 // liveSideSupervisor reports whether id is a live, unarchived main-space assistant side conversation that can
 // supervise the work it dispatches (not main, a leader, the background supervisor, a task-leader agent ref, an Inbox
-// handling conversation, a reporting conversation, a guest, or a runtime without supervision_policy). An unreadable
+// handling conversation, a side chat, a reporting conversation, a guest, or a runtime without supervision_policy). An unreadable
 // origin book does not establish side-supervision eligibility.
 func (s *Service) liveSideSupervisor(ctx context.Context, id string) bool {
 	if id == "" || s.isMain(ctx, id) || s.isLeader(ctx, id) || s.isBackground(ctx, id) || s.isLeaderRef(id) {
@@ -45,6 +45,9 @@ func (s *Service) liveSideSupervisor(ctx context.Context, id string) bool {
 	inbox, known := s.inboxOrigin(ctx, machine, id)
 	if !known || inbox {
 		return false
+	}
+	if aside, known := s.asideOrigin(ctx, machine, id); !known || aside {
+		return false // a side chat never supervises anything (aside_policy.go)
 	}
 	c, ok := s.session(ctx, machine, id)
 	if !ok || !c.Assistant || c.IsDeleted() || c.Archived || c.Space != "" {

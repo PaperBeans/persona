@@ -199,10 +199,41 @@ const render = async ({
 };
 
 const summary = () => host.querySelector("[data-testid=todos-summary]")?.textContent ?? "";
-const kindFilterEl = () => host.querySelector<HTMLElement>("[data-testid=todos-kind-filter]");
 const visibleTodoIds = () => [...host.querySelectorAll<HTMLElement>("[data-todo]")].map((el) => el.dataset.todo);
+const openFilterMenu = async () => {
+  const trigger = host.querySelector<HTMLElement>('[data-testid="todos-filter"] button');
+  expect(trigger, "expected the filter/sort menu trigger").toBeTruthy();
+  await act(async () => trigger!.click());
+  await flush();
+};
+// #18023: the type choice (All / Personal / Tasks) lives in the filter menu's first section, no longer a standalone
+// segmented control. The section's heading separates its three radio rows from the status filters (whose "All" label
+// otherwise collides), so rows are read between that heading and the next one.
+const menuEl = () => document.body.querySelector<HTMLElement>("[data-menu]");
+// A generic menu row by its visible text: menu rows carry no stable key attribute, and labels are localized anyway.
+const menuRowByText = (needle: string) =>
+  [...document.body.querySelectorAll<HTMLButtonElement>("[data-menu] button")].find((b) => b.textContent?.includes(needle)) ?? null;
+const kindMenuRows = (): HTMLButtonElement[] => {
+  const menu = menuEl();
+  if (!menu) return [];
+  const heading = [...menu.querySelectorAll<HTMLElement>('[role="presentation"]')]
+    .find((el) => el.textContent?.trim() === t("todos.kind_filter_label"));
+  if (!heading) return [];
+  const rows: HTMLButtonElement[] = [];
+  let node = heading.nextElementSibling;
+  while (node && node.getAttribute("role") !== "presentation") {
+    if (node.matches('button[role="menuitemradio"],button[role="menuitem"]')) rows.push(node as HTMLButtonElement);
+    node = node.nextElementSibling;
+  }
+  return rows;
+};
+const kindFilterEl = () => {
+  const rows = kindMenuRows();
+  return rows.length ? (rows[0]!.closest("[data-menu]") as HTMLElement | null) : null;
+};
 const clickKind = async (label: string) => {
-  const btn = [...(kindFilterEl()?.querySelectorAll<HTMLButtonElement>("button[role=radio]") ?? [])].find((b) => b.textContent === label);
+  if (!kindMenuRows().length) await openFilterMenu();
+  const btn = kindMenuRows().find((b) => b.textContent?.trim() === label);
   expect(btn, `expected kind filter option "${label}"`).toBeTruthy();
   await act(async () => btn!.click());
   await flush();
@@ -218,7 +249,10 @@ export {
   iso,
   kbProjects,
   kindFilterEl,
+  kindMenuRows,
+  menuRowByText,
   NOW,
+  openFilterMenu,
   patchAssistant,
   render,
   remountRoot,

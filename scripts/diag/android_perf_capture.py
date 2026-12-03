@@ -19,6 +19,18 @@ def adb_command(serial, *args, timeout, capture=False):
         raise SystemExit("adb not found on PATH") from None
 
 
+def activity_started(text):
+    """Older Android shells may omit status from the launch report."""
+    status = re.search(r"^Status:[ \t]*(.*)$", text, re.MULTILINE)
+    return status is None or status.group(1).strip() == "ok"
+
+
+def launch_activity(adb, *args):
+    # The shell can exit successfully even when the activity did not start in time.
+    if not activity_started(adb("shell", "am", "start", "-W", *args, capture=True)):
+        raise SystemExit("adb shell am start did not complete")
+
+
 def frame_counts(text):
     total = re.search(r'Total frames rendered: (\d+)', text)
     janky = re.search(r'Janky frames: (\d+)', text)

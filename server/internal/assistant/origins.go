@@ -41,6 +41,9 @@ const (
 	OriginExtension = "extension"
 	// OriginWeeklyReview is a weekly review meeting's call conversation (#19127); origin_ref is the review's id.
 	OriginWeeklyReview = "weekly_review"
+	// OriginAside is a read-only side chat opened beside another assistant conversation (aside.go,
+	// docs/assistant/assistant.md "Side chats"); origin_ref is that conversation's public id.
+	OriginAside = "aside"
 )
 
 // purposeLarkAgent is the model purpose the Feishu plugin's /agent conversations run under.

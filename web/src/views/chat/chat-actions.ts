@@ -44,6 +44,9 @@ export interface ChatActions {
   branchSwitchers?: Readonly<Record<string, ReactNode>>;
   /** Lazy localized "Retry send" label for failed post-rewind outbox bubbles (#18238). */
   retrySendLabel?: string;
+  /** A Persona conversation's side chat (lib/side-chat.ts isAside): the conversation it was asked from, whose composer
+   *  "Send to main chat" puts a reply in as context. `main`: that conversation is the main chat; `title` its title. */
+  parent?: { draftKey: string; main: boolean; title: string };
 }
 
 export type RewindRun = (messageId: string, text: string, restore: RewindRestore) => Promise<void>;

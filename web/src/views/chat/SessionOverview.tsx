@@ -271,7 +271,7 @@ function SubagentListRow({
           {item.status === "needs_you" ? (
             <>
               <StatusMark state="needs_you" size="sm" label={false} />
-              <span className="font-medium text-attention">{t("chat-sessionoverview.status_needs_you")}</span>
+              <span className="font-medium text-status-needs-ink">{t("chat-sessionoverview.status_needs_you")}</span>
             </>
           ) : item.status === "running" ? (
             <>
@@ -312,7 +312,7 @@ function SubagentsSection({
         <Icon name="agent" size={15} className="shrink-0 text-ink-3" />
         <h3 className="min-w-0 flex-1 truncate font-semibold text-ink-2">{t("chat-sessionoverview.subagents")}</h3>
         {running.length > 0 && (
-          <span className={cx("shrink-0 whitespace-nowrap tabular-nums", hasNeedsYou ? "font-medium text-attention" : "text-accent-ink")}>
+          <span className={cx("shrink-0 whitespace-nowrap tabular-nums", hasNeedsYou ? "font-medium text-status-needs-ink" : "text-accent-ink")}>
             {t("chat-sessionoverview.running_count", { count: running.length })}
           </span>
         )}

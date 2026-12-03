@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // The standalone terminal (docs/integrations/terminal.md "Standalone terminal"): any pane of the terminal host can be opened as a terminal,
@@ -143,16 +144,16 @@ func (n *Node) listPanes(ctx context.Context) (proto.PanesResponse, error) {
 			continue
 		}
 		ph := caps[h.Kind()]
-		ph.Kind, ph.Workspaces, ph.Tabs, ph.Panes = h.Kind(), []proto.PaneSpace{}, []proto.PaneTab{}, []proto.PaneItem{}
+		ph.Kind, ph.Workspaces, ph.Tabs, ph.Panes = proto.PaneHostKind(h.Kind()), []proto.PaneSpace{}, []proto.PaneTab{}, []proto.PaneItem{}
 		for _, s := range l.spaces {
-			ph.Workspaces = append(ph.Workspaces, proto.PaneSpace{ID: s.ID, Label: s.Label, Number: s.Number, Cwd: s.Cwd, Branch: s.Branch})
+			ph.Workspaces = append(ph.Workspaces, proto.PaneSpace{ID: proto.PaneWorkspaceID(s.ID), Label: s.Label, Number: s.Number, Cwd: s.Cwd, Branch: s.Branch})
 		}
 		sort.Slice(ph.Workspaces, func(i, j int) bool {
 			a, b := ph.Workspaces[i], ph.Workspaces[j]
 			return a.Number < b.Number || a.Number == b.Number && a.ID < b.ID
 		})
 		for _, t := range l.slots {
-			ph.Tabs = append(ph.Tabs, proto.PaneTab{ID: t.ID, WorkspaceID: t.SpaceID, Label: t.Label, Number: t.Number})
+			ph.Tabs = append(ph.Tabs, proto.PaneTab{ID: proto.PaneTabID(t.ID), WorkspaceID: proto.PaneWorkspaceID(t.SpaceID), Label: t.Label, Number: t.Number})
 		}
 		sort.Slice(ph.Tabs, func(i, j int) bool {
 			a, b := ph.Tabs[i], ph.Tabs[j]
@@ -162,9 +163,9 @@ func (n *Node) listPanes(ctx context.Context) (proto.PanesResponse, error) {
 			if p.PaneID == "" {
 				continue
 			}
-			item := proto.PaneItem{Pane: p.PaneID, Terminal: panePrefix + p.PaneID, TabID: p.TabID,
-				WorkspaceID: p.WorkspaceID, Agent: p.Agent, Status: p.AgentStatus, Title: p.Title, Cwd: p.Cwd,
-				SessionID: sessionOf[p.PaneID]}
+			item := proto.PaneItem{Pane: p.PaneID, Terminal: panePrefix + p.PaneID, TabID: proto.PaneTabID(p.TabID),
+				WorkspaceID: proto.PaneWorkspaceID(p.WorkspaceID), Agent: p.Agent, Status: proto.PaneItemStatus(p.AgentStatus),
+				Title: p.Title, Cwd: p.Cwd, SessionID: wireids.SessionID(sessionOf[p.PaneID])}
 			if id := n.personaTabLocked(p); validID(id) && p.Agent == "" && item.SessionID == "" {
 				item.AgentSession = id // the terminal a stopped agent left (stopped.go)
 			}
@@ -373,7 +374,7 @@ func (n *Node) shellCreated(ctx context.Context, launch host.Launcher, created *
 	}
 	pane := created.Pane.String()
 	_ = n.refreshHosts(ctx, launch.(host.Host))
-	return proto.NewShellResult{Pane: pane, Terminal: panePrefix + pane, TabID: created.SlotID}, nil
+	return proto.NewShellResult{Pane: pane, Terminal: panePrefix + pane, TabID: proto.PaneTabID(created.SlotID)}, nil
 }
 
 // firstLaunchSpace is a workspace of the first host (of kind, when given) that opens tabs, by its id's order; "" when
@@ -417,7 +418,7 @@ func (n *Node) paneForegrounds(ctx context.Context, out *proto.PanesResponse) {
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 8)
 	for hi := range out.Hosts {
-		fg, ok := n.hosts.Get(out.Hosts[hi].Kind).(host.ForegroundNamer)
+		fg, ok := n.hosts.Get(string(out.Hosts[hi].Kind)).(host.ForegroundNamer)
 		if !ok {
 			continue
 		}

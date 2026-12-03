@@ -1,13 +1,24 @@
 // @vitest-environment jsdom
-// Functional tests for the Personal To-dos module UI: checklist CRUD, Someday/Restore, calendar projection,
-// Apple Reminders import, and "Hand to AI" delegation with linked Core Task cards.
+// Functional tests for the Personal To-dos module UI: right-hand slide-out detail drawer with in-place auto-save,
+// quick due-date capsules, inline Enter-to-add checklist, Inbox-style Hand-off bar with 5-second Undo/View toasts,
+// server-driven hand-off history and linked Core Task cards, calendar projection, and Apple Reminders import.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { addCatalogs, initI18n, t } from "../../i18n";
+import { machineID, sessionID } from "../../lib/ids-wire";
 import { chooseManager, MANAGER_HEADER } from "../../lib/manager-choice";
 import { href } from "../../lib/router";
-import { delegatedTaskRoute, parseRemindersImportInput, type PersonalCalendarEntry, type PersonalTodo } from "./api";
+import { reset as resetStore } from "../../lib/store";
+import {
+  delegatedTaskRoute,
+  parseRemindersImportInput,
+  quickDueChoices,
+  type PersonalCalendarEntry,
+  type PersonalTodo,
+  type PersonalTodoHandoffOffers,
+} from "./api";
+import { personalTodoHandOffs, resetPersonalTodoHandoffsForTests } from "./handoff";
 import { personalTodos } from "./module";
 import { PersonalTodosPage } from "./PersonalTodosPage";
 
@@ -30,7 +41,7 @@ vi.hoisted(() => {
 let host: HTMLDivElement;
 let root: Root;
 
-const settle = async (turns = 6) => {
+const settle = async (turns = 8) => {
   for (let i = 0; i < turns; i++) await act(async () => { await Promise.resolve(); });
 };
 
@@ -57,8 +68,28 @@ function makeItem(over: Partial<PersonalTodo> = {}): PersonalTodo {
   };
 }
 
+function makeOffers(over: Partial<PersonalTodoHandoffOffers> = {}): PersonalTodoHandoffOffers {
+  return {
+    presets: [
+      { id: "handle", title: "Break it into steps", ask: "Help me break this down into steps and get started." },
+      { id: "background", title: "Research options", ask: "Research the options first and recommend a way forward." },
+    ],
+    targets: [
+      { machine_id: machineID("m1"), session_id: sessionID("agent-1"), title: "Travel helper", machine: "MacBook", active_at: "2026-12-03T10:00:00Z" },
+    ],
+    more: 0,
+    conversations: [
+      { machine_id: machineID("m1"), session_id: sessionID("conv-1"), title: "Weekend errands", active_at: "2026-12-03T09:00:00Z" },
+    ],
+    more_conversations: 0,
+    main: { machine_id: "m1", session_id: "main-1" },
+    ...over,
+  };
+}
+
 beforeEach(async () => {
   localStorage.clear();
+  resetPersonalTodoHandoffsForTests();
   await initI18n("en");
   await addCatalogs(personalTodos.locales!);
   chooseManager("alpha");
@@ -70,28 +101,36 @@ beforeEach(async () => {
 afterEach(() => {
   if (root) act(() => root.unmount());
   host?.remove();
+  resetPersonalTodoHandoffsForTests();
+  resetStore();
   act(() => chooseManager(null));
+  vi.useRealTimers();
   vi.restoreAllMocks();
   localStorage.clear();
 });
 
 describe("PersonalTodosPage", () => {
-  it("supports quick-add with details, optimistic completion, edit with null clear, Someday/Restore, and delete", async () => {
+  it("supports quick-add, slide-out drawer in-place auto-save, quick date capsules, inline checklist, Someday/Restore, and delete", async () => {
     const store: PersonalTodo[] = [
       makeItem({
         id: "todo_1",
         title: "Renew passport",
+        section: "Travel",
         due_date: "2026-12-15",
         remind_at: "2026-12-14T09:00:00Z",
         priority: "high",
+        checklist: [
+          { id: "s1", title: "Take ID photo", done: false },
+          { id: "s2", title: "Book embassy slot", done: true },
+        ],
       }),
     ];
-    const calls: Array<{ method: string; path: string; body?: unknown; manager: string | null }> = [];
+    const calls: Array<{ method: string; path: string; body?: Record<string, unknown>; manager: string | null }> = [];
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url, "http://localhost");
       const method = init?.method ?? "GET";
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
       calls.push({ method, path: url.pathname + url.search, body, manager: new Headers(init?.headers).get(MANAGER_HEADER) });
 
       if (url.pathname === "/api/v1/modules/personal-todos/items" && method === "GET") {
@@ -100,26 +139,33 @@ describe("PersonalTodosPage", () => {
       if (url.pathname === "/api/v1/modules/personal-todos/items" && method === "POST") {
         const created = makeItem({
           id: "todo_2",
-          title: body.title,
-          notes: body.notes,
-          due_date: body.due_date,
-          due_at: body.due_at,
-          remind_at: body.remind_at,
-          priority: body.priority,
+          title: String(body?.title ?? ""),
+          notes: typeof body?.notes === "string" ? body.notes : undefined,
+          section: typeof body?.section === "string" ? body.section : undefined,
+          due_date: typeof body?.due_date === "string" ? body.due_date : undefined,
+          due_at: typeof body?.due_at === "string" ? body.due_at : undefined,
+          remind_at: typeof body?.remind_at === "string" ? body.remind_at : undefined,
+          priority: typeof body?.priority === "string" ? body.priority : undefined,
         });
         store.unshift(created);
         return Response.json({ item: created }, { status: 201 });
       }
+      if (url.pathname === "/api/v1/modules/personal-todos/items/todo_1/handoff" && method === "GET") {
+        return Response.json(makeOffers());
+      }
       if (url.pathname === "/api/v1/modules/personal-todos/items/todo_1" && method === "PATCH") {
         const idx = store.findIndex((x) => x.id === "todo_1");
         const cur = { ...store[idx]! };
-        if (typeof body.title === "string") cur.title = body.title;
-        if (typeof body.notes === "string") cur.notes = body.notes;
-        if (body.due_date === null) { cur.due_date = undefined; cur.due_at = null; }
-        else if (typeof body.due_date === "string") cur.due_date = body.due_date;
-        if (body.remind_at === null) cur.remind_at = null;
-        if (typeof body.done === "boolean") cur.done_at = body.done ? "2026-12-02T10:00:00Z" : null;
-        if (typeof body.priority === "string") cur.priority = body.priority;
+        if (typeof body?.title === "string") cur.title = body.title;
+        if (typeof body?.notes === "string") cur.notes = body.notes;
+        if (typeof body?.section === "string") cur.section = body.section || undefined;
+        if (Array.isArray(body?.checklist)) cur.checklist = body.checklist as PersonalTodo["checklist"];
+        if (body?.due_date === null) { cur.due_date = undefined; cur.due_at = null; }
+        else if (typeof body?.due_date === "string") { cur.due_date = body.due_date; cur.due_at = null; }
+        if (body?.remind_at === null) cur.remind_at = null;
+        else if (typeof body?.remind_at === "string") cur.remind_at = body.remind_at;
+        if (typeof body?.done === "boolean") cur.done_at = body.done ? "2026-12-02T10:00:00Z" : null;
+        if (typeof body?.priority === "string") cur.priority = body.priority;
         store[idx] = cur;
         return Response.json({ item: cur });
       }
@@ -135,7 +181,6 @@ describe("PersonalTodosPage", () => {
       }
       if (url.pathname === "/api/v1/modules/personal-todos/items/todo_2/restored" && method === "PUT") {
         const idx = store.findIndex((x) => x.id === "todo_2");
-        // Matches server db.RestoreTodo: sets restored_at without clearing someday_until.
         store[idx] = { ...store[idx]!, restored_at: "2026-12-02T11:00:00Z" };
         return Response.json({ item: store[idx] });
       }
@@ -152,12 +197,19 @@ describe("PersonalTodosPage", () => {
     expect(host.textContent).toContain("Renew passport");
     expect(calls[0]!.manager).toBe("alpha");
 
-    // 1. Quick-add with due date, priority, and notes
+    // Row displays section capsule, checklist progress 1/2, and NO legacy delegate button.
+    const row1 = host.querySelector<HTMLElement>('[data-item-id="todo_1"]')!;
+    expect(row1.querySelector('[data-testid="personal-todo-section-badge"]')?.textContent).toContain("Travel");
+    expect(row1.querySelector('[data-testid="personal-todo-checklist-badge"]')?.textContent).toContain("1/2");
+    expect(row1.querySelector('[data-testid="personal-todo-delegate"]')).toBeNull();
+
+    // 1. Quick-add with section, due date, priority, and notes
     const toggleDetails = host.querySelector<HTMLButtonElement>('[data-testid="personal-todos-toggle-details"]')!;
     act(() => toggleDetails.click());
     await settle();
     act(() => {
       setControlValue(host.querySelector<HTMLInputElement>('[data-testid="personal-todos-title-input"]')!, "Book dentist");
+      setControlValue(host.querySelector<HTMLInputElement>('[data-testid="personal-todos-section"]')!, "Health");
       setControlValue(host.querySelector<HTMLInputElement>('[data-testid="personal-todos-due-date"]')!, "2026-12-20");
       setControlValue(host.querySelector<HTMLSelectElement>('[data-testid="personal-todos-priority"]')!, "high");
       setControlValue(host.querySelector<HTMLTextAreaElement>('[data-testid="personal-todos-notes"]')!, "Morning slot");
@@ -169,30 +221,96 @@ describe("PersonalTodosPage", () => {
     expect(calls.find((c) => c.method === "POST")?.body).toEqual({
       title: "Book dentist",
       notes: "Morning slot",
+      section: "Health",
       due_date: "2026-12-20",
       priority: "high",
     });
 
-    // 2. Edit Renew passport: update title & clear due date and reminder (explicit nulls)
-    const row1 = host.querySelector<HTMLElement>('[data-item-id="todo_1"]')!;
+    // 2. Click Renew passport -> opens right-hand slide-out drawer (no Save/Cancel dialog!)
     const titleBtn = [...row1.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Renew passport")!;
     act(() => titleBtn.click());
     await settle();
+    const drawer = host.querySelector<HTMLElement>('[data-testid="personal-todo-drawer"]')!;
+    expect(drawer).not.toBeNull();
+    expect(document.querySelector('[data-testid="personal-todo-edit-save"]')).toBeNull();
+
+    // 2a. Auto-save title on blur
+    const drawerTitle = drawer.querySelector<HTMLTextAreaElement>('[data-testid="drawer-title-input"]')!;
     act(() => {
-      setControlValue(document.querySelector<HTMLInputElement>('[data-testid="personal-todo-edit-title"]')!, "Renew passport ASAP");
+      drawerTitle.focus();
+      setControlValue(drawerTitle, "Renew passport ASAP");
     });
-    const clearDue = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === t("personal-todos.clear_due"))!;
-    const clearRem = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === t("personal-todos.clear_reminder"))!;
-    act(() => { clearDue.click(); clearRem.click(); });
     await settle();
-    act(() => document.querySelector<HTMLButtonElement>('[data-testid="personal-todo-edit-save"]')!.click());
+    act(() => {
+      drawerTitle.blur();
+    });
     await settle();
     expect(host.textContent).toContain("Renew passport ASAP");
-    expect(calls.find((c) => c.method === "PATCH" && c.path.endsWith("/todo_1"))?.body).toMatchObject({
-      title: "Renew passport ASAP",
-      due_date: null,
-      remind_at: null,
+    expect(calls.some((c) => c.method === "PATCH" && c.body?.title === "Renew passport ASAP")).toBe(true);
+
+    // 2b. Clear section immediately with × button -> PATCH { section: "" }
+    act(() => drawer.querySelector<HTMLButtonElement>('[data-testid="drawer-section-clear"]')!.click());
+    await settle();
+    expect(calls.some((c) => c.method === "PATCH" && c.body?.section === "")).toBe(true);
+    expect(host.querySelector('[data-item-id="todo_1"] [data-testid="personal-todo-section-badge"]')).toBeNull();
+
+    // 2c. Quick due date capsules: click Today -> immediate PATCH { due_date: today }, then clear -> { due_date: null }
+    const due = quickDueChoices();
+    act(() => drawer.querySelector<HTMLButtonElement>('[data-testid="drawer-due-today"]')!.click());
+    await settle();
+    expect(calls.some((c) => c.method === "PATCH" && c.body?.due_date === due.today)).toBe(true);
+    expect(drawer.querySelector<HTMLButtonElement>('[data-testid="drawer-due-today"]')?.getAttribute("aria-pressed")).toBe("true");
+
+    // Click Other time -> expands custom date/time/reminder inputs, clear reminder sends { remind_at: null }
+    act(() => drawer.querySelector<HTMLButtonElement>('[data-testid="drawer-due-other"]')!.click());
+    await settle();
+    expect(drawer.querySelector('[data-testid="drawer-due-custom"]')).not.toBeNull();
+    act(() => drawer.querySelector<HTMLButtonElement>('[data-testid="drawer-remind-clear"]')!.click());
+    await settle();
+    expect(calls.some((c) => c.method === "PATCH" && c.body?.remind_at === null)).toBe(true);
+
+    // Clear due date via clear button -> PATCH { due_date: null }
+    act(() => drawer.querySelector<HTMLButtonElement>('[data-testid="drawer-due-clear"]')!.click());
+    await settle();
+    expect(calls.some((c) => c.method === "PATCH" && c.body?.due_date === null)).toBe(true);
+
+    // 2d. Reading-first notes: click view -> edit -> blur auto-saves
+    act(() => drawer.querySelector<HTMLButtonElement>('[data-testid="drawer-notes-view"]')!.click());
+    await settle();
+    const notesArea = drawer.querySelector<HTMLTextAreaElement>('[data-testid="drawer-notes-input"]')!;
+    act(() => {
+      notesArea.focus();
+      setControlValue(notesArea, "Bring old passport and two photos");
     });
+    await settle();
+    act(() => notesArea.blur());
+    await settle();
+    expect(calls.some((c) => c.method === "PATCH" && c.body?.notes === "Bring old passport and two photos")).toBe(true);
+
+    // 2e. Inline checklist: Enter adds a new step and keeps focus; toggling checkbox updates 1/3 -> 2/3 in both drawer and row
+    const addStepInput = drawer.querySelector<HTMLInputElement>('[data-testid="drawer-checklist-add-input"]')!;
+    act(() => {
+      addStepInput.focus();
+      setControlValue(addStepInput, "Print confirmation email");
+      addStepInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await settle();
+    expect(addStepInput.value).toBe("");
+    expect(drawer.querySelector('[data-testid="drawer-checklist-progress"]')?.textContent).toBe("1/3");
+    expect(host.querySelector('[data-item-id="todo_1"] [data-testid="personal-todo-checklist-badge"]')?.textContent).toContain("1/3");
+
+    const firstStepToggle = drawer.querySelector<HTMLButtonElement>('[data-step-id="s1"] [data-testid="drawer-checklist-step-toggle"]')!;
+    act(() => firstStepToggle.click());
+    await settle();
+    expect(drawer.querySelector('[data-testid="drawer-checklist-progress"]')?.textContent).toBe("2/3");
+    expect(host.querySelector('[data-item-id="todo_1"] [data-testid="personal-todo-checklist-badge"]')?.textContent).toContain("2/3");
+
+    // 2f. Press Escape closes the drawer cleanly
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await settle();
+    expect(host.querySelector('[data-testid="personal-todo-drawer"]')).toBeNull();
 
     // 3. Complete Renew passport ASAP -> moves to Completed tab
     const checkbox1 = host.querySelector<HTMLButtonElement>('[data-item-id="todo_1"] [data-testid="personal-todo-checkbox"]')!;
@@ -243,7 +361,213 @@ describe("PersonalTodosPage", () => {
     expect(calls.some((c) => c.method === "DELETE" && c.path.endsWith("/todo_2"))).toBe(true);
   });
 
-  it("renders Month and Day calendar views against /calendar, toggles show_done, and prefills quick-add for a day", async () => {
+  it("delivers Main chat hand-offs with 5-second Undo, restores typed draft on Undo, and updates handoffs history", async () => {
+    vi.useFakeTimers();
+    const baseItem = makeItem({
+      id: "todo_pt9",
+      title: "Draft Q1 travel budget",
+      section: "Finance",
+      linked_tasks: [{ id: "todo_task42", title: "Compile Q1 airfare quotes", phase: "working" }],
+    });
+    const handoffPosts: Array<Record<string, unknown>> = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url, "http://localhost");
+      const method = init?.method ?? "GET";
+      if (url.pathname === "/api/v1/modules/personal-todos/items" && method === "GET") {
+        return Response.json({ items: [baseItem] });
+      }
+      if (url.pathname === "/api/v1/modules/personal-todos/items/todo_pt9/handoff" && method === "GET") {
+        return Response.json(makeOffers());
+      }
+      if (url.pathname === "/api/v1/modules/personal-todos/items/todo_pt9/handoff" && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        handoffPosts.push(body);
+        const updated: PersonalTodo = {
+          ...baseItem,
+          handoffs: [
+            {
+              machine_id: "m1",
+              session_id: "main-1",
+              kind: "main",
+              at: "2026-12-03T12:00:00Z",
+            },
+          ],
+        };
+        return Response.json({
+          item: updated,
+          session: { machine_id: "m1", session_id: "main-1" },
+          reused: false,
+        });
+      }
+      return Response.json({});
+    });
+
+    act(() => root.render(<PersonalTodosPage path={[]} />));
+    await settle();
+
+    // Linked task card badge renders on row with safe /tasks/{id} route
+    const rowLinkedTask = host.querySelector<HTMLAnchorElement>('[data-testid="personal-todo-linked-task"]')!;
+    expect(rowLinkedTask).not.toBeNull();
+    expect(rowLinkedTask.getAttribute("href")).toBe(href(delegatedTaskRoute("todo_task42", "alpha")));
+    expect(rowLinkedTask.getAttribute("href")).toBe("/tasks/todo_task42?manager=alpha");
+
+    // Click row's Hand to AI trigger -> opens drawer with Hand-off bar & linked tasks section
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="personal-todo-open-handoff"]')!.click());
+    await settle();
+    expect(host.querySelector('[data-testid="personal-todo-drawer"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="drawer-linked-task"]')?.textContent).toContain("Compile Q1 airfare quotes");
+
+    // Type a custom note and send via Cmd+Enter -> queued toast appears with Undo; clicking Undo cancels & restores draft
+    const field = host.querySelector<HTMLTextAreaElement>('[data-testid="personal-todo-handoff-field"]')!;
+    act(() => setControlValue(field, "Compare rail vs flight"));
+    act(() => {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }));
+    });
+    await settle();
+    expect(field.value).toBe("");
+    const queuedToast = host.querySelector('[data-testid="personal-todo-handoff-toast"]')!;
+    expect(queuedToast.getAttribute("data-handoff-phase")).toBe("queued");
+    expect(handoffPosts).toHaveLength(0);
+
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="personal-todo-handoff-undo"]')!.click());
+    await settle();
+    expect(host.querySelector('[data-testid="personal-todo-handoff-toast"]')).toBeNull();
+    expect(field.value).toBe("Compare rail vs flight");
+
+    // Click a backend preset chip -> queues for 5s, advances timers -> POSTs { text, client_id } to Main & updates handoffs
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="personal-todo-handoff-chip-handle"]')!.click());
+    await settle();
+    expect(host.querySelector('[data-testid="personal-todo-handoff-toast"]')?.getAttribute("data-handoff-phase")).toBe("queued");
+
+    await act(async () => {
+      vi.advanceTimersByTime(5100);
+    });
+    await settle();
+
+    expect(handoffPosts).toHaveLength(1);
+    expect(handoffPosts[0]).toMatchObject({
+      text: "Help me break this down into steps and get started.",
+    });
+    expect(typeof handoffPosts[0]!.client_id).toBe("string");
+    expect(handoffPosts[0]!.session).toBeUndefined();
+
+    // Handoff history appears in drawer and compact badge appears on row
+    expect(host.querySelector('[data-testid="drawer-handoff-item"]')?.textContent).toContain("Main chat");
+    expect(host.querySelector('[data-testid="personal-todo-handoff-badge"]')?.textContent).toContain("Main chat");
+    expect(host.querySelector('[data-testid="personal-todo-handoff-toast"]')?.getAttribute("data-handoff-phase")).toBe("sent");
+  });
+
+  it("supports switching target to an existing conversation, lazy-loads handoff_conversations=all, and records conversation hand-off without text", async () => {
+    const baseItem = makeItem({ id: "todo_conv1", title: "Book venue" });
+    const offerQueries: string[] = [];
+    const sessionPosts: Array<{ path: string; body: Record<string, unknown> }> = [];
+    const recordPosts: Array<Record<string, unknown>> = [];
+
+    // Use immediate delivery window for this test.
+    personalTodoHandOffs.configure({ windowMs: 0 });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url, "http://localhost");
+      const method = init?.method ?? "GET";
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+
+      if (url.pathname === "/api/v1/modules/personal-todos/items" && method === "GET") {
+        return Response.json({ items: [baseItem] });
+      }
+      if (url.pathname === "/api/v1/modules/personal-todos/items/todo_conv1/handoff" && method === "GET") {
+        offerQueries.push(url.search);
+        const all = url.searchParams.get("handoff_conversations") === "all";
+        return Response.json(
+          makeOffers({
+            conversations: all
+              ? [
+                  { machine_id: machineID("m1"), session_id: sessionID("conv-1"), title: "Weekend errands", active_at: "2026-12-03T09:00:00Z" },
+                  { machine_id: machineID("m1"), session_id: sessionID("conv-2"), title: "Team offsite", active_at: "2026-12-03T08:00:00Z" },
+                  { machine_id: machineID("m1"), session_id: sessionID("conv-3"), title: "Event planning", active_at: "2026-12-03T07:00:00Z" },
+                ]
+              : [
+                  { machine_id: machineID("m1"), session_id: sessionID("conv-1"), title: "Weekend errands", active_at: "2026-12-03T09:00:00Z" },
+                  { machine_id: machineID("m1"), session_id: sessionID("conv-2"), title: "Team offsite", active_at: "2026-12-03T08:00:00Z" },
+                ],
+            more_conversations: all ? 0 : 1,
+          }),
+        );
+      }
+      if (url.pathname === "/api/v1/sessions/m1/conv-1/messages" && method === "POST") {
+        sessionPosts.push({ path: url.pathname, body: body ?? {} });
+        return Response.json({ ok: true });
+      }
+      if (url.pathname === "/api/v1/modules/personal-todos/items/todo_conv1/handoff" && method === "POST") {
+        recordPosts.push(body ?? {});
+        return Response.json({
+          item: {
+            ...baseItem,
+            handoffs: [
+              {
+                machine_id: "m1",
+                session_id: "conv-1",
+                kind: "conversation",
+                title: "Weekend errands",
+                at: "2026-12-03T12:05:00Z",
+              },
+            ],
+          },
+          session: { machine_id: "m1", session_id: "conv-1" },
+          reused: false,
+        });
+      }
+      return Response.json({});
+    });
+
+    act(() => root.render(<PersonalTodosPage path={[]} />));
+    await settle();
+
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="personal-todo-open-handoff"]')!.click());
+    await settle();
+    expect(offerQueries).toEqual([""]);
+
+    // Open target menu -> verify "More conversations…" is offered, then pick "Weekend errands"
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="personal-todo-handoff-target"]')!.click());
+    await settle();
+    const moreConv = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) =>
+      b.textContent?.includes(t("personal-todos.handoff_more_conversations")),
+    )!;
+    expect(moreConv).not.toBeUndefined();
+    act(() => moreConv.click());
+    await settle();
+    expect(offerQueries).toContain("?handoff_conversations=all");
+
+    const weekendConv = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find((b) =>
+      b.textContent?.includes("Weekend errands"),
+    )!;
+    act(() => weekendConv.click());
+    await settle();
+    expect(host.querySelector('[data-testid="personal-todo-handoff-target"]')?.textContent).toContain("Weekend errands");
+
+    // Click preset -> delivers via session outbox and records via POST .../handoff without `text`
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="personal-todo-handoff-chip-background"]')!.click());
+    await vi.waitFor(async () => {
+      await settle();
+      expect(recordPosts).toHaveLength(1);
+    }, { timeout: 3000 });
+
+    expect(sessionPosts).toHaveLength(1);
+    expect(String(sessionPosts[0]!.body.text)).toMatch(/<(?:persona|jarvis)-context/);
+    expect(String(sessionPosts[0]!.body.text)).toContain("Book venue");
+    expect(recordPosts[0]).toMatchObject({
+      session: { machine_id: "m1", session_id: "conv-1" },
+      kind: "conversation",
+      title: "Weekend errands",
+    });
+    expect(recordPosts[0]!.text).toBeUndefined();
+    expect(host.querySelector('[data-testid="drawer-handoff-item"]')?.textContent).toContain("Weekend errands");
+
+    // Restore default 5s window for other tests
+    personalTodoHandOffs.configure({ windowMs: 5000 });
+  });
+
+  it("renders Month and Day calendar views against /calendar, opens slide-out drawer on entry click, and prefills quick-add for a day", async () => {
     const today = new Date();
     const pad = (n: number) => String(n).padStart(2, "0");
     const todayStr = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
@@ -272,6 +596,14 @@ describe("PersonalTodosPage", () => {
       if (url.pathname === "/api/v1/modules/personal-todos/items") {
         return Response.json({ items: [] });
       }
+      if (url.pathname === "/api/v1/modules/personal-todos/items/todo_cal1") {
+        return Response.json({
+          item: makeItem({ id: "todo_cal1", title: "Call mom", due_at: `${todayStr}T15:30:00Z` }),
+        });
+      }
+      if (url.pathname === "/api/v1/modules/personal-todos/items/todo_cal1/handoff") {
+        return Response.json(makeOffers());
+      }
       if (url.pathname === "/api/v1/modules/personal-todos/calendar") {
         calendarRequests.push(url.search);
         const showDone = url.searchParams.get("show_done") === "true";
@@ -290,6 +622,15 @@ describe("PersonalTodosPage", () => {
     expect(host.textContent).toContain("Call mom");
     expect(host.textContent).not.toContain("Water plants");
     expect(calendarRequests[0]).toMatch(/from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}$/);
+
+    // Click calendar entry -> opens right-hand slide-out drawer without leaving calendar
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="personal-calendar-entry"]')!.click());
+    await settle();
+    expect(host.querySelector('[data-testid="personal-todo-drawer"]')).not.toBeNull();
+    expect(host.querySelector<HTMLTextAreaElement>('[data-testid="drawer-title-input"]')?.value).toBe("Call mom");
+    act(() => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("personal-todos.drawer_close")}"]`)!.click());
+    await settle();
+    expect(host.querySelector('[data-testid="personal-todo-drawer"]')).toBeNull();
 
     // Toggle Show completed
     act(() => host.querySelector<HTMLButtonElement>('[data-testid="personal-calendar-show-done"]')!.click());
@@ -366,42 +707,6 @@ describe("PersonalTodosPage", () => {
     expect(result.textContent).toContain(t("personal-todos.import_skipped", { count: 1 }));
   });
 
-  it("delegates an item via POST /items/{id}/delegate, shows a linked Core Task card with safe route, and persists the link", async () => {
-    const item = makeItem({ id: "todo_pt9", title: "Draft Q1 travel budget" });
-    let delegateCalls = 0;
-
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url, "http://localhost");
-      if (url.pathname === "/api/v1/modules/personal-todos/items") {
-        return Response.json({ items: [item] });
-      }
-      if (url.pathname === "/api/v1/modules/personal-todos/items/todo_pt9/delegate" && init?.method === "POST") {
-        delegateCalls++;
-        return Response.json({ task_id: "todo_task42" });
-      }
-      return new Response("{}", { status: 404 });
-    });
-
-    act(() => root.render(<PersonalTodosPage path={[]} />));
-    await settle();
-
-    act(() => host.querySelector<HTMLButtonElement>('[data-testid="personal-todo-delegate"]')!.click());
-    await settle();
-
-    expect(delegateCalls).toBe(1);
-    const card = host.querySelector<HTMLElement>('[data-testid="personal-todo-linked-task"]')!;
-    expect(card).not.toBeNull();
-    expect(card.getAttribute("data-task-id")).toBe("todo_task42");
-    const link = card.querySelector<HTMLAnchorElement>('[data-testid="personal-todo-open-task"]')!;
-    expect(link.getAttribute("href")).toBe(href(delegatedTaskRoute("todo_task42", "alpha")));
-    expect(link.getAttribute("href")).toBe("/tasks/todo_task42?manager=alpha");
-
-    // Remount preserves the linked card from localStorage without calling delegate again
-    act(() => root.render(<PersonalTodosPage key="remount" path={[]} />));
-    await settle();
-    expect(host.querySelector('[data-testid="personal-todo-linked-task"]')?.getAttribute("data-task-id")).toBe("todo_task42");
-  });
-
   it("parses plain newline lists into valid reminder import items", () => {
     const res = parseRemindersImportInput("Buy milk\n\nCall dentist");
     expect(res.error).toBeUndefined();
@@ -446,7 +751,6 @@ describe("PersonalTodosPage", () => {
     await settle();
     expect(host.textContent).toContain("Alpha task");
 
-    // Trigger manual refresh AND quick-add create under alpha while both stay in flight.
     act(() => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("personal-todos.refresh")}"]`)!.click());
     act(() => {
       setControlValue(host.querySelector<HTMLInputElement>('[data-testid="personal-todos-title-input"]')!, "Alpha new");
@@ -455,13 +759,11 @@ describe("PersonalTodosPage", () => {
     act(() => host.querySelector<HTMLButtonElement>('[data-testid="personal-todos-add-submit"]')!.click());
     await settle();
 
-    // Switch to beta manager; beta loads cleanly.
     act(() => chooseManager("beta"));
     await settle();
     expect(host.textContent).toContain("Beta task");
     expect(host.textContent).not.toContain("Alpha task");
 
-    // Stale alpha manual refresh and alpha create now resolve late: must not corrupt beta's list.
     act(() => alphaRefresh.resolve(Response.json({ items: [makeItem({ id: "todo_a_stale", title: "Alpha stale refresh" })] })));
     act(() => alphaCreate.resolve(Response.json({ item: makeItem({ id: "todo_a_new", title: "Alpha new" }) }, { status: 201 })));
     await settle();
@@ -516,18 +818,398 @@ describe("PersonalTodosPage", () => {
     expect(host.textContent).toContain("Alpha standup");
     expect(calendarManagers).toEqual(["alpha"]);
 
-    // Switch to beta while on Calendar view: must reload beta's calendar entries and drop alpha's.
     act(() => chooseManager("beta"));
     await settle();
     expect(calendarManagers).toContain("beta");
     expect(host.textContent).toContain("Beta planning");
     expect(host.textContent).not.toContain("Alpha standup");
 
-    // Open Day view and verify schedule-only task link preserves manager=beta.
     const todayCell = host.querySelector<HTMLElement>(`[data-testid="personal-calendar-day-cell"][data-day="${todayStr}"]`)!;
     act(() => todayCell.click());
     await settle();
     const openLink = host.querySelector<HTMLAnchorElement>('[data-testid="personal-calendar-agenda-row"] a');
     expect(openLink?.getAttribute("href")).toBe("/tasks/todo_cal_b?manager=beta");
+  });
+
+  it("supports inline checklist rename/delete to empty array, rolls back optimistic auto-save on error, and closes drawer via backdrop", async () => {
+    const store: PersonalTodo[] = [
+      makeItem({
+        id: "todo_err1",
+        title: "Prepare presentation",
+        checklist: [{ id: "step_1", title: "Draft outline", done: false }],
+      }),
+    ];
+    let failNextPatch = false;
+    const patches: Array<Record<string, unknown>> = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url, "http://localhost");
+      const method = init?.method ?? "GET";
+      if (url.pathname === "/api/v1/modules/personal-todos/items" && method === "GET") {
+        return Response.json({ items: store });
+      }
+      if (url.pathname === "/api/v1/modules/personal-todos/items/todo_err1/handoff" && method === "GET") {
+        return Response.json(makeOffers());
+      }
+      if (url.pathname === "/api/v1/modules/personal-todos/items/todo_err1" && method === "PATCH") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        patches.push(body);
+        if (failNextPatch) {
+          failNextPatch = false;
+          return new Response("Internal Server Error", { status: 500 });
+        }
+        const cur = { ...store[0]! };
+        if (Array.isArray(body.checklist)) cur.checklist = body.checklist as PersonalTodo["checklist"];
+        if (typeof body.priority === "string") cur.priority = body.priority;
+        store[0] = cur;
+        return Response.json({ item: cur });
+      }
+      return new Response("{}", { status: 404 });
+    });
+
+    act(() => root.render(<PersonalTodosPage path={[]} />));
+    await settle();
+
+    // Open drawer
+    act(() => host.querySelector<HTMLElement>('[data-item-id="todo_err1"]')!.click());
+    await settle();
+    const drawer = host.querySelector<HTMLElement>('[data-testid="personal-todo-drawer"]')!;
+
+    // Inline rename checklist step
+    const stepTextBtn = [...drawer.querySelectorAll<HTMLButtonElement>('[data-step-id="step_1"] button')].find(
+      (b) => b.textContent === "Draft outline",
+    )!;
+    act(() => stepTextBtn.click());
+    await settle();
+    const stepInput = drawer.querySelector<HTMLInputElement>('[data-testid="drawer-checklist-step-input"]')!;
+    act(() => {
+      stepInput.focus();
+      setControlValue(stepInput, "Finalize slides");
+      stepInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await settle();
+    expect(patches.at(-1)?.checklist).toEqual([{ id: "step_1", title: "Finalize slides", done: false }]);
+
+    // Delete last step -> sends checklist: []
+    act(() => drawer.querySelector<HTMLButtonElement>('[data-testid="drawer-checklist-step-delete"]')!.click());
+    await settle();
+    expect(patches.at(-1)?.checklist).toEqual([]);
+    expect(drawer.querySelector('[data-testid="drawer-checklist-progress"]')).toBeNull();
+
+    // Trigger failing auto-save -> optimistic priority rolls back and save status shows error
+    failNextPatch = true;
+    act(() => drawer.querySelector<HTMLButtonElement>('[data-testid="drawer-priority-high"]')!.click());
+    await settle();
+    expect(drawer.querySelector('[data-testid="drawer-save-status"]')?.textContent).toContain("Couldn't save");
+    expect(drawer.querySelector<HTMLButtonElement>('[data-testid="drawer-priority-normal"]')?.getAttribute("aria-checked")).toBe("true");
+
+    // Backdrop click closes drawer
+    act(() => {
+      host.querySelector<HTMLElement>('[data-testid="personal-todo-drawer-backdrop"]')!.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
+      );
+    });
+    await settle();
+    expect(host.querySelector('[data-testid="personal-todo-drawer"]')).toBeNull();
+  });
+
+  it("shows the newest hand-off on the row badge and orders drawer hand-offs newest first", async () => {
+    const itemWithHistory = makeItem({
+      id: "todo_hist1",
+      title: "Book winter trip",
+      handoffs: [
+        { machine_id: "m1", session_id: "main-1", kind: "main", at: "2026-12-03T09:00:00Z" },
+        { machine_id: "m1", session_id: "conv-1", kind: "conversation", title: "Weekend errands", at: "2026-12-03T10:00:00Z" },
+        { machine_id: "m1", session_id: "agent-1", kind: "agent", title: "Travel helper", at: "2026-12-03T11:00:00Z" },
+      ],
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url, "http://localhost");
+      const method = init?.method ?? "GET";
+      if (url.pathname === "/api/v1/modules/personal-todos/items" && method === "GET") {
+        return Response.json({ items: [itemWithHistory] });
+      }
+      if (url.pathname === "/api/v1/modules/personal-todos/items/todo_hist1/handoff" && method === "GET") {
+        return Response.json(makeOffers());
+      }
+      return Response.json({});
+    });
+
+    act(() => root.render(<PersonalTodosPage path={[]} />));
+    await settle();
+
+    // Row badge displays the newest hand-off (last element) plus count of earlier hand-offs
+    const rowBadge = host.querySelector<HTMLButtonElement>('[data-testid="personal-todo-handoff-badge"]')!;
+    expect(rowBadge).not.toBeNull();
+    expect(rowBadge.textContent).toContain("Travel helper");
+    expect(rowBadge.textContent).toContain("+2");
+    expect(rowBadge.textContent).not.toContain("Main chat");
+
+    // Open drawer -> Recent hand-offs lists newest first without mutating the wire array
+    act(() => rowBadge.click());
+    await settle();
+    const drawerItems = [...host.querySelectorAll<HTMLElement>('[data-testid="drawer-handoff-item"]')].map(
+      (el) => el.textContent ?? "",
+    );
+    expect(drawerItems).toHaveLength(3);
+    expect(drawerItems[0]).toContain("Travel helper");
+    expect(drawerItems[1]).toContain("Weekend errands");
+    expect(drawerItems[2]).toContain("Main chat");
+    expect(itemWithHistory.handoffs?.[0]?.kind).toBe("main");
+  });
+
+  it("flushes uncommitted title, notes, section, and checklist step edits when closing via backdrop without preventing default", async () => {
+    const store: PersonalTodo[] = [
+      makeItem({
+        id: "todo_flush1",
+        title: "Original title",
+        notes: "Original notes",
+        section: "Home",
+        checklist: [{ id: "step_a", title: "Original step", done: false }],
+      }),
+    ];
+    const patches: Array<Record<string, unknown>> = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url, "http://localhost");
+      const method = init?.method ?? "GET";
+      if (url.pathname === "/api/v1/modules/personal-todos/items" && method === "GET") {
+        return Response.json({ items: store });
+      }
+      if (url.pathname === "/api/v1/modules/personal-todos/items/todo_flush1/handoff" && method === "GET") {
+        return Response.json(makeOffers());
+      }
+      if (url.pathname === "/api/v1/modules/personal-todos/items/todo_flush1" && method === "PATCH") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        patches.push(body);
+        const cur = { ...store[0]! };
+        if (typeof body.title === "string") cur.title = body.title;
+        if (typeof body.notes === "string") cur.notes = body.notes;
+        if (typeof body.section === "string") cur.section = body.section || undefined;
+        if (Array.isArray(body.checklist)) cur.checklist = body.checklist as PersonalTodo["checklist"];
+        store[0] = cur;
+        return Response.json({ item: cur });
+      }
+      return Response.json({});
+    });
+
+    act(() => root.render(<PersonalTodosPage path={[]} />));
+    await settle();
+
+    const clickBackdrop = () => {
+      const ev = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      act(() => {
+        host.querySelector<HTMLElement>('[data-testid="personal-todo-drawer-backdrop"]')!.dispatchEvent(ev);
+      });
+      return ev;
+    };
+
+    // 1. Edit title without blurring -> backdrop mousedown does not preventDefault and flushes PATCH
+    act(() => host.querySelector<HTMLElement>('[data-item-id="todo_flush1"]')!.click());
+    await settle();
+    const titleInput = host.querySelector<HTMLTextAreaElement>('[data-testid="drawer-title-input"]')!;
+    act(() => {
+      titleInput.focus();
+      setControlValue(titleInput, "Flushed title");
+    });
+    await settle();
+    const titleEv = clickBackdrop();
+    await settle();
+    expect(titleEv.defaultPrevented).toBe(false);
+    expect(host.querySelector('[data-testid="personal-todo-drawer"]')).toBeNull();
+    expect(patches).toContainEqual({ title: "Flushed title" });
+    expect(host.textContent).toContain("Flushed title");
+
+    // 2. Edit notes without blurring -> backdrop flushes PATCH
+    act(() => host.querySelector<HTMLElement>('[data-item-id="todo_flush1"]')!.click());
+    await settle();
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="drawer-notes-view"]')!.click());
+    await settle();
+    const notesInput = host.querySelector<HTMLTextAreaElement>('[data-testid="drawer-notes-input"]')!;
+    act(() => {
+      notesInput.focus();
+      setControlValue(notesInput, "Flushed notes");
+    });
+    await settle();
+    clickBackdrop();
+    await settle();
+    expect(patches).toContainEqual({ notes: "Flushed notes" });
+    expect(host.textContent).toContain("Flushed notes");
+
+    // 3. Edit section without blurring -> backdrop flushes PATCH
+    act(() => host.querySelector<HTMLElement>('[data-item-id="todo_flush1"]')!.click());
+    await settle();
+    const sectionBtn = host.querySelector<HTMLButtonElement>('[data-testid="drawer-section-chip"] button')!;
+    act(() => sectionBtn.click());
+    await settle();
+    const sectionInput = host.querySelector<HTMLInputElement>('[data-testid="drawer-section-input"]')!;
+    act(() => {
+      sectionInput.focus();
+      setControlValue(sectionInput, "Errands");
+    });
+    await settle();
+    clickBackdrop();
+    await settle();
+    expect(patches).toContainEqual({ section: "Errands" });
+    expect(host.querySelector('[data-testid="personal-todo-section-badge"]')?.textContent).toContain("Errands");
+
+    // 4. Rename checklist step without blurring -> backdrop flushes PATCH
+    act(() => host.querySelector<HTMLElement>('[data-item-id="todo_flush1"]')!.click());
+    await settle();
+    const stepBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-step-id="step_a"] button')].find(
+      (b) => b.textContent === "Original step",
+    )!;
+    act(() => stepBtn.click());
+    await settle();
+    const stepInput = host.querySelector<HTMLInputElement>('[data-testid="drawer-checklist-step-input"]')!;
+    act(() => {
+      stepInput.focus();
+      setControlValue(stepInput, "Flushed step");
+    });
+    await settle();
+    clickBackdrop();
+    await settle();
+    expect(patches.at(-1)).toEqual({
+      checklist: [{ id: "step_a", title: "Flushed step", done: false }],
+    });
+  });
+
+  it("ignores empty/half-typed date, time, and reminder changes, restores saved values on blur, and commits typed changes on Enter/blur", async () => {
+    const initialDue = new Date(2026, 11, 15, 14, 30, 0).toISOString();
+    const initialRemind = new Date(2026, 11, 14, 9, 0, 0).toISOString();
+    const store: PersonalTodo[] = [
+      makeItem({
+        id: "todo_sched1",
+        title: "Submit tax form",
+        due_at: initialDue,
+        remind_at: initialRemind,
+      }),
+    ];
+    const patches: Array<Record<string, unknown>> = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url, "http://localhost");
+      const method = init?.method ?? "GET";
+      if (url.pathname === "/api/v1/modules/personal-todos/items" && method === "GET") {
+        return Response.json({ items: store });
+      }
+      if (url.pathname === "/api/v1/modules/personal-todos/items/todo_sched1/handoff" && method === "GET") {
+        return Response.json(makeOffers());
+      }
+      if (url.pathname === "/api/v1/modules/personal-todos/items/todo_sched1" && method === "PATCH") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        patches.push(body);
+        const cur = { ...store[0]! };
+        if (body.due_date === null) {
+          cur.due_date = undefined;
+          cur.due_at = null;
+        } else if (typeof body.due_date === "string") {
+          cur.due_date = body.due_date;
+          cur.due_at = null;
+        } else if (typeof body.due_at === "string") {
+          cur.due_at = body.due_at;
+          cur.due_date = undefined;
+        }
+        if (body.remind_at === null) cur.remind_at = null;
+        else if (typeof body.remind_at === "string") cur.remind_at = body.remind_at;
+        store[0] = cur;
+        return Response.json({ item: cur });
+      }
+      return Response.json({});
+    });
+
+    act(() => root.render(<PersonalTodosPage path={[]} />));
+    await settle();
+
+    act(() => host.querySelector<HTMLElement>('[data-item-id="todo_sched1"]')!.click());
+    await settle();
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="drawer-due-other"]')!.click());
+    await settle();
+
+    const dateInput = host.querySelector<HTMLInputElement>('[data-testid="drawer-due-date"]')!;
+    const timeInput = host.querySelector<HTMLInputElement>('[data-testid="drawer-due-time"]')!;
+    const remindInput = host.querySelector<HTMLInputElement>('[data-testid="drawer-remind-at"]')!;
+
+    expect(dateInput.value).toBe("2026-12-15");
+    expect(timeInput.value).toBe("14:30");
+    expect(remindInput.value).toBe("2026-12-14T09:00");
+
+    // 1. Half-typed empty date onChange + blur -> NO PATCH, restores saved date & time
+    act(() => {
+      dateInput.focus();
+      dateInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true }));
+      setControlValue(dateInput, "");
+    });
+    await settle();
+    expect(patches).toHaveLength(0);
+    act(() => dateInput.blur());
+    await settle();
+    expect(patches).toHaveLength(0);
+    expect(dateInput.value).toBe("2026-12-15");
+    expect(timeInput.value).toBe("14:30");
+
+    // 2. Half-typed empty time onChange + blur -> NO PATCH, restores saved time
+    act(() => {
+      timeInput.focus();
+      timeInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true }));
+      setControlValue(timeInput, "");
+    });
+    await settle();
+    expect(patches).toHaveLength(0);
+    act(() => timeInput.blur());
+    await settle();
+    expect(patches).toHaveLength(0);
+    expect(timeInput.value).toBe("14:30");
+
+    // 3. Half-typed empty reminder onChange + blur -> NO PATCH, restores saved reminder
+    act(() => {
+      remindInput.focus();
+      remindInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true }));
+      setControlValue(remindInput, "");
+    });
+    await settle();
+    expect(patches).toHaveLength(0);
+    act(() => remindInput.blur());
+    await settle();
+    expect(patches).toHaveLength(0);
+    expect(remindInput.value).toBe("2026-12-14T09:00");
+
+    // 4. Typed valid date waits for Enter/blur before sending PATCH (does not save mid-typing)
+    act(() => {
+      dateInput.focus();
+      dateInput.dispatchEvent(new KeyboardEvent("keydown", { key: "2", bubbles: true }));
+      setControlValue(dateInput, "2026-12-22");
+    });
+    await settle();
+    expect(patches).toHaveLength(0);
+    act(() => {
+      dateInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await settle();
+    expect(patches).toHaveLength(1);
+    expect(patches[0]).toEqual({ due_at: new Date(2026, 11, 22, 14, 30, 0).toISOString() });
+    // Blurring right after Enter does not duplicate the PATCH
+    act(() => dateInput.blur());
+    await settle();
+    expect(patches).toHaveLength(1);
+
+    // 5. Picker selection (no prior keydown) saves immediately on complete value
+    act(() => {
+      dateInput.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      setControlValue(dateInput, "2026-12-24");
+    });
+    await settle();
+    expect(patches).toHaveLength(2);
+    expect(patches[1]).toEqual({ due_at: new Date(2026, 11, 24, 14, 30, 0).toISOString() });
+
+    // 6. Explicit Clear buttons still clear due date and reminder
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="drawer-due-clear"]')!.click());
+    await settle();
+    expect(patches.at(-1)).toEqual({ due_date: null });
+
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="drawer-remind-clear"]')!.click());
+    await settle();
+    expect(patches.at(-1)).toEqual({ remind_at: null });
   });
 });

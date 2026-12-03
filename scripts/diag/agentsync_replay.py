@@ -61,7 +61,7 @@ def invalid_record(number):
 
 def parse_record(line, number):
     try:
-        record = json.loads(line)
+        record = json.loads(line.decode("utf-8"))
         if not isinstance(record, dict) or type(record.get("t")) is not int or not isinstance(record.get("msg"), dict):
             raise invalid_record(number)
         return record["t"] / 1000, record["msg"]
@@ -72,7 +72,8 @@ def parse_record(line, number):
 def replay_events(path):
     """Yield transcript changes and transitions that could release a held pull."""
     rev, working = {}, {}
-    with open(path) as recording:
+    # Decode inside the row parser so a bad byte is reported at its physical line.
+    with open(path, "rb") as recording:
         for number, line in enumerate(recording, 1):
             t, m = parse_record(line, number)
             kind = m.get("type")

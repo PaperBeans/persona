@@ -214,6 +214,13 @@ nonisolated extension Interaction {
     /// so they stay open once the Agent has stopped and the rest of the card can't be answered (#6839, web #6753).
     var isManagerWork: Bool { kind == .question && toolName == "persona_triage" }
 
+    /// A prose-only Assistant fallback card ("Waiting for your reply in the conversation"):
+    /// manager-generated `persona_triage` question with no tool call, no subagent/side fold marker,
+    /// and no invented choices.
+    var isConversationReplyFallback: Bool {
+        isManagerWork && (toolUseID ?? "").isEmpty && foldedAs == nil && foldedSide == nil && (questions?.first?.options.isEmpty == true)
+    }
+
     /// A choice that only clears the card on the hub: a manager work card's single-choice option marked `defer`.
     func isLocalChoice(_ option: QuestionOption, in question: Question) -> Bool {
         isManagerWork && !question.multiSelect && option.action == "defer"

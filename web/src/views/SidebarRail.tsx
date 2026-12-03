@@ -11,7 +11,7 @@ import { StatusMark } from "../ui/StatusMark";
 import { Icon } from "../ui/icons";
 import { formatChord, jumpHint, useBindings } from "../lib/shortcuts";
 import { takeFocusHandoff, toggleSidebarColumn } from "../lib/layout";
-import { CURRENT_ROW, DOT_CLASS, morePagesMenu, pageLabel, type NavPage, pageIconStyle, useActiveKey, useGo, useNavPages } from "./SidebarParts";
+import { CURRENT_ROW, DOT_CLASS, morePagesLabel, morePagesMenu, pageLabel, type NavPage, pageIconStyle, useActiveKey, useGo, useNavPages } from "./SidebarParts";
 import { AssistantSwitcher } from "./AssistantSwitcher";
 import { NavPageIcon } from "./extensions/NavPageIcon";
 import { arrangePageList, railPageRuns } from "./SidebarPageList";
@@ -121,11 +121,11 @@ export function SidebarRail({ route, onSearch, onNewAgent, hideCollapse = false,
         {link(
           "persona",
           { name: "persona" },
-          pending > 0 ? `${t("sidebar.main_chat")} ${pending}` : t("sidebar.main_chat"),
+          pending > 0 ? t("sidebar.main_waiting_badge_title", { count: pending }) : t("sidebar.main_chat"),
           <Icon name="home" size={16} stroke={1.8} />,
-          pending > 0 ? <span aria-hidden className="absolute top-1 right-1 size-2 rounded-full bg-attention ring-2 ring-canvas" />
+          pending > 0 ? <span aria-hidden className="absolute top-1 right-1 size-2 rounded-full bg-status-needs ring-2 ring-canvas" />
             : st === "working" || st === "needs_you" || st === "unread" ? <span aria-hidden className="absolute top-0.5 right-0.5 flex rounded-full ring-2 ring-canvas"><StatusMark state={st} /></span> : null,
-          bindings.persona ? `${t("sidebar.main_chat")} (${formatChord(bindings.persona)})` : t("sidebar.main_chat"),
+          pending > 0 ? t("sidebar.main_waiting_badge_title", { count: pending }) : bindings.persona ? `${t("sidebar.main_chat")} (${formatChord(bindings.persona)})` : t("sidebar.main_chat"),
           undefined,
           () => { if (main && pending > 0 && needsYouAutoOpen()) requestDirectWaiting(main.session_id); },
         )}
@@ -151,8 +151,8 @@ export function SidebarRail({ route, onSearch, onNewAgent, hideCollapse = false,
             onClick={(e) => setMoreMenu(moreMenu ? null : e.currentTarget)}
             aria-haspopup="menu"
             aria-expanded={!!moreMenu}
-            aria-label={t("sidebar.more_pages_count", { count: more.length })}
-            title={t("sidebar.more_pages_count", { count: more.length })}
+            aria-label={morePagesLabel(more)}
+            title={morePagesLabel(more)}
             className={cx(RAIL_ITEM, more.some((p) => p.k === activeKey) ? cx(CURRENT_ROW, "text-ink") : "text-ink-3 hover:bg-hover hover:text-ink")}
           >
             <Icon name="more" size={16} stroke={1.8} />

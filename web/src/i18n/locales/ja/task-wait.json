@@ -18,7 +18,7 @@
   "days_one": "{count}日",
   "days_other": "{count}日",
   "waiting_age": "{age}待機中",
-  "parked_age": "{age}保留中",
+  "parked_age": "{age}待機中",
   "last_contact": "最後の依頼者：{sender} · {time} · {channel}",
   "contact_unknown": "送信済みの依頼の記録なし",
   "wake": "待っている変化：{wake}",

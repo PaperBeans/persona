@@ -6,6 +6,7 @@
 import { memo, useMemo } from "react";
 import { t } from "../i18n";
 import { availableConversation } from "../lib/conversation-deleted";
+import { isAside } from "../lib/conversation-origins";
 import { useDirectionTree, type Direction, type DirectionTree, type ExternalDirection } from "../lib/direction-tree";
 import { directionTaskNode } from "../lib/direction-agent-tree";
 import { sameManager } from "../lib/manager-choice";
@@ -43,7 +44,8 @@ export function sidebarConversations(
   const seen = new Set<string>();
   for (const c of listed) {
     seen.add(c.session_id);
-    if (!availableConversation(c)) continue;
+    // a side chat is only in its parent's Side sessions panel (lib/side-chat.ts)
+    if (!availableConversation(c) || isAside(c)) continue;
     const pushed = liveById.get(c.session_id);
     if (pushed) {
       if (!availableConversation(pushed) || pushed.archived === true) continue;
@@ -53,7 +55,7 @@ export function sidebarConversations(
     }
   }
   for (const s of liveById.values()) {
-    if (seen.has(s.session_id) || !availableConversation(s) || s.archived === true) continue;
+    if (seen.has(s.session_id) || !availableConversation(s) || s.archived === true || isAside(s)) continue;
     out.push(s);
   }
   return out;

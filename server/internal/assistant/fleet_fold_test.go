@@ -497,8 +497,17 @@ func TestFoldSessionsWithoutWalk(t *testing.T) {
 			foldRow("main", proto.StateIdle, nil),
 			foldRow("side", proto.StateWorking, func(s *proto.Session) { s.SetParentAgentID("main"); s.Archived = true }),
 		}},
-		{name: "an assistant row naming a side parent", list: []proto.Session{
+		// An assistant row may be a side (an assistant side chat, aside.go), so the walk runs, but never under an Agent.
+		{name: "an assistant row naming an Agent side parent", may: true, list: []proto.Session{
 			foldRow("main", proto.StateIdle, nil),
+			foldRow("side", proto.StateWorking, func(s *proto.Session) { s.SetParentAgentID("main"); s.Assistant = true }),
+		}},
+		{name: "an Agent row naming an assistant side parent", may: true, list: []proto.Session{
+			foldRow("main", proto.StateIdle, func(s *proto.Session) { s.Assistant = true }),
+			foldRow("side", proto.StateWorking, func(s *proto.Session) { s.SetParentAgentID("main") }),
+		}},
+		{name: "an assistant side chat", may: true, folds: true, list: []proto.Session{
+			foldRow("main", proto.StateIdle, func(s *proto.Session) { s.Assistant = true }),
 			foldRow("side", proto.StateWorking, func(s *proto.Session) { s.SetParentAgentID("main"); s.Assistant = true }),
 		}},
 	} {
@@ -510,7 +519,7 @@ func TestFoldSessionsWithoutWalk(t *testing.T) {
 		if (f.under != nil) != c.folds {
 			t.Errorf("%s: folded %+v", c.name, f)
 		}
-		if c.name == "a side, no tabs, no children" && (f.under["side"] != "main" || f.as["side"] != proto.FoldedAsSide) {
+		if (c.name == "a side, no tabs, no children" || c.name == "an assistant side chat") && (f.under["side"] != "main" || f.as["side"] != proto.FoldedAsSide) {
 			t.Errorf("%s: the side folds %+v", c.name, f)
 		}
 	}

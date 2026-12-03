@@ -98,6 +98,8 @@
   "other_agents": "その他のエージェント",
   "persona_main": "Personaのメインチャット",
   "main_chat": "メインチャット",
+  "main_waiting_badge_title": "メインチャットに対応待ち {count} 件",
+  "pending_requests_badge_title": "対応待ちのリクエスト {count} 件",
   "more": "その他",
   "agent_actions": "エージェントの操作",
   "back": "‹ 戻る",

@@ -83,7 +83,7 @@ describe("the sidebar's To-dos badge (#11085)", () => {
     expect(row.querySelector(".sr-only")?.textContent).toBe(said);
     const digit = [...row.querySelectorAll("span[aria-hidden]")].find((el) => el.childElementCount === 0 && el.textContent === "1")!;
     expect(digit.parentElement!.className).toContain("bg-field");
-    expect(digit.parentElement!.className).toContain("text-attention");
+    expect(digit.parentElement!.className).toContain("text-status-needs-ink");
     expect(row.textContent).toBe(`${page}1${said}`);
 
     act(() => root.render(<SidebarRail route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));

@@ -491,6 +491,7 @@ export struct ModelProfilesSection {
 
   build() {
     if (!this.unsupported) {
+      Column() {
       Column({ space: Tokens.spaceS }) {
         if (this.catalog) {
           PhoneSectionTitle({ text: tr('mp_section_title') })
@@ -714,6 +715,8 @@ export struct ModelProfilesSection {
           }
         }
       })
+      }
+      .width('100%')
       .bindSheet($$this.createSheetOpen, this.createSheetBuilder(), {
         height: SheetSize.MEDIUM,
         showClose: false,

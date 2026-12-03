@@ -4,7 +4,7 @@ import { todoRepositoryID } from "../../../lib/todo-wait-wire";
 import { act } from "react";
 import { describe, expect, it } from "vitest";
 import type { Todo, TodoBoardProjection } from "../../../lib/todos";
-import { api, clickKind, flush, host, HOUR, iso, kbProjects, NOW, patchAssistant, render, remountRoot, root, sampleTodos, seed, t, testBoard, TodosView, view, visibleTodoIds } from "../testdata/render-todos-v2";
+import { api, clickKind, flush, host, HOUR, iso, kbProjects, kindMenuRows, menuRowByText, NOW, openFilterMenu, patchAssistant, render, remountRoot, root, sampleTodos, seed, t, testBoard, TodosView, view, visibleTodoIds } from "../testdata/render-todos-v2";
 
 describe("TodosView goal folding and blocker surfacing under todos_v2 (#14661)", () => {
   const goalTodos: Todo[] = [
@@ -366,6 +366,7 @@ describe("TodosView slim header & left pane under todos_v2 (#14830)", () => {
   it("keeps header, list width, toolbar, and rows 100% pixel-identical when todos_v2 is false or omitted", async () => {
     await render({ todos: slimTodos, todosV2: undefined, selectedId: "personal_due" });
     expect(host.querySelector("[data-testid=todos-header-attention]")).toBeNull();
+    expect(host.querySelector("[data-testid=todos-v2-overflow]")).toBeNull();
     expect(host.querySelector("[data-testid=todos-v2-labs-link]")).toBeNull();
     expect(host.querySelector("[data-testid=todos-v2-toolbar]")).toBeNull();
     expect(host.querySelector("[data-todo-row-layout]")).toBeNull();
@@ -381,7 +382,7 @@ describe("TodosView slim header & left pane under todos_v2 (#14830)", () => {
     expect(normalizeReactIds(host.querySelector("[data-testid=todos-list-column]")?.innerHTML)).toBe(legacyList);
   });
 
-  it("renders slim header with needs-you pill & Labs link, narrow single-row toolbar, 1–2 line rows preserving subtle priority & decisions, and folded parked/done sections", async () => {
+  it("renders slim header with needs-you pill & overflow Labs menu, narrow single-row toolbar, 1–2 line rows preserving subtle priority & decisions, and folded parked/done sections", async () => {
     await render({
       todos: slimTodos,
       todosV2: true,
@@ -389,25 +390,43 @@ describe("TodosView slim header & left pane under todos_v2 (#14830)", () => {
       conversations: [{ machine_id: "m1", session_id: "dir-platform", title: "Platform" }],
     });
 
-    // 1. De-duplicated header: no 5-part summary, concise needs-you pill, Labs · v2 link to Settings › Labs
+    // 1. De-duplicated header: no 5-part summary, concise needs-you pill, Labs · v2 folded into the header's ⋯ menu
     expect(host.querySelector("[data-testid=todos-summary]")).toBeNull();
     const attention = host.querySelector("[data-testid=todos-header-attention]");
     expect(attention?.getAttribute("data-count")).toBe("1");
     expect(attention?.textContent).toContain(t("todos.v2_header_needs_you", { count: 1 }));
-    const labsLink = host.querySelector<HTMLAnchorElement>("[data-testid=todos-v2-labs-link]")!;
-    expect(labsLink).toBeTruthy();
-    expect(labsLink.getAttribute("href")).toBe("/settings?tab=labs");
-    expect(labsLink.textContent).toContain(t("todos.v2_labs_badge"));
+    expect(host.querySelector("[data-testid=todos-v2-labs-link]")).toBeNull();
+    const overflow = host.querySelector("[data-testid=todos-v2-overflow]")!;
+    expect(overflow).toBeTruthy();
+    // The badge's permanent pill is gone; the Settings › Labs destination lives in the overflow menu (#18023).
+    expect(host.querySelector("header")?.textContent).not.toContain(t("todos.v2_labs_badge"));
+    await act(async () => overflow.querySelector("button")!.click());
+    await flush();
+    const labsItem = menuRowByText(t("todos.v2_labs_badge"))!;
+    expect(labsItem).toBeTruthy();
+    expect(labsItem.textContent).toContain(t("todos.v2_labs_badge"));
+    expect(labsItem.textContent).toContain(t("todos.v2_labs_badge_hint"));
+    await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    await flush();
+    expect(menuRowByText(t("todos.v2_labs_badge"))).toBeNull();
 
-    // 2. Fluid narrowed left column & compact toolbar
+    // 2. Fluid narrowed left column & single-row compact toolbar (#18023: type filter folded into the filter menu)
     const listCol = host.querySelector<HTMLElement>("[data-testid=todos-list-column]")!;
     expect(listCol.className).toContain("md:w-[clamp(280px,34%,368px)]");
     const toolbar = host.querySelector("[data-testid=todos-v2-toolbar]")!;
     expect(toolbar).toBeTruthy();
-    expect(toolbar.querySelector("[data-testid=todos-kind-filter]")).toBeTruthy();
+    expect(toolbar.querySelector("[data-testid=todos-kind-filter]")).toBeNull();
+    await openFilterMenu();
+    expect(kindMenuRows().map((b) => b.textContent?.trim())).toEqual([
+      t("todos.kind_filter_all"),
+      t("todos.kind_filter_todos"),
+      t("todos.kind_filter_tasks"),
+    ]);
+    await clickKind(t("todos.kind_filter_todos"));
     expect(toolbar.querySelector("[data-testid=todos-grouping-menu]")).toBeTruthy();
     expect(toolbar.querySelector("[data-testid=todos-filter]")).toBeTruthy();
     expect(toolbar.querySelector("[data-testid=todos-reorganize-toggle]")).toBeTruthy();
+    await clickKind(t("todos.kind_filter_all"));
 
     // 3. Task rows: max 2 lines, no redundant status line, PR anchor, direction meta, icon-only subtle priority & pending decision preserved
     const workingRow = host.querySelector<HTMLElement>('[data-todo="task_pr_working"]')!;
@@ -455,10 +474,24 @@ describe("TodosView slim header & left pane under todos_v2 (#14830)", () => {
     // Turning todos_v2 off immediately restores legacy header, width, and rows
     await act(async () => patchAssistant({ todos_v2: false }));
     await flush();
+    expect(host.querySelector("[data-testid=todos-v2-overflow]")).toBeNull();
     expect(host.querySelector("[data-testid=todos-v2-labs-link]")).toBeNull();
     expect(host.querySelector("[data-testid=todos-v2-toolbar]")).toBeNull();
     expect(host.querySelector("[data-testid=todos-summary]")).toBeTruthy();
     expect(host.querySelector("[data-testid=todos-list-column]")?.className).toContain("md:w-[380px]");
+  });
+
+  it("routes the overflow menu's Labs · v2 entry to Settings › Labs (#18023)", async () => {
+    await render({ todos: slimTodos, todosV2: true });
+    const overflow = host.querySelector("[data-testid=todos-v2-overflow]")!;
+    expect(overflow).toBeTruthy();
+    await act(async () => overflow.querySelector("button")!.click());
+    await flush();
+    const labsItem = menuRowByText(t("todos.v2_labs_badge"))!;
+    expect(labsItem.textContent).toContain(t("todos.v2_labs_badge"));
+    await act(async () => labsItem.click());
+    await flush();
+    expect(`${location.pathname}${location.search}`).toBe("/settings?tab=labs");
   });
 
   it("enforces a strict slim-row line-2 badge quota so the primary decision/wait cue is never starved (#17696)", async () => {
@@ -870,16 +903,16 @@ describe("TodosView left-list density, direction header & readable shared blocke
       conversations: [{ machine_id: "m1", session_id: dir, title: "Core Platform" }],
     });
 
-    // Header needs-you pill and Decision Queue strip use neutral bg-field text-attention shadow-hairline (never bg-orange-tint)
+    // Header needs-you pill and Decision Queue strip use neutral bg-field text-status-needs-ink shadow-hairline (never bg-orange-tint)
     const headerPill = host.querySelector<HTMLElement>("[data-testid=todos-header-attention]")!;
     expect(headerPill.className).toContain("bg-field");
-    expect(headerPill.className).toContain("text-attention");
+    expect(headerPill.className).toContain("text-status-needs-ink");
     expect(headerPill.className).toContain("shadow-hairline");
     expect(headerPill.className).not.toContain("bg-orange-tint");
 
     const dqBtn = host.querySelector<HTMLElement>("[data-testid=todos-decision-queue-open]")!;
     expect(dqBtn.className).toContain("bg-field");
-    expect(dqBtn.className).toContain("text-attention");
+    expect(dqBtn.className).toContain("text-status-needs-ink");
     expect(dqBtn.className).toContain("shadow-hairline");
     expect(dqBtn.className).not.toContain("bg-orange-tint");
 

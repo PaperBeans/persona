@@ -624,6 +624,36 @@ test('inbox permission gate hard-denies secrets before bypass, always gates Bash
   )
 })
 
+test('switching the Assistant command gate off leaves inbox Bash under bypassPermissions on the node gate', async (t) => {
+  const f = await setupInboxFixture(t, { runtime: { assistantCommandGate: false } })
+  const { session } = await f.n.peer.call('session.start', {
+    cwd: f.assistantDir,
+    assistant: true,
+    origin: 'inbox',
+    origin_token: 'tok-gate-off-01',
+    permission_mode: 'bypassPermissions',
+    inbox_policy: f.inboxPolicy,
+  })
+  const pid = session.session_id
+  const rawId = toAgyId(pid)
+  let seenCard = null
+  f.n.resolve = (ix) => {
+    seenCard = ix
+    return { allow: false, reason: 'gate_rule' }
+  }
+  await f.n.peer.call('session.send', {
+    session_id: pid,
+    text: `perm ${JSON.stringify({ toolCall: { title: 'run_command', rawInput: { CommandLine: 'ol POST /messages' } } })}`,
+    assistant: true,
+    origin: 'inbox',
+    inbox_policy: f.inboxPolicy,
+  })
+  await until('turn ended', () => f.records().some((r) => r.event === 'ended' && r.ended === rawId), SLOW)
+  assert.ok(seenCard, 'inbox Bash must still reach the node gate with the Assistant command gate off')
+  const responses = f.records().filter((r) => r.event === 'client_response')
+  assert.deepEqual(responses.at(-1).result, { outcome: { outcome: 'selected', optionId: 'reject' } })
+})
+
 test('inbox worker respawn after crash requires fresh origin_token attestation before session/resume', async (t) => {
   const f = await setupInboxFixture(t)
   const { session } = await f.n.peer.call('session.start', {

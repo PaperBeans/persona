@@ -107,6 +107,15 @@ class SidebarNavigationRepository(
                 if (editSeq.get() != seqAtStart) return@withLock
                 val remotePages = fetched.pages
                 authoritativeRemote = remotePages
+                // A 403 ReadOnly is this device's hub-granted role for the whole session: a later successful GET
+                // (including the init refresh racing an explicit refresh, or a retry after the 403) must not downgrade
+                // the status to Synced while the device still cannot write. Live pushes already keep ReadOnly sticky
+                // (adoptPush); the fetch path must do the same. The hub's pages still update the shown prefs.
+                val fetchStatus = if (mutableState.value.syncStatus == NavigationSyncStatus.ReadOnly) {
+                    NavigationSyncStatus.ReadOnly
+                } else {
+                    NavigationSyncStatus.Synced
+                }
                 if (pendingUpload) {
                     pushLocked(remoteApi, mutableState.value.prefs, seqAtStart)
                 } else if (remotePages != null) {
@@ -115,7 +124,7 @@ class SidebarNavigationRepository(
                     saveCache(remotePages, pending = false)
                     if (editSeq.get() != seqAtStart) return@withLock
                     mutableState.update {
-                        it.copy(prefs = remotePages, syncStatus = NavigationSyncStatus.Synced, errorMessage = null)
+                        it.copy(prefs = remotePages, syncStatus = fetchStatus, errorMessage = null)
                     }
                 } else if (mutableState.value.prefs.isChosen) {
                     // Hand over local preferences once when the hub has no stored record yet (matching Web).
@@ -123,7 +132,7 @@ class SidebarNavigationRepository(
                     pushLocked(remoteApi, mutableState.value.prefs, seqAtStart)
                 } else {
                     mutableState.update {
-                        it.copy(syncStatus = NavigationSyncStatus.Synced, errorMessage = null)
+                        it.copy(syncStatus = fetchStatus, errorMessage = null)
                     }
                 }
             }

@@ -17,6 +17,9 @@ import { Button, copyText, cx, Dialog, Menu, Spinner, toast } from "../../ui/ato
 import { Icon } from "../../ui/icons";
 import { REPLY_BAR_FADE_MS, REPLY_BAR_LINGER_MS } from "../../ui/motion";
 import { isNoHover } from "../../ui/media-query";
+import { mediaMatches, NARROW } from "../../lib/viewport";
+import { addContext, newContext } from "../../lib/links";
+import { openPanel } from "../../lib/panel";
 import type { ForwardPick } from "../../lib/forward";
 import type { Action } from "./MessageActions";
 import { TurnUsage } from "./TurnUsage";
@@ -53,6 +56,28 @@ export function placeSideBar(row: HTMLElement, bar: HTMLElement, setBelow: (belo
 export function moreActions(itemId: string | undefined, fork: ((itemId: string) => void) | undefined, chat?: boolean): Action[] {
   if (!itemId || !fork || itemId.startsWith("line") || !itemId.includes("#")) return [];
   return [{ key: "fork", label: t(chat ? "chat-messageactions.fork_chat" : "chat-messageactions.fork"), icon: "fork", onSelect: () => fork(itemId) }];
+}
+
+/** "Send to main chat" on a reply in a Persona conversation's side chat (lib/side-chat.ts isAside): the reply goes into
+ *  the composer of the conversation it was asked from as quoted context ("Use as context"'s card), never sent by itself.
+ *  The side chat is read-only; this is how what it found gets back. On a narrow screen the panel closes so the composer
+ *  it went to is in view. `load`: the reply's full text, when what shows is cut short or translated. */
+export function sendToParentActions(text: string, chat: ChatActions | null, load?: () => string | Promise<string>): Action[] {
+  const parent = chat?.parent;
+  if (!chat || !parent || !text.trim()) return [];
+  const label = parent.main ? t("chat-teampanel.send_to_main")
+    : parent.title ? t("chat-teampanel.send_to_chat", { title: parent.title }) : t("chat-teampanel.send_to_parent");
+  const title = t("chat-messageactions.context_title", { title: chat.title });
+  return [{
+    key: "send-parent", label, icon: "forward",
+    onSelect: () => {
+      void Promise.resolve(load ? load() : text).catch(() => text).then((value) => {
+        addContext(parent.draftKey, newContext("context", title, "", value || text));
+        if (mediaMatches(NARROW)) openPanel(null);
+        toast(t("chat-teampanel.sent_to_parent"), "ok");
+      });
+    },
+  }];
 }
 
 /** Selection is opened from a message action, never drawn on the first screen. */
@@ -236,6 +261,7 @@ export function MessageMenu({ anchor, onClose, primary: actions, itemId, text, r
   const extras = [
     ...useStarAction(star, text, ts, Boolean(isUser), loadStar),
     ...moreActions(itemId, chat?.fork, chat?.assistant),
+    ...(isUser ? [] : sendToParentActions(text, chat, loadStar)),
     ...rewindActions(messageId, rewindText, rewind && { block: rewindBlock, code: rewind.code, assistant: rewind.assistant ?? chat?.assistant, allowImageOnly: Boolean(imageOnly && rewind.editInPlace), run: rewind.run }),
     ...(isUser && chat?.canCompose && !chat?.viewingHistory ? savePromptActions(text) : []),
     ...deleteActions(onDelete),
@@ -276,7 +302,7 @@ export function ReplyBar({ text, copy, ts, itemId, more: actions, pinned, usage,
   const chat = useChatActions();
   const branch = moreActions(itemId, chat?.fork, chat?.assistant)[0];
   const starActions = useStarAction(star, text, ts, false, loadStar);
-  const more = [...actions.filter((a) => a.key !== "copy" && a.key !== "select"), ...starActions];
+  const more = [...actions.filter((a) => a.key !== "copy" && a.key !== "select"), ...sendToParentActions(text, chat, copy), ...starActions];
   const ref = useRef<HTMLDivElement>(null);
   const [hovered, setHovered] = useState(false);
   const [visible, setVisible] = useState(false);

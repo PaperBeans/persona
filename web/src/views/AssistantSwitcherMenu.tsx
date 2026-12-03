@@ -96,6 +96,9 @@ function SidebarMenu(props: SidebarProps) {
     ),
     hint: p.hint,
     badge: typeof p.badge === "number" ? p.badge : undefined,
+    // the pages' "attention" badge counts things waiting for you (Overview, Inbox, To-dos): the Needs-you blue, like
+    // the switcher's trigger dot; any other numeric badge (starred messages) is a plain count and stays neutral
+    badgeTone: p.badgeTone === "attention" ? "needs" : "neutral",
     badgeLabel: p.badgeLabel,
     checked: p.k === activeKey,
     divider: i === 0 && hasAssistant,

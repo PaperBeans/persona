@@ -46,11 +46,11 @@ export function groupAssistantMenu(items: MenuItem[]): MenuItem[] {
   });
   const last = take("archive", "restore", "close", "delete");
   const copying = take("cwd", "copyinfo", "sid", "resume", "export");
-  const context = take("compact", "clear", "newmain");
+  const context = take("side-chat", "compact", "clear", "newmain");
   const session = take("info", "rename", "stop");
   const back = take("main");
   const places = [
-    ...take("kb", "profile", "background-activity", "search", "important-turns", "conversation-tasks", "sides", "side-chat",
+    ...take("kb", "profile", "background-activity", "search", "important-turns", "conversation-tasks", "sides",
       "files", "git", "review", "preview", "todo-detail", "relink-todo", "unlink-todo", "link-todo", "share", "attach", "feishu"),
     ...remaining.values(),
     ...back,

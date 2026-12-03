@@ -61,7 +61,7 @@ interface TodoGoalRowControl {
 }
 
 const SLIM_CUE_TONE: Record<SlimCueTone, string> = {
-  attention: "text-attention font-medium",
+  attention: "text-status-needs-ink font-medium",
   red: "text-red",
   green: "text-green",
   orange: "text-orange",
@@ -406,13 +406,13 @@ export const TodoListItem = memo(function TodoListItem({
           ) : null;
         case "goal_blocked":
           return goalSummary && goalSummary.blockedCount > 0 ? (
-            <span key="goal_blocked" data-testid="todo-goal-blocked" className={cx("shrink-0 truncate whitespace-nowrap font-medium text-attention", badgeMaxClass)}>
+            <span key="goal_blocked" data-testid="todo-goal-blocked" className={cx("shrink-0 truncate whitespace-nowrap font-medium text-status-needs-ink", badgeMaxClass)}>
               {t("todos.goal_blocked", { count: goalSummary.blockedCount })}
             </span>
           ) : null;
         case "child_needs_you":
           return !goalSummary && childSummary && childSummary.needs_you > 0 ? (
-            <span key="child_needs_you" data-testid="todo-child-summary-needs-you" className={cx("shrink-0 truncate whitespace-nowrap font-medium text-attention", badgeMaxClass)}>
+            <span key="child_needs_you" data-testid="todo-child-summary-needs-you" className={cx("shrink-0 truncate whitespace-nowrap font-medium text-status-needs-ink", badgeMaxClass)}>
               {t("todos.goal_blocked", { count: childSummary.needs_you })}
             </span>
           ) : null;

@@ -401,10 +401,10 @@ func sideParentsEntries(list []foldEntry, at map[string]int, counted func(int) b
 	for i := range list {
 		e := &list[i]
 		id := e.parentAgentID
-		if id == "" || id == e.sessionID || e.assistant || e.isChild() || !counted(i) {
+		if id == "" || id == e.sessionID || e.isChild() || !counted(i) {
 			continue
 		}
-		if j, ok := at[id]; ok && j != i && !list[j].assistant {
+		if j, ok := at[id]; ok && j != i && sidePair(e.assistant, list[j].assistant) {
 			if out == nil {
 				out = map[int]int{}
 			}
@@ -481,12 +481,17 @@ func mayFold(list []proto.Session, listed func(*proto.Session) bool) bool {
 	return false
 }
 
-// sideSeat: s can be a side session as far as the row alone tells (sideParents): no child and not the assistant's,
-// naming a parent_agent_id other than itself.
+// sideSeat: s can be a side session as far as the row alone tells (sideParents): no child, naming a
+// parent_agent_id other than itself.
 func sideSeat(s *proto.Session) bool {
 	id := s.ParentAgentID()
-	return id != "" && id != s.SessionID && !s.Assistant && !s.IsChild()
+	return id != "" && id != s.SessionID && !s.IsChild()
 }
+
+// sidePair: a row folds as a side under a row of its own kind only. An Agent's side chat folds under the Agent session
+// (#7944, #19005), an assistant side chat (aside.go, whose node names its conversation as its parent_agent_id) under
+// that assistant conversation; an Agent never folds under an assistant conversation, nor the other way round.
+func sidePair(child, parent bool) bool { return child == parent }
 
 // tabSeat: s can be of a tab's team as far as the row alone tells (tabLeads): a session, not the assistant's, in a
 // named space and slot, no child and not offline.
@@ -495,18 +500,19 @@ func tabSeat(s *proto.Session) bool {
 }
 
 // sideParents finds the side sessions of a machine's list (#7944): for each, by its index, the index of the row its
-// parent_agent_id names. A side is a counted row (the listed rows, each id once) that is no child and no assistant row
-// and names another counted row that is no assistant row either; that row need not run. A child keeps folding by its
+// parent_agent_id names. A side is a counted row (the listed rows, each id once) that is no child and names another
+// counted row of its own kind (sidePair: Agent under Agent, an assistant side chat under its assistant conversation);
+// that row need not run. A child keeps folding by its
 // own parent fields.
 func sideParents(list []proto.Session, at map[string]int, counted func(int) bool) map[int]int {
 	var out map[int]int
 	for i := range list {
 		s := &list[i]
 		id := s.ParentAgentID()
-		if id == "" || id == s.SessionID || s.Assistant || s.IsChild() || !counted(i) {
+		if id == "" || id == s.SessionID || s.IsChild() || !counted(i) {
 			continue
 		}
-		if j, ok := at[id]; ok && j != i && !list[j].Assistant {
+		if j, ok := at[id]; ok && j != i && sidePair(s.Assistant, list[j].Assistant) {
 			if out == nil {
 				out = map[int]int{}
 			}

@@ -487,7 +487,7 @@ export type AssistantTray = "needs" | "verify" | "running" | "parked" | "review"
 /** Each entry's mark: Needs you waits on the user, In progress is work under way; To verify (`user_check`) is calm
  *  orange apart from red Needs you; Persona reviewing is neutral, since nothing in it is the user's (#8678); Finished
  *  is the green of a finished row's check (#10922). */
-const TRAY_DOT: Record<AssistantTray, string> = { needs: "bg-attention", verify: "bg-orange", running: "bg-accent", parked: "bg-ink-3", review: "bg-ink-3", finished: "bg-green" };
+const TRAY_DOT: Record<AssistantTray, string> = { needs: "bg-status-needs", verify: "bg-orange", running: "bg-accent", parked: "bg-ink-3", review: "bg-ink-3", finished: "bg-green" };
 const EMPTY_FEED: FeedItem[] = [];
 const EMPTY_CARDS: TaskCardMetadata[] = [];
 
@@ -570,8 +570,9 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   const showPager = !sourceOpen && pager.count > 0 && (inCall || !tray && !pager.collapsed);
   const decisionPanel = showPager && (
     <Suspense fallback={<div className="flex h-11 shrink-0 items-center justify-center"><Loading /></div>}>
-      <LazyDecisionPager pager={pager} id={decisionId} items={turnItems} openSource={(card, target) => {
-        if (card.taskTitle === undefined && !inCall) pager.collapse();
+      <LazyDecisionPager pager={pager} id={decisionId} items={turnItems} conversation={conversation} openSource={(card, target) => {
+        const otherConversation = Boolean(card.interaction.session_id && card.interaction.session_id !== conversation);
+        if (card.taskTitle === undefined && !otherConversation && !inCall) pager.collapse();
         openDecisionSource(card, target);
       }} inCall={inCall} />
     </Suspense>

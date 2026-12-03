@@ -37,6 +37,7 @@ type healthProbeStore interface {
 	QueryRow(ctx context.Context, query string, args ...any) pgx.Row
 	PoolStats() db.PoolStatsReport
 	AgedIdleInTx(ctx context.Context, minAge time.Duration) ([]db.IdleInTx, error)
+	LockWaits(ctx context.Context, minAge time.Duration) ([]db.LockWait, error)
 }
 
 type healthCircuitConfig struct {
@@ -387,6 +388,8 @@ type hubDeepSection struct {
 	AgedIdleInTx                int                           `json:"aged_idle_in_tx"`
 	DBPoolReentrantAcquireTotal int64                         `json:"db_pool_reentrant_acquire_total"`
 	DBPoolSaturatedTotal        int64                         `json:"db_pool_saturated_total"`
+	DBLockWaiting               int                           `json:"db_lock_waiting"`
+	DBLockNotAvailableTotal     int64                         `json:"db_lock_not_available_total"`
 }
 
 type healthDeepResponse struct {
@@ -397,6 +400,8 @@ type healthDeepResponse struct {
 	ManagerError                  string                          `json:"manager_error,omitempty"`
 	AgedIdleInTx                  int                             `json:"aged_idle_in_tx"`
 	DBPoolReentrantAcquireTotal   int64                           `json:"db_pool_reentrant_acquire_total"`
+	DBLockWaiting                 int                             `json:"db_lock_waiting"`
+	DBLockNotAvailableTotal       int64                           `json:"db_lock_not_available_total"`
 	ExtensionLeaseRenewAgeSeconds float64                         `json:"extension_lease_renew_age_seconds"`
 	Circuit                       healthCircuitState              `json:"circuit"`
 	Timestamp                     time.Time                       `json:"timestamp"`
@@ -419,6 +424,7 @@ func (h *Hub) probeHubDB(ctx context.Context) hubDeepSection {
 	stats := hdb.PoolStats()
 	sec.DBPoolReentrantAcquireTotal = stats.ReentrantAcquireTotal
 	sec.DBPoolSaturatedTotal = stats.SaturatedTotal
+	sec.DBLockNotAvailableTotal = stats.LockNotAvailableTotal
 	for _, p := range stats.Pools {
 		sat := p.MaxConns > 0 && p.Acquired >= p.MaxConns && p.Waiting > 0
 		sec.Pools = append(sec.Pools, assistantwire.PoolStatView{
@@ -446,6 +452,9 @@ func (h *Hub) probeHubDB(ctx context.Context) hubDeepSection {
 	}
 	if aged, err := hdb.AgedIdleInTx(pctx, 5*time.Second); err == nil {
 		sec.AgedIdleInTx = len(aged)
+	}
+	if waits, err := hdb.LockWaits(pctx, 0); err == nil {
+		sec.DBLockWaiting = len(waits)
 	}
 	return sec
 }
@@ -527,6 +536,8 @@ func (h *Hub) probeDeepHealth(ctx context.Context, advanceCircuit bool) (healthD
 		Hub:                         hubSec,
 		AgedIdleInTx:                hubSec.AgedIdleInTx,
 		DBPoolReentrantAcquireTotal: hubSec.DBPoolReentrantAcquireTotal,
+		DBLockWaiting:               hubSec.DBLockWaiting,
+		DBLockNotAvailableTotal:     hubSec.DBLockNotAvailableTotal,
 		Circuit:                     cState,
 		Timestamp:                   now,
 	}
@@ -538,6 +549,8 @@ func (h *Hub) probeDeepHealth(ctx context.Context, advanceCircuit bool) (healthD
 			resp.Manager = &repCopy
 			resp.AgedIdleInTx += mgrRep.AgedIdleInTx
 			resp.DBPoolReentrantAcquireTotal += mgrRep.DBPoolReentrantAcquireTotal
+			resp.DBLockWaiting += mgrRep.DBLockWaiting
+			resp.DBLockNotAvailableTotal += mgrRep.DBLockNotAvailableTotal
 			resp.ExtensionLeaseRenewAgeSeconds = mgrRep.ExtensionLeaseRenewAgeSeconds
 		}
 	}

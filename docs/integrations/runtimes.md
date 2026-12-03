@@ -1003,6 +1003,15 @@ An Antigravity CLI from before `session/set_mode` answers it with -32601 (#14533
 (the session is already in the CLI's own default), and any other mode fails with "This Antigravity CLI (agy) is too old to
 switch to the … mode … Please update agy.", which launcher health classes as `cli_outdated`.
 
+In Full access (`bypassPermissions`) the companion answers agy's permission requests itself, with one exception: an
+Assistant conversation's Bash (`run_command`) still goes to the node when the node advertises `assistant_command_gate`,
+so the shared command gate can allow classified reads, confirm proxied writes with a one-use grant and apply deny rules.
+Operators who want Full access to cover that Bash too can set `PERSONA_AGY_ASSISTANT_COMMAND_GATE=0` (or `false`, `off`,
+`no`; runtime API `assistantCommandGate: false`). The companion then answers it with allow once, never allow always,
+without asking the node, so a command that needs a one-use proxy grant fails instead of asking for confirmation. Other
+modes still ask the node with the session's mode, Inbox and Guest conversations keep their own gates, and the gate stays
+on by default.
+
 Availability checks use optional `check({launcher, cwd, prompt})` (`caps.check`) through the companion's authenticated
 ACP client. They switch the probe session to `default` only when `session/new` lists that mode (or lists none), and a CLI
 without `session/set_mode` skips the switch. They run the existing one-word probe, cancel tool permission requests, and close their temporary session

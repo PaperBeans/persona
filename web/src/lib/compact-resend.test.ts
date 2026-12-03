@@ -75,14 +75,31 @@ describe("compactResendSupport", () => {
     expect(compactResendSupport(baseSession({ assistant: true, capabilities: { send: false } }), { assistant: true, hubSupportsAssistantCompact: true })).toEqual({ supported: false, mode: null });
   });
 
-  it("supports live terminal Claude Code sessions and withholds unsupported agent sessions", () => {
+  it("supports live terminal Claude Code and Antigravity sessions (terminal and CLI companion) and withholds unsupported sessions", () => {
     expect(compactResendSupport(baseSession({ status: "idle" }), {})).toEqual({ supported: true, mode: "claude-terminal" });
     expect(compactResendSupport(baseSession({ status: "done", agent: "claude" }), {})).toEqual({ supported: true, mode: "claude-terminal" });
+    expect(compactResendSupport(baseSession({ status: "idle", agent: "agy" }), {})).toEqual({ supported: true, mode: "agy" });
+    expect(compactResendSupport(baseSession({ status: "done", agent: "agy", source_kind: "runtime", source_instance_id: "agy", capabilities: { send: true } }), {})).toEqual({
+      supported: true,
+      mode: "agy",
+    });
+    expect(compactResendSupport(baseSession({ status: "idle", agent: "agy", source_kind: "runtime", source_instance_id: "agy-work", capabilities: { send: true } }), {})).toEqual({
+      supported: true,
+      mode: "agy",
+    });
     expect(compactResendSupport(baseSession({ status: "idle" }), { offline: true })).toEqual({ supported: false, mode: null });
     // Unsupported runtimes, agents, hosts, and states must not offer a broken action.
     expect(compactResendSupport(baseSession({ agent: "codex" }), {})).toEqual({ supported: false, mode: null });
-    expect(compactResendSupport(baseSession({ agent: "agy" }), {})).toEqual({ supported: false, mode: null });
     expect(compactResendSupport(baseSession({ source_kind: "runtime" }), {})).toEqual({ supported: false, mode: null });
+    expect(compactResendSupport(baseSession({ agent: "antigravity-desktop", source_kind: "runtime", source_instance_id: "antigravity-desktop", capabilities: { send: true } }), {})).toEqual({
+      supported: false,
+      mode: null,
+    });
+    expect(compactResendSupport(baseSession({ agent: "agy", source_kind: "runtime", host: "paseo", capabilities: { send: true } }), {})).toEqual({ supported: false, mode: null });
+    expect(compactResendSupport(baseSession({ agent: "agy", source_kind: "runtime", host: "orca", capabilities: { send: true } }), {})).toEqual({ supported: false, mode: null });
+    expect(compactResendSupport(baseSession({ agent: "agy", source_kind: "runtime", capabilities: { send: false } }), {})).toEqual({ supported: false, mode: null });
+    expect(compactResendSupport(baseSession({ agent: "agy", host: "botmux" }), {})).toEqual({ supported: false, mode: null });
+    expect(compactResendSupport(baseSession({ agent: "agy", status: "offline" }), {})).toEqual({ supported: false, mode: null });
     expect(compactResendSupport(baseSession({ host: "botmux" }), {})).toEqual({ supported: false, mode: null });
     expect(compactResendSupport(baseSession({ status: "offline" }), {})).toEqual({ supported: false, mode: null });
     expect(compactResendSupport(baseSession({ status: "blocked", state: "needs_you" }), {})).toEqual({ supported: false, mode: null });
@@ -339,6 +356,22 @@ describe("waitForTerminalCompaction / watchTerminalCompaction", () => {
     notify();
     upsertSession(baseSession({ status: "idle", state: "idle" }));
     expect(await watcher.promise).toBe("done");
+  });
+
+  it("anchors Antigravity's system /compact notice by client_msg_id so earlier checkpoints cannot satisfy it", () => {
+    const base: Item[] = [{ id: "e1", seq: 10, role: "assistant", kind: "text", text: "Request too large (max 32MB)." }];
+    const snapshot = snapshotTerminalCompaction(base, "agy-cmd-1");
+    const preCmdCheckpoint: Item[] = [
+      ...base,
+      { id: "11#0", seq: 11, role: "system", kind: "notice", compact: { pre_tokens: 18000 }, text: "上下文已压缩" },
+      { id: "12#0", seq: 12, role: "system", kind: "notice", client_msg_id: "agy-cmd-1", text: "压缩上下文" },
+    ];
+    expect(hasPostCommandBoundary(preCmdCheckpoint, snapshot)).toBe(false);
+    const postCmdCheckpoint: Item[] = [
+      ...preCmdCheckpoint,
+      { id: "13#0", seq: 13, role: "system", kind: "notice", compact: { pre_tokens: 12000 }, text: "上下文已压缩" },
+    ];
+    expect(hasPostCommandBoundary(postCmdCheckpoint, snapshot)).toBe(true);
   });
 
   it("does NOT resolve done when older compaction boundary is exposed by paging or without sawWorking", async () => {

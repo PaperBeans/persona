@@ -122,4 +122,18 @@ describe("assistant decisions", () => {
     expect(decisionSource(question("terminal", { kind: "screen" }), items, true)).toBe("reply");
     expect(decisionSource(question("missing", { tool_use_id: "missing" }), items, true)).toBeUndefined();
   });
+
+  it("finds the assistant message for a prose-reply fallback card", () => {
+    const items: Item[] = [
+      { id: "u1", role: "user", kind: "text", text: "Any blockers?", seq: 1 },
+      { id: "a1", role: "assistant", kind: "text", text: "Older update without a question.", seq: 2 },
+      { id: "a2", role: "assistant", kind: "text", text: "1. **要不要现在就把“清屏 + 新 iOS 包”推下去**：\n   - 方案 A：现在推\n   - 方案 B：明天推", seq: 3 },
+    ];
+    const fallback = question("work_fallback", {
+      tool_name: "persona_triage",
+      questions: [{ question: "对话里在等你回复：\n1. 要不要现在就把“清屏 + 新 iOS 包”推下去：\n- 方案 A：现在推\n- 方案 B：明天推", header: "来自「Persona 方向」", multi_select: false, options: [] }],
+    });
+    expect(decisionSource(fallback, items, false)).toBe("a2");
+    expect(decisionSource(fallback, items, true)).toBe("a2");
+  });
 });

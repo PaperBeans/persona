@@ -419,8 +419,8 @@ export const TODO_STATUS_RANK: Record<TodoStatus, number> = {
   done: 8,
 };
 
-/** A status's tone. `attention` is the accessible amber for items that need the owner (`needs_you` and owner waits
- *  in lib/todo-wait-reason.ts todoLook, #11090). */
+/** A status's tone. `attention` is the cross-client Needs-you blue for items that need the owner (`needs_you` and owner
+ *  waits in lib/todo-wait-reason.ts todoLook, #11090). */
 export type TodoTone = "red" | "green" | "amber" | "idle" | "off" | "attention";
 
 /** The text color of a status's tone (TODO_STATUS_INFO, todoLook), as the Tasks page and the overview draw it. */
@@ -430,7 +430,7 @@ export const TODO_TONE_CLASS: Record<TodoTone, string> = {
   amber: "text-orange",
   idle: "text-ink-3",
   off: "text-ink-3",
-  attention: "text-attention",
+  attention: "text-status-needs-ink",
 };
 
 /** A task that waits for the user's review while nothing of it runs or asks, so it is the user's rather than just stopped

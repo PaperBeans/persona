@@ -492,7 +492,7 @@ describe("collapsible multi-task hand-off groups (#17766)", () => {
     const needsSeg = summaryEl()!.querySelector('[data-handoff-summary-state="needs_you"]')!;
     expect(failedSeg.className).toContain("text-red");
     expect(cutSeg.className).toContain("text-red");
-    expect(needsSeg.className).toContain("text-attention");
+    expect(needsSeg.className).toContain("text-status-needs-ink");
 
     // Collapsed: surfaces at most 2 urgent cards, prioritizing failed/interrupted ahead of needs_you
     expect(host.querySelector("[data-handoff-surfaced]")).not.toBeNull();

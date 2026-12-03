@@ -1,5 +1,5 @@
 // Forwarded messages over a box (#3899; iOS QuoteBarRow with the forward arrow and route): the quote bar's shape
-// (Quote.tsx QuoteBar), the arrow before "Forwarded from Claude · chat", its first words, and the line saying which
+// (ComposerQuoteBars.tsx QuoteBar), the arrow before "Forwarded from Claude · chat", its first words, and the line saying which
 // computer it comes from and where it goes. Several of one chat forwarded at once (#3838) are one bar
 // (ForwardGroup.tsx, its own chunk). Over a chat's composer (ForwardCard.tsx ForwardBars), New agent's first message
 // and Forward to's preview. No store or router here: New agent takes it alone.
@@ -11,7 +11,7 @@ import { Icon } from "../../ui/icons";
 
 export type Forward = Pick<ContextRef, "title" | "text" | "attrs" | "route">;
 
-/** One forward over a box: the quote bar's shape (Quote.tsx QuoteBar), the arrow, the heading, the words and the route. */
+/** One forward over a box: the quote bar's shape, the arrow, the heading, the words and the route. */
 export function ForwardBar({ forward, lines = 2, onRemove }: { forward: Forward; lines?: number; onRemove?: () => void }) {
   const heading = forwardHeading(forward.attrs);
   const summary = forwardSummary(forward.text).replace(/\n/g, " ");

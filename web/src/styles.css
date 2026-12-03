@@ -151,6 +151,9 @@
   --red: #b42b33;
   --red-tint: #f5f5f7;
   --attention: #855500;
+  /* Needs-you mirrors StatusPalette.needsYou: a dot and a separate, readable text ink. */
+  --status-needs: #007aff;
+  --status-needs-ink: #0057a2;
   --danger-fill: #bd3038;
   /* The AI role (iOS Theme.ai): what the AI runs on its own, such as ultracode's workflow icon (#3428) and a
      workflow run (#3434). */
@@ -225,6 +228,8 @@
   --red: #ff929a;
   --red-tint: #101012;
   --attention: #f2bb6b;
+  --status-needs: #0a84ff;
+  --status-needs-ink: #63adff;
   --danger-fill: #bd3038;
   --ai: #a39aff;
   --ai-tint: #9c94ff24;
@@ -319,6 +324,8 @@
   --color-red-tint: var(--red-tint);
   --color-danger-wash: var(--danger-wash);
   --color-attention: var(--attention);
+  --color-status-needs: var(--status-needs);
+  --color-status-needs-ink: var(--status-needs-ink);
   --color-danger-fill: var(--danger-fill);
   --color-ai: var(--ai);
   --color-ai-tint: var(--ai-tint);
@@ -385,7 +392,7 @@ body {
 .card-interactive:active { transform: scale(.994); }
 
 /* ── Persona additions ──────────────────────────────────── */
-[data-terminal-scheme="light"], :root { --status-needs: var(--attention); --status-working: var(--orange); --status-waiting: color-mix(in srgb, var(--status-working) 55%, var(--ink-3)); --status-unread: var(--green); --status-idle: var(--ink-3); --user-bubble: #dceaff; --neutral-bubble: #e8e8ed; --term-magenta: #a347ba; --term-cyan: #0f8a9c; --term-bg: #1b1c1f; --term-fg: #e6e7e9; }
+[data-terminal-scheme="light"], :root { --status-working: var(--orange); --status-waiting: color-mix(in srgb, var(--status-working) 55%, var(--ink-3)); --status-unread: var(--green); --status-idle: var(--ink-3); --user-bubble: #dceaff; --neutral-bubble: #e8e8ed; --term-magenta: #a347ba; --term-cyan: #0f8a9c; --term-bg: #1b1c1f; --term-fg: #e6e7e9; }
 [data-terminal-scheme="dark"], .dark { --user-bubble: #1d3557; --neutral-bubble: #222226; --term-magenta: #c678dd; --term-cyan: #4fb6c4; --term-bg: #141517; --term-fg: #e6e7e9; }
 
 /* Tones (#19395, src/ui/tone.ts): each scheme's neutral palette, chosen separately for light and dark. They apply to the
@@ -792,11 +799,11 @@ button:disabled { cursor: default; }
 :root {
   --mochi-disc-top: #f4eadf; --mochi-disc-bottom: #e7d7c4; --mochi-body-top: #fff; --mochi-body-bottom: #e9e3de;
   --mochi-ink: #1d1816; --mochi-outline: #1d1816; --mochi-motion: #1d1816; --mochi-cheek: #f2703c; --mochi-shadow: rgb(0 0 0 / .14);
-  --mochi-sleep-top: #d9d4d0; --mochi-sleep-bottom: #bdb6b1; --mochi-sleep-ink: #6e6763; --mochi-sleep-cheek: #a59d98; --mochi-needs-you: var(--attention);
+  --mochi-sleep-top: #d9d4d0; --mochi-sleep-bottom: #bdb6b1; --mochi-sleep-ink: #6e6763; --mochi-sleep-cheek: #a59d98; --mochi-needs-you: var(--status-needs);
   --mochi-sleep-outline: #6e6763; --mochi-sleep-shadow: rgb(0 0 0 / .14);
 }
 .dark {
-  --mochi-disc-top: #332a26; --mochi-disc-bottom: #1d1816; --mochi-outline: #0e0b0a; --mochi-motion: #d6d1cd; --mochi-shadow: rgb(0 0 0 / .45); --mochi-needs-you: var(--attention);
+  --mochi-disc-top: #332a26; --mochi-disc-bottom: #1d1816; --mochi-outline: #0e0b0a; --mochi-motion: #d6d1cd; --mochi-shadow: rgb(0 0 0 / .45); --mochi-needs-you: var(--status-needs);
   --mochi-sleep-top: #e2ddd9; --mochi-sleep-bottom: #c8c1bc; --mochi-sleep-outline: #0e0b0a; --mochi-sleep-shadow: rgb(0 0 0 / .3);
 }
 /* The faces' loops (.mochi-blink / -spin / -rock / -pulse) run as Web Animations (views/assistant/face-motion.ts): as CSS

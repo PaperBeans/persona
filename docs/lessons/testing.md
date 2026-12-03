@@ -1,5 +1,9 @@
 # Lessons: testing and validation
 
+- When a JSONL diagnostic reports a physical line number (#21886), test invalid bytes as well as invalid JSON.
+  A text reader can decode several lines at once and raise before handing the bad line to the parser. Decode UTF-8
+  inside the numbered row loop so both failures identify the damaged line without an incomplete report.
+
 - A manager route's response contract is also asserted by hub relay tests (#13234). When making a closed plan's
   dismiss response idempotent, update both the manager's route test and the hub's end-to-end plan lifecycle test;
   verify the returned state and persisted state, rather than only replacing the expected HTTP status.

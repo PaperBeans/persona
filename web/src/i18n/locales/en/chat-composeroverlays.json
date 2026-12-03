@@ -1,4 +1,6 @@
 {
+  "confirm_run_title": "Run {word}?",
+  "confirm_ok": "Confirm",
   "pasted_preview_hint": "Click to preview or expand into input",
   "pasted_chip_one": "Pasted text · {count} char",
   "pasted_chip_other": "Pasted text · {count} chars",

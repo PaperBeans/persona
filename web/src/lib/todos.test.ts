@@ -1312,6 +1312,6 @@ describe("open PR, parked, and concern status labels when no active agent runs",
       ...base,
       supervision: { supervisor: "main", state: "parked", parked: { reason: "Waiting on release", until: "2026-11-27T00:00:00Z", waiting_on: "external_event", count: 1 } },
     };
-    expect(todoStatusLabel(parked, "not_started", now)).toBe("已搁置");
+    expect(todoStatusLabel(parked, "not_started", now)).toBe("等待中");
   });
 });

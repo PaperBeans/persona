@@ -262,15 +262,15 @@ function ConfirmDialog({ confirm, onClose }: ConfirmOverlayProps) {
     <Dialog
       open
       onClose={onClose}
-      title={t("chat-composer.confirm_run_title", { word: confirm.word })}
+      title={t("chat-composeroverlays.confirm_run_title", { word: confirm.word })}
       width={400}
       footer={
         <>
           <Button tone="quiet" onClick={onClose}>
-            {t("chat-composer.confirm_cancel")}
+            {t("common.cancel")}
           </Button>
           <Button tone="danger" onClick={confirm.onConfirm}>
-            {t("chat-composer.confirm_ok")}
+            {t("chat-composeroverlays.confirm_ok")}
           </Button>
         </>
       }

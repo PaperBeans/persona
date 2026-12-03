@@ -34,6 +34,7 @@
 | [extension-compose-handoff](#extension-compose-handoff) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
 | [new-agent-pin-default-model](#new-agent-pin-default-model) | `P2` | `sync-fix` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
 | [reply-language-translate-button](#reply-language-translate-button) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `gap` |
+| [main-accept-all-verifications](#main-accept-all-verifications) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
 
 ## Item profiles
 
@@ -342,3 +343,23 @@
 6. **Evidence**:
    - Issues: [#21695](https://github.com/nwverse/persona/issues/21695), [#21713](https://github.com/nwverse/persona/issues/21713)
    - Paths: `server/internal/textlang/textlang.go`, `server/internal/node/text_lang.go`, `web/src/lib/reply-translation.ts`, `apple/Persona/Views/Chat/ReplyUsage.swift`, `spec/fixtures/reply-language/cases.json`
+
+### main-accept-all-verifications
+
+**Title:** Accept all for verification-only tasks in the main conversation · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Show "Accept all N" beside All in the main conversation's verification tray when two or more tasks wait only on the owner's optional check (`user_check`).
+   - Confirm once with the count, then call `POST /api/v1/todos/accept-verifications` with the rounds the tray showed and report accepted and left-over items.
+2. **Impact**: Owners with many finished tasks to verify must press Accept on each one; clients without the button keep that one-by-one flow.
+3. **Rollout**: No setting. The hub refuses other conversations and re-checks every item, so a client only offers the button; older hubs without the route answer 404 and the single Accept still works.
+4. **Client status**:
+   - **Server** (`shipped`): `POST /api/v1/todos/accept-verifications` accepts only plain verification rounds in the main conversation and reports each item.
+   - **Web** (`shipped`): Accept all button in the main conversation's To verify tray.
+   - **iOS** (`gap`): Implementation drafted for the Needs You tray in a separate PR; it still needs an Xcode build and simulator screenshots.
+   - **Android** (`gap`): Tray has no Accept all; owners verify one by one.
+   - **Harmony** (`gap`): Tray has no Accept all; owners verify one by one.
+5. **Exit bar**: iOS, Android and HarmonyOS offer Accept all in the main conversation's verification tray against the same hub route.
+6. **Evidence**:
+   - Issues: [#21863](https://github.com/nwverse/persona/issues/21863)
+   - Paths: `server/internal/assistant/todo_accept_verifications.go`, `web/src/lib/accept-verifications.ts`, `web/src/views/assistant/AssistantTrayContents.tsx`, `docs/assistant/todos.md`

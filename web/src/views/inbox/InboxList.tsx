@@ -1268,7 +1268,7 @@ const AgentRow = memo(function AgentRow({ ix, off = false }: { ix: Interaction; 
   return (
     // an item row's treatment (R1, 2026-12): on the list, the hairline under it, its mark as small as an avatar there
     <a href={href(to)} onClick={(e) => onLinkClick(e, to)} inert={off} className={cx(ROW, "flex gap-2.5 px-2.5 pt-1.5 pb-2 transition-[background-color,opacity] duration-150", off ? "opacity-45" : "hover:bg-hover")}>
-      <span className="mt-px flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-field text-attention">
+      <span className="mt-px flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-field text-status-needs-ink">
         {glyph === "list" || glyph === "terminal" ? <Icon name={glyph} size={14} stroke={2} /> : <Glyph name={glyph} size={14} stroke={2} />}
       </span>
       <span className="min-w-0 flex-1">
@@ -1281,13 +1281,13 @@ const AgentRow = memo(function AgentRow({ ix, off = false }: { ix: Interaction; 
           <>
             <span className="mt-0.5 block truncate text-tree-row text-ink">{ask}</span>
             <span className="mt-px block truncate text-submeta">
-              <span className="font-medium text-attention">{interactionTitle(ix)}</span>
+              <span className="font-medium text-status-needs-ink">{interactionTitle(ix)}</span>
               <span className="text-ink-3"> · {where}</span>
             </span>
           </>
         ) : (
           <>
-            <span className="mt-0.5 block truncate text-tree-row font-medium text-attention">{interactionTitle(ix)}</span>
+            <span className="mt-0.5 block truncate text-tree-row font-medium text-status-needs-ink">{interactionTitle(ix)}</span>
             <span className="mt-px block truncate text-submeta text-ink-3">{where}</span>
           </>
         )}

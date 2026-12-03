@@ -41,6 +41,6 @@ it("shows an unread completion beside a real decision using the hub's count", as
 
   const decisionCue = host.querySelector(`[data-todo="${decision.id}"] [data-testid="todo-slim-cue"]`)!;
   expect(decisionCue.textContent).toBe(t("todos.owner_why_owner_decides"));
-  expect(decisionCue.classList.contains("text-attention")).toBe(true);
+  expect(decisionCue.classList.contains("text-status-needs-ink")).toBe(true);
   expect(host.querySelector('[data-testid="todos-header-attention"]')?.getAttribute("data-count")).toBe("2");
 });

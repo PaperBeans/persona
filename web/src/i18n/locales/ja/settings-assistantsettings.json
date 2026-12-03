@@ -203,7 +203,7 @@
   "auto_supervision_mode_off": "オフ",
   "auto_supervision_mode_unconfirmed": "自動の進捗確認メッセージの設定を確認できませんでした。再読み込みして再試行してください。",
   "delivery_gate": "PR/Issue 完了ゲート",
-  "delivery_gate_hint": "既定：PR マージと関連 Issue クローズまで保留。「リリース確認」は Hub 反映も必須、「オフ」は完了条件のみ。",
+  "delivery_gate_hint": "既定：PR マージと関連 Issue クローズまで待機。「リリース確認」は Hub 反映も必須、「オフ」は完了条件のみ。",
   "delivery_gate_off": "オフ（完了条件のみ）",
   "delivery_gate_merged": "PR マージ＋Issue クローズ（既定）",
   "delivery_gate_live": "リリースして確認",

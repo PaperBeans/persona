@@ -15,6 +15,7 @@ var todoRoutes = []string{
 	"GET /api/v1/todos/revision",                           // the pushed read's cheap validator (todo_revision.go, #13804)
 	"POST /api/v1/todos/reorganize",                        // batch reorganization without interrupting running Agents (todo_reorganize.go, #14704)
 	"POST /api/v1/todos/decisions/batch",                   // batch decision submission for Decision Queue (todo_decisions_batch.go, #15698)
+	"POST /api/v1/todos/accept-verifications",              // Accept all in the main conversation's To verify tray (todo_accept_verifications.go, #21863)
 	"GET /api/v1/todos/decisions/groups",                   // same-cause pending decision grouping under todos_v2 (todo_decisions_batch.go, #16433)
 	"POST /api/v1/todos/{id}/blockers",                     // add a prerequisite under todos_v2
 	"POST /api/v1/todos/{id}/blockers/{blockerId}/satisfy", // confirm a manual wait under todos_v2

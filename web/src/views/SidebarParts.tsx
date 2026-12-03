@@ -110,6 +110,11 @@ export function pageLabel(p: NavPage): string {
   return p.badge === undefined ? p.label : `${p.label} ${p.badgeLabel ?? p.badge}`;
 }
 
+/** A folded More entry names its pages and, when a badge is present, what its number counts. */
+export function morePagesLabel(more: NavPage[]): string {
+  return [t("sidebar.more_pages_count", { count: more.length }), ...more.filter((p) => p.badge !== undefined).map(pageLabel)].join(t("sidebar.list_separator"));
+}
+
 /** The sidebar's pages ("Overview" … "Settings", the extensions' pages) and the connection, shared by the sidebar and its rail. */
 export function useNavPages() {
   const phase = connPhase(useStore((s) => s.conn), useStore((s) => s.link));
@@ -158,7 +163,7 @@ export function useNavPages() {
     tasks: tasksKernelOn && { k: "tasks", to: { name: "tasks" }, icon: "target", label: t("sidebar.nav_tasks") },
     routines: { k: "routines", to: { name: "routines" }, icon: "clock", label: t("sidebar.nav_routines"), short: t("sidebar.nav_routines_short") },
     kb: { k: "kb", to: { name: "kb" }, icon: "book", label: t("sidebar.nav_kb"), short: t("sidebar.nav_kb_short") },
-    machines: { k: "machines", to: { name: "machines" }, icon: "machine", label: t("sidebar.nav_machines"), short: t("sidebar.nav_machines_short"), hint: total ? `${online}/${total}` : undefined },
+    machines: { k: "machines", to: { name: "machines" }, icon: "machine", label: t("sidebar.nav_machines"), short: t("sidebar.nav_machines_short"), hint: total ? `${online}/${total}` : undefined, title: total ? t("sidebar.computers_online", { online, total, count: total }) : undefined },
     terminal: false, // History belongs to Agents, not the general Pages grid (#10240).
     settings: { k: "settings", to: { name: "settings" }, icon: "gear", label: t("sidebar.nav_settings") },
   };
@@ -171,7 +176,8 @@ export function useNavPages() {
     ...(k === "settings"
       ? extensionPages.map((u) => {
           const key = extensionNavKey(u.extension, u.id);
-          return tint({ k: key, to: pageRoute(u.extension, u.id), icon: navIcon(u.icon), ...(u.nav_icon_url ? { navIconUrl: u.nav_icon_url, manager: shown } : {}), label: u.title, badge: u.badge?.text || undefined, badgeTone: BADGE_TONE[toneOf(u.badge?.tone)], title: u.extension_name ? `${u.title} · ${u.extension_name}` : u.title, group: u.group }, colorOf(u.icon_color));
+          const extensionTitle = u.extension_name ? `${u.title} · ${u.extension_name}` : u.title;
+          return tint({ k: key, to: pageRoute(u.extension, u.id), icon: navIcon(u.icon), ...(u.nav_icon_url ? { navIconUrl: u.nav_icon_url, manager: shown } : {}), label: u.title, badge: u.badge?.text || undefined, badgeTone: BADGE_TONE[toneOf(u.badge?.tone)], badgeLabel: u.badge?.text, title: u.badge?.text ? `${extensionTitle} · ${u.badge.text}` : extensionTitle, group: u.group }, colorOf(u.icon_color));
         })
       : []),
     ...(page[k] ? [tint(page[k], k === "terminal" || k === "starred" ? undefined : BUILTIN_PAGE_COLORS[k])] : []),
@@ -288,7 +294,7 @@ export function useRowMenuSource(s: Session) {
  *  (a row's ⋯ anchors it on the box holding the row and the ⋯, as in RowMenuFn). */
 export type NodeMenuFn = (node: MenuNode, at: MenuAt, header?: string, toggle?: boolean) => void;
 
-export const BADGE_CLASS = { attention: "bg-field text-attention", red: "bg-red-tint text-red", orange: "bg-orange-tint text-orange", green: "bg-green-tint text-green", accent: "bg-accent-tint text-accent-ink" } as const;
+export const BADGE_CLASS = { attention: "bg-field text-status-needs-ink", neutral: "bg-field text-ink-2", red: "bg-red-tint text-red", orange: "bg-orange-tint text-orange", green: "bg-green-tint text-green", accent: "bg-accent-tint text-accent-ink" } as const;
 
 /** The badge of a folded page, as a dot on its icon. */
-export const DOT_CLASS = { attention: "bg-attention", red: "bg-red", orange: "bg-orange", green: "bg-green", accent: "bg-accent" } as const;
+export const DOT_CLASS = { attention: "bg-status-needs", neutral: "bg-ink-3", red: "bg-red", orange: "bg-orange", green: "bg-green", accent: "bg-accent" } as const;

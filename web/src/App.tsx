@@ -21,6 +21,7 @@ import { paneRoute, resolveTab, tabOfSessionLink, tabPagePane } from "./lib/herd
 import { askTeamWorker, isWorker } from "./lib/team";
 import { foldsUnderMachine } from "./lib/child-sessions";
 import { foldsUnder, isSide, sideFoldOn } from "./lib/side-fold";
+import { isAside } from "./lib/conversation-origins";
 import { askSide } from "./lib/side-panel";
 import { resolveSessionLink, sessionLinkRoute, type SessionLink } from "./lib/session-link";
 import { engineSwitchHome } from "./lib/engine-switch";
@@ -383,6 +384,13 @@ function pageTarget(s: State, route: Route): PageTarget | undefined {
   // Cold start with the Health module off: a full-UUID link settles "exact" below and would mount the writer chat
   // before the row that proves it a stored Health conversation arrives. Wait for the rows first (#13403).
   if (!row && !s.loaded && healthModuleOff(true)) return go("");
+  // a Persona conversation's side chat (lib/side-chat.ts): the conversation it was asked from, the side in its Side
+  // sessions panel (landed at a message link's message), as an Agent's side session opens (sideTarget)
+  const asideParent = row && isAside(row) && !route.standalone ? row.folded_under || row.origin_ref : undefined;
+  if (row && asideParent && asideParent !== row.session_id) {
+    const parentRow = rows.find((r) => r.session_id === asideParent);
+    return { ...go(routePath(conversationRoute(route.mid, asideParent, s.sessions, s.assistant, parentRow))), sid: undefined, parent: asideParent, side: row.session_id };
+  }
   // a Persona conversation's `/s/…` link (a push, a copied address): its own page, which draws its plan cards, questions
   // and tasks; the agent chat here shows none of them. A stored Health conversation whose module is off keeps this
   // move for a message link too: the read-only archive opens at that message, never the writer chat.

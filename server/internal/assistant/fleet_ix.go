@@ -2013,10 +2013,24 @@ func (s *Service) takePending(expected *pending) *pending {
 	return p
 }
 
-func (s *Service) finishPending(expected *pending) {
-	if p := s.takePending(expected); p != nil {
-		s.finished(p)
+func (s *Service) finishLogicalInteractionRoute(id string) {
+	if id == "" {
+		return
 	}
+	if routes, ok := s.store().(logicalInteractionStore); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = routes.FinishConversationInteraction(ctx, id)
+		cancel()
+	}
+}
+
+func (s *Service) finishPending(expected *pending) {
+	p := s.takePending(expected)
+	if p == nil {
+		return
+	}
+	s.finishLogicalInteractionRoute(p.ix.ID)
+	s.finished(p)
 }
 
 // finishInteraction is for lifecycle callers that genuinely have only an ID.
@@ -2048,16 +2062,7 @@ func (s *Service) finishInteraction(id string) {
 // call stays outside fleet.mu; a same-ID replacement admitted meanwhile is not
 // removed or announced as ended by the older card's expiry.
 func (s *Service) finishExpiredPending(expected *pending) {
-	p := s.takePending(expected)
-	if p == nil {
-		return
-	}
-	if routes, ok := s.store().(logicalInteractionStore); ok {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		_ = routes.FinishConversationInteraction(ctx, p.ix.ID)
-		cancel()
-	}
-	s.finished(p)
+	s.finishPending(expected)
 }
 
 // finished tells everyone an interaction, already out of the pending set, is over.
@@ -2879,6 +2884,9 @@ func (s *Service) restoreStoredInteractions(ctx context.Context, st staleInterac
 	}
 	for _, ix := range cancelled {
 		s.finishExpiredDurableIfPresent(ctx, ix)
+		if !s.logicalInteractionStillPending(ix.ID, nil) {
+			s.finishLogicalInteractionRoute(ix.ID)
+		}
 		s.tellResolved(assistantwire.FleetResolved{ID: assistantwire.FleetResolvedID(ix.ID), CreatedAt: ix.CreatedAt})
 	}
 	if recStore, ok := s.store().(interactionRecorder); ok && len(cancelled) > 0 {

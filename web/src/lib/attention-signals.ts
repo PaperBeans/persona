@@ -34,7 +34,7 @@ function load(src: string): Promise<HTMLImageElement> {
   return p;
 }
 
-/** The icon with the "Needs you" badge at its top right: a red disc (the sidebar's --status-needs) with the count. */
+/** The icon with the "Needs you" badge at its top right: a blue disc from --status-needs with the count. */
 async function badged(src: string, text: string): Promise<string> {
   const key = `${src}|${text}`;
   const hit = drawn.get(key);

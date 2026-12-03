@@ -65,5 +65,6 @@
   "relay_why_done": "\n（Persona 已经替你授权了，但没能告诉它：点「已授权，继续」）",
   "conversation_invalid": "此会话已失效：压缩上下文属于另一个账号。请换新会话接着做。",
   "conversation_reply": "对话里在等你回复",
+  "conversation_reply_from": "来自「{source}」",
   "conversation_reply_question": "对话里在等你回复：\n{question}"
 }

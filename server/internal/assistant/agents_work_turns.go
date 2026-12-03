@@ -120,6 +120,10 @@ func (s *Service) workStartedObserved(ctx context.Context, machine, sid string, 
 	s.work.mu.Lock()
 	s.work.init()
 	s.work.started[k] = now
+	if newTurn {
+		delete(s.work.formalAsk, k)
+		delete(s.work.formalAsk, [2]string{"", sid})
+	}
 	delete(s.work.viewed, k)
 	s.work.generation[k]++
 	e, ok := s.work.entries[k]

@@ -48,10 +48,23 @@ describe("agentCommands on a runtime's session", () => {
     expect(list(runtime())).toEqual(["继续", "/model"]);
     expect(list(runtime({ capabilities: { send: true, model: false } }))).toEqual(["继续"]);
   });
-  it("keeps /context to Claude Code's terminal and /compact to terminal agents", () => {
+  it("keeps /context to Claude Code's terminal and /compact to terminal agents and writable Antigravity companions", () => {
     expect(list(session({}))).toEqual(["继续", "/compact", "/context", "/model"]);
     expect(list(session({ agent: "codex" }))).toEqual(["继续", "/compact"]);
+    expect(list(session({ agent: "agy" }))).toEqual(["继续", "/compact"]);
     expect(list(session({ assistant: true }))).toEqual(["继续"]);
+
+    // Antigravity CLI companion runtime supports /compact natively; Desktop, external-host, read-only and other runtimes do not.
+    const agyCompanion = (o: Partial<Session> = {}) =>
+      session({ source_kind: "runtime", source_instance_id: "agy", pane_id: undefined, agent: "agy", capabilities: { send: true, model: true }, ...o });
+    expect(list(agyCompanion())).toEqual(["继续", "/compact", "/model"]);
+    expect(list(agyCompanion({ source_instance_id: "agy-work" }))).toEqual(["继续", "/compact", "/model"]);
+    expect(list(agyCompanion({ capabilities: { send: false, model: false } }))).toEqual(["继续"]);
+    expect(list(agyCompanion({ host: "paseo" }))).toEqual(["继续", "/model"]);
+    expect(list(agyCompanion({ host: "orca" }))).toEqual(["继续", "/model"]);
+    expect(list(agyCompanion({ host: "botmux" }))).toEqual(["继续", "/model"]);
+    expect(list(agyCompanion({ agent: "antigravity-desktop", source_instance_id: "antigravity-desktop" }))).toEqual(["继续", "/model"]);
+    expect(list(session({ source_kind: "runtime", pane_id: undefined, agent: "codex", capabilities: { send: true, model: true } }))).toEqual(["继续", "/model"]);
   });
 });
 

@@ -95,6 +95,9 @@ func (s *Service) tool(ctx context.Context, call ToolCall) proto.ToolResult {
 	if res, refused := s.inboxModelRefusal(ctx, call.MachineID, call.SessionID, "", call.Name); refused {
 		return res
 	}
+	if res, refused := s.asideModelRefusal(ctx, call.MachineID, call.SessionID, "", call.Name, true); refused {
+		return res // a side chat reads only (aside_policy.go)
+	}
 	args := call.Arguments
 	if len(args) == 0 {
 		args = json.RawMessage(`{}`)
@@ -1800,7 +1803,7 @@ func (s *Service) ask(ctx context.Context, ix proto.Interaction) (proto.Resoluti
 	s.questions.m[ix.ID] = q
 	s.questions.mu.Unlock()
 	if ix.ToolName == "ask_user" && ix.Kind == proto.IxQuestion {
-		s.clearConversationReply(ctx, ix.MachineID, ix.SessionID)
+		s.noteFormalAsk(ctx, ix.MachineID, ix.SessionID)
 	}
 	s.publish(context.WithoutCancel(ctx))
 	defer func() {

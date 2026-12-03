@@ -1,0 +1,248 @@
+/* Personal To-dos lazy-loaded module styles (#19908).
+ * Imported only inside the lazy personal-todos chunk so FIRST_SCREEN_BUDGET is untouched.
+ * Uses only Persona design-system tokens and zero hardcoded px font sizes. */
+
+@keyframes personal-todo-drawer-in {
+  0% {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.personal-todo-drawer {
+  position: fixed;
+  inset-block: 0;
+  right: 0;
+  z-index: 30;
+  display: flex;
+  width: 100%;
+  max-width: 100%;
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: var(--shadow-overlay);
+  animation: personal-todo-drawer-in 210ms var(--ease-out-strong) both;
+}
+
+@media (min-width: 640px) {
+  .personal-todo-drawer {
+    width: 430px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .personal-todo-drawer {
+    position: relative;
+    z-index: 10;
+    flex-shrink: 0;
+    box-shadow: none;
+  }
+}
+
+@media (min-width: 1280px) {
+  .personal-todo-drawer {
+    width: 460px;
+  }
+}
+
+.personal-todo-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: rgb(0 0 0 / 0.2);
+  backdrop-filter: blur(1px);
+  animation: fade-in 150ms ease-out both;
+}
+
+.dark .personal-todo-backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+
+@media (min-width: 1024px) {
+  .personal-todo-backdrop {
+    display: none;
+  }
+}
+
+.personal-todo-drawer-header {
+  display: flex;
+  min-height: 3.25rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border-bottom: 1px solid var(--line);
+  padding: 0.5rem 1rem;
+}
+
+.personal-todo-row-selected {
+  background: color-mix(in srgb, var(--hover) 72%, transparent);
+}
+
+.personal-todo-row-idle:hover {
+  background: color-mix(in srgb, var(--hover) 45%, transparent);
+}
+
+.personal-todo-step-row:hover {
+  background: color-mix(in srgb, var(--hover) 60%, transparent);
+}
+
+.personal-todo-step-check {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.personal-todo-chip-cap {
+  max-width: 12rem;
+}
+
+.personal-todo-section-cap {
+  max-width: 9rem;
+}
+
+.personal-todo-handoff-composer {
+  background: color-mix(in srgb, var(--inset) 65%, transparent);
+}
+
+.personal-todo-handoff-composer:focus-within {
+  border-color: var(--accent);
+  background: var(--surface);
+}
+
+.personal-todo-handoff-field {
+  max-height: 6.75rem;
+}
+
+.personal-todo-handoff-toasts {
+  z-index: 60;
+}
+
+.personal-todo-title-input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  border-bottom: 1px solid transparent;
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-card-title);
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  field-sizing: content;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.personal-todo-title-input:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.personal-todo-title-input:focus {
+  background: transparent;
+  border-bottom-color: var(--accent);
+  border-radius: 0;
+}
+
+.personal-todo-title-input:disabled {
+  opacity: 0.72;
+  cursor: default;
+}
+
+.personal-todo-notes-box {
+  border-radius: var(--radius-control);
+  background: var(--inset);
+  padding: 10px 12px;
+  box-shadow: var(--shadow-hairline);
+  transition: box-shadow 140ms ease, background-color 140ms ease;
+}
+
+.personal-todo-notes-box:hover {
+  background: var(--hover);
+}
+
+.personal-todo-notes-box:focus-within {
+  background: var(--surface);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 36%, transparent);
+}
+
+.personal-todo-notes-textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 4.5rem;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-meta);
+  line-height: 1.6;
+  outline: none;
+  resize: none;
+  field-sizing: content;
+}
+
+.personal-todo-notes-textarea::placeholder {
+  color: var(--ink-3);
+}
+
+.personal-todo-phase-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+  background: var(--ink-3);
+}
+
+.personal-todo-phase-dot[data-tone="attention"] {
+  background: var(--attention);
+}
+
+.personal-todo-phase-dot[data-tone="orange"] {
+  background: var(--orange);
+}
+
+.personal-todo-phase-dot[data-tone="green"] {
+  background: var(--green);
+}
+
+.personal-todo-phase-dot[data-tone="ai"] {
+  background: var(--ai);
+}
+
+.personal-todo-phase-label {
+  color: var(--ink-3);
+}
+
+.personal-todo-phase-label[data-tone="attention"] {
+  color: var(--attention);
+}
+
+.personal-todo-phase-label[data-tone="orange"] {
+  color: var(--orange);
+}
+
+.personal-todo-phase-label[data-tone="green"] {
+  color: var(--green);
+}
+
+.personal-todo-phase-label[data-tone="ai"] {
+  color: var(--ai);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .personal-todo-drawer,
+  .personal-todo-backdrop {
+    animation: none;
+  }
+
+  .personal-todo-title-input,
+  .personal-todo-notes-box {
+    transition: none;
+  }
+}

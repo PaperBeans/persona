@@ -435,10 +435,10 @@ export function TodoDetail({
   const toneClass = {
     red: "bg-red-tint text-red",
     green: "bg-green-tint text-green",
-    amber: status === "needs_you" ? "bg-field text-attention" : "bg-orange-tint text-orange",
+    amber: status === "needs_you" ? "bg-field text-status-needs-ink" : "bg-orange-tint text-orange",
     idle: "bg-hover text-ink-2",
     off: "bg-hover text-ink-3",
-    attention: "bg-field text-attention",
+    attention: "bg-field text-status-needs-ink",
   }[look.tone];
 
   const shown = projectedStatus ?? shownStatus(todo, status);
@@ -447,10 +447,10 @@ export function TodoDetail({
   const stateText = {
     red: "text-red",
     green: "text-green",
-    amber: status === "needs_you" ? "text-attention" : "text-orange",
+    amber: status === "needs_you" ? "text-status-needs-ink" : "text-orange",
     idle: "text-ink-2",
     off: "text-ink-3",
-    attention: "text-attention",
+    attention: "text-status-needs-ink",
   }[look.tone];
   const dotState =
     shown === "needs_you" || shown === "interrupted"
@@ -555,7 +555,7 @@ export function TodoDetail({
             <span className="text-ink-3">{t("todos.child_summary_working", { count: todo.child_summary.working })}</span>
           )}
           {todo.child_summary.needs_you > 0 && (
-            <span className="font-medium text-attention">{t("todos.goal_blocked", { count: todo.child_summary.needs_you })}</span>
+            <span className="font-medium text-status-needs-ink">{t("todos.goal_blocked", { count: todo.child_summary.needs_you })}</span>
           )}
         </span>,
       );
@@ -1282,7 +1282,7 @@ export function TodoDetail({
                       ) : now || (st === "needs_you" && askText(ix)) ? (
                         <div className="mt-1 line-clamp-2 text-[12.5px] text-ink-2">
                           {st === "needs_you" && (
-                            <span className="font-medium text-attention">{t("todos.kicker_line", { kicker })}</span>
+                            <span className="font-medium text-status-needs-ink">{t("todos.kicker_line", { kicker })}</span>
                           )}
                           {(st === "needs_you" && askText(ix)) || (now && (now.kind === "words" ? plainMarkdown(now.text) : now.text))}
                         </div>

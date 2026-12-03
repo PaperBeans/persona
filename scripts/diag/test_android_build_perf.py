@@ -164,6 +164,7 @@ class AndroidBuildPerfTest(unittest.TestCase):
 
     def test_failed_or_incomplete_round_preserves_complete_sample(self):
         for failure, expected in (
+                ("launch status", "adb shell am start did not complete"),
                 ("reset", "adb shell dumpsys failed (exit 1)"),
                 ("swipe", "adb shell input failed (exit 1)"),
                 ("read", "adb shell dumpsys failed (exit 1)"),
@@ -180,6 +181,10 @@ class AndroidBuildPerfTest(unittest.TestCase):
                     stage, stdout = None, ""
                     if args == ["wm", "size"]:
                         stdout = "Physical size: 1080x2400"
+                    elif args[:3] == ["am", "start", "-W"]:
+                        stdout = "Status: timeout\n" if reads and failure == "launch status" else "Status: ok\n"
+                    elif reads and failure == "launch status" and args[0] in ("dumpsys", "input"):
+                        self.fail("frame collection started after an unsuccessful launch")
                     elif args[:2] == ["dumpsys", "gfxinfo"] and args[-1] == "reset":
                         stage = "reset"
                     elif args[:2] == ["input", "swipe"]:
@@ -191,7 +196,7 @@ class AndroidBuildPerfTest(unittest.TestCase):
                             raise subprocess.CalledProcessError(1, command)
                         return subprocess.CompletedProcess(command, 1, "")
                     reads += stage == "read"
-                    return subprocess.CompletedProcess(command, 0, stdout)
+                    return subprocess.CompletedProcess(command, 0, stdout if kwargs.get("stdout") == subprocess.PIPE else None)
 
                 argv = ["android_build_perf", "synthetic", str(out), "debug=test.app"]
                 with (patch.object(sys, "argv", argv), patch.dict(os.environ, {"CHAT": "", "ONLY": "agents"}),

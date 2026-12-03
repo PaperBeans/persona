@@ -759,6 +759,66 @@ describe("TasksBasicPage", () => {
     expect(host.querySelector('[data-testid="tasks-list-empty"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="tasks-loading-more"]')).toBeNull();
   });
+
+  it("creates tasks via inline top quick-add on Enter, refreshes list, keeps focus, and exposes View details toast action (P4-14d)", async () => {
+    let createdCount = 0;
+    const createdTitles: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/v1/tasks" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body)) as { title: string };
+          createdCount++;
+          createdTitles.push(body.title);
+          return json({
+            task: {
+              id: `todo_quick_${createdCount}`,
+              manager: "assistant",
+              title: body.title,
+              notes: "",
+              created_at: "2026-12-01T12:00:00Z",
+              updated_at: "2026-12-01T12:00:00Z",
+              quiet: false,
+            },
+          });
+        }
+        return json({
+          tasks: createdTitles.map((title, idx) => ({
+            id: `todo_quick_${idx + 1}`,
+            manager: "assistant",
+            title,
+            phase: "idle",
+            updated_at: "2026-12-01T12:00:00Z",
+          })),
+          counts: { open: createdTitles.length, closed: 0, needs_you: 0 },
+        });
+      }),
+    );
+
+    act(() => root.render(<TasksBasicPage />));
+    await flush();
+
+    const quickInput = host.querySelector<HTMLInputElement>('[data-testid="tasks-quick-add-input"]')!;
+    expect(quickInput).not.toBeNull();
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+
+    act(() => {
+      quickInput.focus();
+      setter.call(quickInput, "Capture quick task");
+      quickInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      quickInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    await flush();
+
+    expect(createdTitles).toEqual(["Capture quick task"]);
+    expect(quickInput.value).toBe("");
+    expect(host.textContent).toContain("Capture quick task");
+    // Does not force navigation away from the list so rapid capture stays uninterrupted.
+    expect(location.pathname).toBe("/tasks");
+  });
 });
 
 describe("TaskDetailView independent (manager, id) cold read and 5 closed loops", () => {
@@ -963,7 +1023,7 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
     act(() => retryBtn.click());
     await flush();
     expect(host.querySelector('[data-testid="task-detail-view"]')).not.toBeNull();
-    expect(host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${t("tasks-core.title_label")}"]`)?.value).toBe("Recovered after retry");
+    expect(host.querySelector('[data-testid="task-title-display"]')?.textContent).toBe("Recovered after retry");
 
     // 2. Plain 404 WITHOUT task_not_found code is NOT treated as deleted.
     vi.stubGlobal("fetch", vi.fn(() => json({ error: "proxy not found" }, 404)));
@@ -1293,5 +1353,132 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
     });
     await flush();
     expect(host.querySelector('[data-testid="task-detail-manager"]')?.textContent).toContain("Asuna");
+  });
+
+  it("supports reading-first click-to-edit and blur/shortcut auto-save for title and notes with no-op guard, Esc revert, and error preservation (P4-14d)", async () => {
+    let failNextPatch = false;
+    const patches: Record<string, unknown>[] = [];
+    let currentTitle = "Initial task title";
+    let currentNotes = "Original context notes";
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (url.endsWith("/timeline")) return json({ id: "todo_inline_edit", manager: "team-mgr", events: [] });
+        if (method === "PATCH" && url === "/api/v1/tasks/todo_inline_edit") {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { title?: string; notes?: string };
+          patches.push(body);
+          if (failNextPatch) {
+            failNextPatch = false;
+            return json({ error: "write rejected" }, 500);
+          }
+          if (body.title !== undefined) currentTitle = body.title;
+          if (body.notes !== undefined) currentNotes = body.notes;
+          return json({
+            task: {
+              id: "todo_inline_edit",
+              manager: "team-mgr",
+              title: currentTitle,
+              notes: currentNotes,
+              created_at: "2026-12-01T08:00:00Z",
+              updated_at: "2026-12-01T11:00:00Z",
+              quiet: false,
+            },
+          });
+        }
+        return json(
+          makeRichDetail({
+            id: "todo_inline_edit",
+            title: currentTitle,
+            notes: currentNotes,
+            images: [],
+            ask: null,
+            start_error: "",
+          }),
+        );
+      }),
+    );
+
+    act(() => root.render(<TaskDetailView taskId="todo_inline_edit" manager="team-mgr" />));
+    await flush();
+
+    // 1. Reading state by default: no open title/notes textareas, no sticky Save button.
+    expect(host.querySelector('[data-testid="task-title-display"]')?.textContent).toBe("Initial task title");
+    expect(host.querySelector('[data-testid="task-title-input"]')).toBeNull();
+    expect(host.querySelector('[data-testid="task-notes-display"]')?.textContent).toContain("Original context notes");
+    expect(host.querySelector('[data-testid="task-notes-input"]')).toBeNull();
+    expect(host.querySelector('[data-testid="task-save-meta"]')).toBeNull();
+
+    const setTextarea = (el: HTMLTextAreaElement, val: string) => {
+      const desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!;
+      desc.set!.call(el, val);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+
+    // 2. Click title -> unchanged blur sends ZERO PATCH requests.
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="task-title-display"]')!.click());
+    await flush();
+    const titleInput0 = host.querySelector<HTMLTextAreaElement>('[data-testid="task-title-input"]')!;
+    expect(titleInput0).not.toBeNull();
+    act(() => {
+      titleInput0.focus();
+      titleInput0.blur();
+    });
+    await flush();
+    expect(patches).toHaveLength(0);
+    expect(host.querySelector('[data-testid="task-title-input"]')).toBeNull();
+
+    // 3. Click title -> type draft -> Escape cancels & restores without PATCH.
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="task-title-display"]')!.click());
+    await flush();
+    const titleInput1 = host.querySelector<HTMLTextAreaElement>('[data-testid="task-title-input"]')!;
+    act(() => setTextarea(titleInput1, "Discarded draft"));
+    act(() => titleInput1.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    await flush();
+    expect(patches).toHaveLength(0);
+    expect(host.querySelector('[data-testid="task-title-display"]')?.textContent).toBe("Initial task title");
+
+    // 4. Click title -> edit -> blur saves via editTask PATCH.
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="task-title-display"]')!.click());
+    await flush();
+    const titleInput2 = host.querySelector<HTMLTextAreaElement>('[data-testid="task-title-input"]')!;
+    act(() => {
+      titleInput2.focus();
+      setTextarea(titleInput2, "Refined task title");
+    });
+    act(() => titleInput2.blur());
+    await flush();
+    expect(patches).toEqual([{ title: "Refined task title" }]);
+    expect(host.querySelector('[data-testid="task-title-display"]')?.textContent).toBe("Refined task title");
+
+    // 5. Click notes -> edit -> Cmd/Ctrl+Enter saves via editTask PATCH.
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="task-notes-display"]')!.click());
+    await flush();
+    const notesInput1 = host.querySelector<HTMLTextAreaElement>('[data-testid="task-notes-input"]')!;
+    act(() => setTextarea(notesInput1, "Updated notes line"));
+    act(() =>
+      notesInput1.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }),
+      ),
+    );
+    await flush();
+    expect(patches).toEqual([{ title: "Refined task title" }, { notes: "Updated notes line" }]);
+    expect(host.querySelector('[data-testid="task-notes-display"]')?.textContent).toContain("Updated notes line");
+
+    // 6. Save failure preserves user's input in edit mode and surfaces inline error.
+    failNextPatch = true;
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="task-notes-display"]')!.click());
+    await flush();
+    const notesInput2 = host.querySelector<HTMLTextAreaElement>('[data-testid="task-notes-input"]')!;
+    act(() => {
+      notesInput2.focus();
+      setTextarea(notesInput2, "Draft kept on failure");
+    });
+    act(() => notesInput2.blur());
+    await flush();
+    expect(host.querySelector<HTMLTextAreaElement>('[data-testid="task-notes-input"]')?.value).toBe("Draft kept on failure");
+    expect(host.querySelector('[data-testid="task-notes-error"]')).not.toBeNull();
   });
 });

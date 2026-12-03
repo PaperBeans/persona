@@ -44,9 +44,9 @@ describe("supervision", () => {
     const parked = { reason: "设计组要先定图标", until: "2026-11-14T09:00:00Z", waiting_on: "someone_else" as const, count: 1 };
     const todo = { ...base, supervision: sup({ state: "parked", parked }) };
     expect(reviewState(todo)).toBe("parked");
-    expect(reviewBadge(todo)).toEqual({ label: "已搁置", tone: "muted" });
-    expect(parkedLine(todo)).toMatch(/^搁置至 .*2026.* · 设计组要先定图标$/);
-    expect(reviewVerdictLabel("parked")).toBe("已搁置");
+    expect(reviewBadge(todo)).toEqual({ label: "等待中", tone: "muted" });
+    expect(parkedLine(todo)).toMatch(/^等待至 .*2026.* · 设计组要先定图标$/);
+    expect(reviewVerdictLabel("parked")).toBe("等待中");
     // closed, or without what it waits for (its agent works again): not parked
     expect(reviewState({ ...todo, done_at: "2026-11-12T09:00:00Z" })).toBe("");
     expect(parkedLine({ ...todo, done_at: "2026-11-12T09:00:00Z" })).toBeUndefined();
@@ -54,7 +54,7 @@ describe("supervision", () => {
     expect(parkedLine({ ...base, supervision: sup({}) })).toBeUndefined();
     expect(parkedLine(undefined)).toBeUndefined();
     // a time that cannot be read: the reason alone
-    expect(parkedLine({ ...base, supervision: sup({ state: "parked", parked: { ...parked, until: "" } }) })).toBe("已搁置 · 设计组要先定图标");
+    expect(parkedLine({ ...base, supervision: sup({ state: "parked", parked: { ...parked, until: "" } }) })).toBe("等待中 · 设计组要先定图标");
   });
 
   it("says the agent's latest report in a line", () => {

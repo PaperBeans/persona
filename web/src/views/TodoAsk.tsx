@@ -46,7 +46,7 @@ export interface TodoAskPanelProps extends TodoAskControls {
   hideBriefingMark?: boolean;
 }
 
-const TONE: Record<ReturnType<typeof askTone>, string> = { attention: "text-attention", red: "text-red", green: "text-green" };
+const TONE: Record<ReturnType<typeof askTone>, string> = { attention: "text-status-needs-ink", red: "text-red", green: "text-green" };
 const ICON: Record<ReturnType<typeof askTone>, IconName> = { attention: "hand", red: "info", green: "check" };
 
 /** The button's word: short on a row or a card, the whole action on the to-do's page. */
@@ -204,7 +204,7 @@ export function TodoAskPanel({ todo, todosV2, hideBriefingMark, ...controls }: T
         aria-label={stateName("needs_you")}
         data-testid="todo-ask-panel"
         data-ask="decide"
-        className="mt-4 min-w-0 rounded-control bg-inset p-3.5 shadow-hairline ring-1 ring-attention/40"
+        className="mt-4 min-w-0 rounded-control bg-inset p-3.5 shadow-hairline ring-1 ring-status-needs/40"
       >
         <div className="flex items-center gap-2">
           <Icon name={ICON.attention} size={13} stroke={2.2} className={TONE.attention} />
@@ -249,7 +249,7 @@ function AskPanel({ todo, ask, onOpenConversation, ...controls }: TodoAskPanelPr
       aria-label={stateName("needs_you")}
       data-testid="todo-ask-panel"
       data-ask={ask.outcome || "deployed"}
-      className={cx("mt-4 min-w-0 rounded-control bg-inset p-3.5 shadow-hairline", decide && "ring-1 ring-attention/40")}
+      className={cx("mt-4 min-w-0 rounded-control bg-inset p-3.5 shadow-hairline", decide && "ring-1 ring-status-needs/40")}
     >
       <div className="flex items-center gap-2">
         <Icon name={ICON[tone]} size={13} stroke={2.2} className={TONE[tone]} />

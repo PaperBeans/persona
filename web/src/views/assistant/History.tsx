@@ -25,7 +25,7 @@ import { Icon } from "../../ui/icons";
 import { arrange, conversationTitle, filterConversations, inUseTags, mergeConversations, normalizeTags, splitTitle, withTag, TAG_MAX_LENGTH, TAGS_MAX, type Conversation } from "./conversations";
 import { Empty, inputClass, SectionTitle } from "./parts";
 import { Chip } from "../inbox/InboxParts";
-import { autoConversations, autoOrigin, matchesOrigin, originLabel, parseOriginFilter, type OriginFilter } from "../../lib/conversation-origins";
+import { autoConversations, autoOrigin, isAside, matchesOrigin, originLabel, parseOriginFilter, type OriginFilter } from "../../lib/conversation-origins";
 import { backgroundSupervisorTitle, isBackgroundSupervisor } from "../../lib/background-supervisor";
 import { t } from "../../i18n";
 import { ASSISTANT_SEARCH_FEATURE, markParts, mergeSearch, useAssistantSearch, type AssistantSearchHit } from "../../lib/assistant-search";
@@ -140,7 +140,7 @@ export function History({ origin, onToggleSidebar }: { origin?: string; onToggle
 
   const all = useMemo(
     () =>
-      mergeConversations(fetched ?? [], assistant?.conversations ?? [], live, manager).filter(availableConversation).map((s) => {
+      mergeConversations(fetched ?? [], assistant?.conversations ?? [], live, manager).filter((s) => availableConversation(s) && !isAside(s)).map((s) => {
         const title = titles[s.session_id];
         const archived = marked[s.session_id];
         const tags = tagEdits[s.session_id];

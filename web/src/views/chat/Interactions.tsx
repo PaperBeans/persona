@@ -48,6 +48,7 @@ import { reportBoundary } from "../../lib/error-reports";
 import { isChunkError } from "../PageBoundary";
 import { useChatCardTapGuard, useChatTapGuardView } from "./card-tap-guard";
 import { decisionKey } from "../../lib/decision-pager";
+import { isConversationReplyCard } from "../../lib/decision-details";
 import { ApprovalHostChat } from "./chat-context";
 import { DecisionCardContext } from "./decision-card";
 import { underCard } from "./under-card";
@@ -185,7 +186,7 @@ export function Card({ title, titleContent, kicker, onDismiss, skip, busy, child
       <div className="px-3.5 pt-3 pb-2.5">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className={cx("mb-0.5 flex items-center gap-1.5 text-[11px] font-medium", looking ? "text-ink-3" : "text-attention")}>
+            <div className={cx("mb-0.5 flex items-center gap-1.5 text-[11px] font-medium", looking ? "text-ink-3" : "text-status-needs-ink")}>
               <StatusMark state={looking ? "working" : "needs_you"} size="sm" label={false} />
               {kicker}
               {marks}
@@ -398,6 +399,15 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
     return () => window.removeEventListener("keydown", onKey);
   }, [q, busy, canApprove, localOnly, keys.root.ref]);
 
+  const fallbackSourceRoute = useStore((s) => {
+    if (decision || !isConversationReplyCard(ix) || !ix.session_id) return undefined;
+    const row = getSession(ix.machine_id, ix.session_id);
+    if (row?.deleted) return undefined;
+    const route = conversationRoute(ix.machine_id, ix.session_id, s.sessions, s.assistant, row);
+    if (route.name === "session") return { ...route, view: "chat" } as const;
+    return route.name === "persona" && s.assistant?.machine_id !== ix.machine_id ? { ...route, mid: ix.machine_id } : route;
+  });
+  const fallbackSourceHref = fallbackSourceRoute && href(fallbackSourceRoute);
   if (!q) return null;
   const looking = isDelegating(ix);
   const picks = recommendedLabels(qs, ix.delegate?.recommend);
@@ -513,6 +523,13 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
         </>
       }
     >
+      {fallbackSourceRoute && fallbackSourceHref && (
+        <div className="mb-2 flex items-center gap-3 text-label text-ink-2" data-conversation-reply-source>
+          <a href={fallbackSourceHref} onClick={(e) => onLinkClick(e, fallbackSourceRoute)} className="touch-hit hover:text-ink">
+            {t("chat-interactions.decision_view_source")}
+          </a>
+        </div>
+      )}
       {looking && (
         <div data-delegating className="mb-2 flex items-start gap-2 rounded-control bg-inset px-2.5 py-2 text-[12px] leading-snug shadow-hairline">
           <Icon name="eye" size={13} stroke={2.2} className="mt-px shrink-0 text-ink-3" />
@@ -753,7 +770,17 @@ const FROM_MAX = 48;
 /** "From subagent · <type>" for a subagent's card, its type on one line and cut to FROM_MAX; for a child session's card
  *  on its parent's page (#5120, `folded_under`), the child's title the same way, "From worker · <title>" for a lead's
  *  worker's (#5180, `folded_as`) and "From side session · <title>" for a side session's (#7944); empty otherwise. */
-export function permissionFrom(ix: Pick<Interaction, "agent_id" | "agent_type" | "folded_under" | "folded_as" | "session_title">): string {
+export function permissionFrom(ix: Pick<Interaction, "agent_id" | "agent_type" | "folded_under" | "folded_as" | "session_title"> & Partial<Pick<Interaction, "kind" | "tool_name" | "tool_use_id" | "folded_side" | "questions">>): string {
+  if (ix.kind && isConversationReplyCard({
+    kind: ix.kind,
+    tool_name: ix.tool_name,
+    tool_use_id: ix.tool_use_id,
+    folded_as: ix.folded_as,
+    folded_side: ix.folded_side,
+    questions: ix.questions,
+  })) {
+    return "";
+  }
   const oneLine = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
   const name = ix.folded_under ? oneLine(ix.session_title) || t("chat-subagentcard.untitled_task") : ix.agent_id?.trim() ? oneLine(ix.agent_type) : "";
   if (!name || (!ix.folded_under && name.toLowerCase() === "main")) return "";
@@ -1420,7 +1447,7 @@ function FoldRow({ label, detail, onClick }: { label: string; detail: string; on
       className="flex h-11 shrink-0 items-center gap-2 rounded-card bg-surface px-3.5 text-left shadow-card transition-colors hover:bg-hover"
       style={{ animation: `fade-up 250ms ${EASE} both` }}
     >
-      <span className="size-1.5 shrink-0 rounded-full bg-attention" />
+      <span className="size-1.5 shrink-0 rounded-full bg-status-needs" />
       <span className="shrink-0 text-[13px] font-medium whitespace-nowrap text-ink">{label}</span>
       <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-3">{detail}</span>
       <Icon name="chevronRight" size={14} stroke={2.2} className="shrink-0 text-ink-3" />
@@ -1447,7 +1474,7 @@ function NextWaitingRow({ mid, sid }: { mid: string; sid: string }) {
       className="flex h-11 shrink-0 items-center gap-2 rounded-card bg-surface px-3.5 shadow-card transition-colors hover:bg-hover"
       style={{ animation: `fade-up 250ms ${EASE} both` }}
     >
-      <span className="size-1.5 shrink-0 rounded-full bg-attention" />
+      <span className="size-1.5 shrink-0 rounded-full bg-status-needs" />
       <span className="shrink-0 text-[13px] font-medium whitespace-nowrap text-ink">{t("chat-interactions.next_waiting", { count })}</span>
       <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-3">{t("chat-interactions.next_waiting_detail", { title, ask })}</span>
       <Icon name="chevronRight" size={14} stroke={2.2} className="shrink-0 text-ink-3" />

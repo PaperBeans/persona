@@ -127,7 +127,7 @@ describe("its words and color", () => {
     };
     for (const [r, word] of Object.entries(words) as [LegacyWaitReason, string][]) {
       expect(todoLook({} as Todo, "waiting", r).label, r).toBe(word);
-      expect(tone(r), r).toBe(r === "owner" ? "text-attention" : "text-ink-3");
+      expect(tone(r), r).toBe(r === "owner" ? "text-status-needs-ink" : "text-ink-3");
       expect(waitTone(r), r).toBe(r === "owner" ? "attention" : "idle");
     }
   });
@@ -148,10 +148,10 @@ describe("its words and color", () => {
   });
 
   it("the tray's status column says the same, Waiting on you in attention", () => {
-    expect([agentRowLabel("waiting", "owner"), agentRowTone("waiting", "owner")]).toEqual(["等你", "text-attention"]);
+    expect([agentRowLabel("waiting", "owner"), agentRowTone("waiting", "owner")]).toEqual(["等你", "text-status-needs-ink"]);
     expect([agentRowLabel("waiting", "delivery"), agentRowTone("waiting", "delivery")]).toEqual(["等合入 / 部署", "text-ink-2"]);
     expect([agentRowLabel("waiting"), agentRowTone("waiting")]).toEqual(["暂停中（不需要你）", "text-ink-2"]);
-    expect(agentRowTone("needs_you")).toBe("text-attention");
+    expect(agentRowTone("needs_you")).toBe("text-status-needs-ink");
   });
 });
 

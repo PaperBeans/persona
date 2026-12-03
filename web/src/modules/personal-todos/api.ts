@@ -1,13 +1,43 @@
 // API client and pure helpers for the Personal To-dos module (/api/v1/modules/personal-todos/*).
 // Kept inside src/modules/personal-todos so zero bytes load on the first screen when the module is off.
 import { api, enc } from "../../lib/api";
-import { BASE } from "../../lib/base";
+import { contextBody } from "../../lib/context-body";
+import { uuid } from "../../lib/format";
+import type { InboxHandoffOffers } from "../../lib/inbox-offers-wire";
+import type { ContextRef } from "../../lib/links";
 import { currentHeaders, shownManager } from "../../lib/manager-choice";
 import { parse, type Route } from "../../lib/router";
+import { parseCoreTaskPhase } from "../../lib/task-core-wire";
+import { addDays, dayKey, startOfDay, startOfWeek, weekStartDay } from "../../lib/todo-calendar";
 
 const PREFIX = "/modules/personal-todos";
 
 export type PersonalTodoPriority = "" | "high" | "low";
+
+export interface PersonalTodoStep {
+  id: string;
+  title: string;
+  done: boolean;
+}
+
+export type PersonalTodoHandoffKind = "main" | "conversation" | "agent";
+
+export interface PersonalTodoSessionRef {
+  machine_id: string;
+  session_id: string;
+}
+
+export interface PersonalTodoHandoff extends PersonalTodoSessionRef {
+  kind: PersonalTodoHandoffKind;
+  title?: string;
+  at: string;
+}
+
+export interface PersonalTodoLinkedTask {
+  id: string;
+  title: string;
+  phase: string;
+}
 
 export interface PersonalTodo {
   id: string;
@@ -24,6 +54,10 @@ export interface PersonalTodo {
   someday_until?: string | null;
   restored_at?: string | null;
   schedule_only?: boolean;
+  section?: string;
+  checklist?: PersonalTodoStep[];
+  handoffs?: PersonalTodoHandoff[];
+  linked_tasks?: PersonalTodoLinkedTask[];
 }
 
 export interface PersonalTodoPlanInput {
@@ -31,6 +65,8 @@ export interface PersonalTodoPlanInput {
   due_date?: string | null;
   remind_at?: string | null;
   priority?: string;
+  section?: string;
+  checklist?: PersonalTodoStep[];
 }
 
 export interface CreatePersonalTodoInput extends PersonalTodoPlanInput {
@@ -44,8 +80,22 @@ export interface EditPersonalTodoInput extends PersonalTodoPlanInput {
   done?: boolean;
 }
 
-export interface PersonalTodoDelegation {
-  task_id: string;
+export interface PersonalTodoHandoffOffers extends InboxHandoffOffers {
+  main: PersonalTodoSessionRef | null;
+}
+
+export interface PersonalTodoHandoffRequest {
+  text?: string;
+  client_id?: string;
+  session?: PersonalTodoSessionRef;
+  kind?: PersonalTodoHandoffKind;
+  title?: string;
+}
+
+export interface PersonalTodoHandoffResult {
+  item: PersonalTodo;
+  session: PersonalTodoSessionRef;
+  reused: boolean;
 }
 
 export interface PersonalCalendarEntry {
@@ -78,6 +128,9 @@ export interface ReminderImportResult {
   unchanged: number;
   skipped: number;
 }
+
+export const PERSONAL_TODO_CHECKLIST_MAX = 50;
+export const PERSONAL_TODO_SECTION_MAX = 64;
 
 export async function listPersonalTodos(signal?: AbortSignal): Promise<PersonalTodo[]> {
   const res = await api<{ items?: PersonalTodo[] }>(`${PREFIX}/items`, { headers: currentHeaders(), signal });
@@ -139,10 +192,51 @@ export async function restorePersonalTodo(id: string): Promise<PersonalTodo> {
   return res.item;
 }
 
-export async function delegatePersonalTodo(id: string): Promise<PersonalTodoDelegation> {
-  return api<PersonalTodoDelegation>(`${PREFIX}/items/${enc(id)}/delegate`, {
+export async function getPersonalTodoHandoffOffers(
+  id: string,
+  allConversations = false,
+  signal?: AbortSignal,
+): Promise<PersonalTodoHandoffOffers> {
+  const query = allConversations ? "?handoff_conversations=all" : "";
+  return api<PersonalTodoHandoffOffers>(`${PREFIX}/items/${enc(id)}/handoff${query}`, {
+    headers: currentHeaders(),
+    signal,
+  });
+}
+
+export async function handoffPersonalTodoToMain(
+  id: string,
+  text: string,
+  clientId: string,
+): Promise<PersonalTodoHandoffResult> {
+  const payload: PersonalTodoHandoffRequest = {
+    text,
+    client_id: clientId,
+  };
+  return api<PersonalTodoHandoffResult>(`${PREFIX}/items/${enc(id)}/handoff`, {
     method: "POST",
     headers: currentHeaders(),
+    json: payload,
+  });
+}
+
+export async function recordPersonalTodoHandoff(
+  id: string,
+  session: PersonalTodoSessionRef,
+  kind: "conversation" | "agent",
+  title: string,
+  clientId: string,
+): Promise<PersonalTodoHandoffResult> {
+  const payload: PersonalTodoHandoffRequest = {
+    session: { machine_id: session.machine_id, session_id: session.session_id },
+    kind,
+    title,
+    client_id: clientId,
+  };
+  return api<PersonalTodoHandoffResult>(`${PREFIX}/items/${enc(id)}/handoff`, {
+    method: "POST",
+    headers: currentHeaders(),
+    json: payload,
   });
 }
 
@@ -203,45 +297,127 @@ export function isItemOverdue(item: Pick<PersonalTodo, "done_at" | "due_at" | "d
   return false;
 }
 
-/** Resolve the route to a delegated Core Task: prefers /tasks/:id once the router supports it, otherwise falls back cleanly to /todos/:id. */
+export type QuickDuePreset = "today" | "tomorrow" | "next_week";
+
+/** Civil-date choices for the quick date capsules: today, tomorrow, and the first day of next week. */
+export function quickDueChoices(now = Date.now(), first = weekStartDay()): Record<QuickDuePreset, string> {
+  const today = startOfDay(now);
+  return {
+    today: dayKey(today),
+    tomorrow: dayKey(addDays(today, 1)),
+    next_week: dayKey(addDays(startOfWeek(now, first), 7)),
+  };
+}
+
+/** Which quick-due capsule an item currently matches, "other" for any custom/timed schedule, or null if undated. */
+export function matchQuickDuePreset(
+  item: Pick<PersonalTodo, "due_at" | "due_date">,
+  now = Date.now(),
+  first = weekStartDay(),
+): QuickDuePreset | "other" | null {
+  if (item.due_at) return "other";
+  if (!item.due_date) return null;
+  const choices = quickDueChoices(now, first);
+  if (item.due_date === choices.today) return "today";
+  if (item.due_date === choices.tomorrow) return "tomorrow";
+  if (item.due_date === choices.next_week) return "next_week";
+  return "other";
+}
+
+export function checklistProgress(checklist?: PersonalTodoStep[] | null): { done: number; total: number } | null {
+  if (!Array.isArray(checklist) || checklist.length === 0) return null;
+  let done = 0;
+  for (const step of checklist) {
+    if (step.done) done++;
+  }
+  return { done, total: checklist.length };
+}
+
+export function createChecklistStepId(): string {
+  return `step_${uuid().replace(/-/g, "").slice(0, 12)}`;
+}
+
+/** Deduplicated sorted section names across the user's personal to-dos, for quick reuse in the drawer. */
+export function collectSections(items: readonly Pick<PersonalTodo, "section">[]): string[] {
+  const set = new Set<string>();
+  for (const item of items) {
+    const s = item.section?.trim();
+    if (s) set.add(s);
+  }
+  return [...set].sort((a, b) => a.localeCompare(b));
+}
+
+export type LinkedTaskTone = "attention" | "orange" | "green" | "ai" | "muted";
+
+export function linkedTaskPhaseTone(phase: string): LinkedTaskTone {
+  const parsed = parseCoreTaskPhase(phase);
+  switch (parsed) {
+    case "needs_you":
+      return "attention";
+    case "working":
+    case "waiting":
+      return "orange";
+    case "pending_review":
+      return "ai";
+    case "done":
+      return "green";
+    default:
+      return "muted";
+  }
+}
+
+export function linkedTaskPhaseKey(phase: string): string {
+  const parsed = parseCoreTaskPhase(phase);
+  if (typeof parsed === "string") return `personal-todos.task_phase_${parsed}`;
+  return "personal-todos.task_phase_unknown";
+}
+
+function escAttr(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/** Builds a structured `<persona-context>` reference for handing a personal to-do to a conversation or Agent. */
+export function personalTodoHandoffContext(item: PersonalTodo): ContextRef {
+  const open = (item.checklist ?? []).filter((s) => !s.done);
+  const completed = (item.checklist ?? []).filter((s) => s.done);
+  const details = JSON.stringify(
+    {
+      personal_todo_id: item.id,
+      title: item.title,
+      section: item.section ?? "",
+      due_at: item.due_at ?? "",
+      due_date: item.due_date ?? "",
+      notes: item.notes ?? "",
+      open_checklist: open,
+      completed_checklist: completed,
+    },
+    null,
+    2,
+  );
+  return {
+    id: `personal-todo:${item.id}`,
+    kind: "context",
+    title: item.title.replace(/\s+/g, " ").trim().slice(0, 80),
+    url: "",
+    text: details,
+  };
+}
+
+/** Formats a personal to-do and ask into a user message carrying `<persona-context>` for non-Main destinations. */
+export function personalTodoHandoffMessage(item: PersonalTodo, ask: string): string {
+  const ref = personalTodoHandoffContext(item);
+  const block = `<persona-context kind="${ref.kind}" title="${escAttr(ref.title)}" url="${escAttr(ref.url)}">\n${contextBody(ref.text)}\n</persona-context>`;
+  const trimmed = ask.trim();
+  return trimmed ? `${block}\n\n${trimmed}` : block;
+}
+
+/** Resolve the route to a linked Core Task: prefers /tasks/:id once the router supports it, otherwise falls back cleanly to /todos/:id. */
 export function delegatedTaskRoute(taskId: string, manager?: string): Route {
   const m = manager || shownManager() || undefined;
   const query = m ? `?manager=${encodeURIComponent(m)}` : "";
   const coreRoute = parse(`/tasks/${encodeURIComponent(taskId)}`, query);
   if (coreRoute.name !== "not-found") return coreRoute;
   return { name: "todos", id: taskId, ...(m ? { manager: m } : {}) };
-}
-
-// ---- local cache of item_id -> delegated task_id per manager ----
-
-function delegationKey(manager: string): string {
-  return `persona${BASE}:personal-todos:delegations:${manager || "default"}`;
-}
-
-export function readDelegations(manager: string): Record<string, string> {
-  try {
-    const raw = localStorage.getItem(delegationKey(manager));
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(parsed)) {
-      if (typeof v === "string" && v.trim()) out[k] = v;
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-export function saveDelegation(manager: string, itemId: string, taskId: string): Record<string, string> {
-  const next = { ...readDelegations(manager), [itemId]: taskId };
-  try {
-    localStorage.setItem(delegationKey(manager), JSON.stringify(next));
-  } catch {
-    // storage unavailable; caller still keeps the link in memory
-  }
-  return next;
 }
 
 /** Parse either Apple Reminders JSON (`{ items: [...] }` or `[...]`) or newline-separated quick titles into valid batch items. */

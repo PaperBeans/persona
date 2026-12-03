@@ -8,18 +8,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { TaskDetailSlotProps } from "../../core/module-host";
 import {
+  createTask,
   getCachedTaskDetail,
   getCachedTaskList,
   isTerminalTaskPhase,
   parseCoreTaskPhase,
+  taskManagerID,
   taskPhaseTone,
   type TaskSummary,
 } from "../../features/tasks";
 import { formatDate, t } from "../../i18n";
-import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
+import { credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
 import { ago, safeWebURL } from "../../lib/format";
+import { composing } from "../../lib/send-history";
 import type { TodoBoardProjection } from "../../lib/todo-board-wire";
-import { cx } from "../../ui/atoms";
+import { cx, IconButton, Spinner, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import {
   useTaskDetailHeaderBridge,
@@ -33,6 +36,7 @@ import {
   getCachedWorkspaceSnapshot,
   isWorkspaceModuleUnavailableError,
   resolveTaskWorkspaceContext,
+  setWorkspaceTaskParent,
   type WorkspaceDirectionItem,
   type WorkspaceHierarchy,
   type WorkspaceRepositoryItem,
@@ -76,6 +80,10 @@ export function TaskWorkspaceDetailContext({
   const [hierarchy, setHierarchy] = useState<WorkspaceHierarchy | null>(null);
   const [moduleUnavailable, setModuleUnavailable] = useState(false);
   const [doneOverride, setDoneOverride] = useState<{ taskId: string; open: boolean } | null>(null);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [quickAddTitle, setQuickAddTitle] = useState("");
+  const [quickAddBusy, setQuickAddBusy] = useState(false);
+  const quickAddInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const ac = new AbortController();
@@ -85,6 +93,8 @@ export function TaskWorkspaceDetailContext({
     setRepositories(snap?.repositories ?? []);
     setHierarchy(null);
     setModuleUnavailable(false);
+    setQuickAddOpen(false);
+    setQuickAddTitle("");
 
     if (!snap?.board) {
       fetchWorkspaceBoard({ manager, signal: ac.signal, owner })
@@ -325,9 +335,90 @@ export function TaskWorkspaceDetailContext({
       deliveryLinks.length > 0,
   );
 
+  const openQuickAddSubtask = () => {
+    setQuickAddOpen(true);
+    setQuickAddTitle("");
+    requestAnimationFrame(() => quickAddInputRef.current?.focus());
+  };
+
+  const closeQuickAddSubtask = () => {
+    setQuickAddOpen(false);
+    setQuickAddTitle("");
+  };
+
+  const submitQuickAddSubtask = async () => {
+    const title = quickAddTitle.trim();
+    if (!title || quickAddBusy || !canWrite) return;
+    setQuickAddBusy(true);
+    try {
+      const created = await createTask({ title }, manager);
+      const childId = created.task.id;
+      const childMgr = created.task.manager || manager;
+
+      try {
+        await setWorkspaceTaskParent(childId, taskId, { manager: childMgr, owner });
+      } catch (err) {
+        toast(t("task-workspace.subtask_quick_link_failed", { error: errorText(err) }), "error");
+        onMutated();
+        return;
+      }
+
+      const newSummary: TaskSummary = {
+        id: childId,
+        manager: childMgr ? taskManagerID(childMgr) : detail.task.manager,
+        title: created.task.title || title,
+        phase: "idle",
+        updated_at: created.task.updated_at || new Date().toISOString(),
+      };
+
+      setHierarchy((prev) => {
+        const base: WorkspaceHierarchy = prev ?? {
+          task_id: taskId,
+          part_of: "",
+          children: [],
+          child_items: [],
+        };
+        const nextChildren = base.children.includes(childId)
+          ? base.children
+          : [...base.children, childId];
+        const existingItems = Array.isArray(base.child_items) ? base.child_items : undefined;
+        const nextChildItems = existingItems
+          ? existingItems.some((item) => item.id === childId)
+            ? existingItems
+            : [...existingItems, newSummary]
+          : undefined;
+        return {
+          ...base,
+          children: nextChildren,
+          ...(nextChildItems ? { child_items: nextChildItems } : {}),
+        };
+      });
+
+      setQuickAddTitle("");
+      toast(t("task-workspace.subtask_quick_created"), "ok");
+      onMutated();
+
+      // Re-fetch authoritative hierarchy in the background.
+      fetchWorkspaceHierarchy(taskId, { manager, owner })
+        .then((fresh) => {
+          if (credentialOwner() === owner) setHierarchy(fresh);
+        })
+        .catch(() => {});
+
+      requestAnimationFrame(() => quickAddInputRef.current?.focus());
+    } catch (err) {
+      toast(t("task-workspace.subtask_quick_create_failed", { error: errorText(err) }), "error");
+    } finally {
+      setQuickAddBusy(false);
+    }
+  };
+
   // Stay completely absent when this Manager does not serve task-workspace routes (404).
   if (moduleUnavailable && !hasContext) return null;
   if (!hasContext && !hierarchy && !board) return null;
+
+  const hasSubtasksSection =
+    totalChildren > 0 || (context?.childSummary && context.childSummary.total > 0) || (canWrite && !moduleUnavailable);
 
   const hasMetaStrip = Boolean(
     context?.projectLabel ||
@@ -426,55 +517,116 @@ export function TaskWorkspaceDetailContext({
         </div>
       )}
 
-      {/* Native Subtasks Hierarchy (active single-line rows + todos_v2 collapsed done bar) */}
-      {(totalChildren > 0 || (context?.childSummary && context.childSummary.total > 0)) && (
+      {/* Native Subtasks Hierarchy (active single-line rows + inline quick-add + todos_v2 collapsed done bar) */}
+      {hasSubtasksSection && (
         <section className="tasks-core-section flex flex-col gap-2" data-testid="tw-detail-children">
-          <div className="tasks-core-section-heading">
-            <span className="tabular-nums">
-              {t("task-workspace.detail_subtasks_heading", {
-                done: totalChildren > 0 ? doneChildren.length : (context?.childSummary?.done ?? 0),
-                total: totalChildren > 0 ? totalChildren : (context?.childSummary?.total ?? 0),
-              })}
-            </span>
-          </div>
+          {(totalChildren > 0 || (context?.childSummary && context.childSummary.total > 0)) && (
+            <div className="tasks-core-section-heading">
+              <span className="tabular-nums">
+                {t("task-workspace.detail_subtasks_heading", {
+                  done: totalChildren > 0 ? doneChildren.length : (context?.childSummary?.done ?? 0),
+                  total: totalChildren > 0 ? totalChildren : (context?.childSummary?.total ?? 0),
+                })}
+              </span>
+            </div>
+          )}
 
-          {totalChildren > 0 && (
-            <div className="flex flex-col gap-1.5">
-              {openChildren.length > 0 && (
-                <div className="flex flex-col gap-1.5" data-testid="tw-detail-children-open-list">
-                  {openChildren.map(renderSubtaskRow)}
-                </div>
-              )}
+          <div className="flex flex-col gap-1.5">
+            {openChildren.length > 0 && (
+              <div className="flex flex-col gap-1.5" data-testid="tw-detail-children-open-list">
+                {openChildren.map(renderSubtaskRow)}
+              </div>
+            )}
 
-              {doneChildren.length > 0 && (
-                <div className={cx(openChildren.length > 0 && "pt-0.5")}>
-                  <button
-                    type="button"
-                    data-testid="tw-detail-children-done-toggle"
-                    aria-expanded={doneOpen}
-                    onClick={() => setDoneOverride({ taskId, open: !doneOpen })}
-                    className="tw-subtask-done-toggle"
-                  >
-                    <Icon
-                      name="chevron"
-                      size={10}
-                      stroke={2.4}
-                      className="shrink-0 opacity-60 transition-transform"
-                      style={{ transform: doneOpen ? "none" : "rotate(-90deg)" }}
-                    />
-                    <span className="truncate tabular-nums">
-                      {t("task-workspace.detail_subtasks_done_toggle", { count: doneChildren.length })}
-                    </span>
-                  </button>
-                  {doneOpen && (
-                    <div data-testid="tw-detail-children-done-list" className="mt-1.5 flex flex-col gap-1.5">
-                      {doneChildren.map(renderSubtaskRow)}
+            {canWrite && !moduleUnavailable && (
+              quickAddOpen ? (
+                <div className="tw-subtask-quick-box" data-testid="tw-subtask-quick-add-box">
+                  <Icon name="plus" size={13} stroke={2.1} className="shrink-0 text-ink-3" />
+                  <input
+                    ref={quickAddInputRef}
+                    type="text"
+                    value={quickAddTitle}
+                    disabled={quickAddBusy}
+                    data-testid="tw-subtask-quick-add-input"
+                    aria-label={t("task-workspace.subtask_quick_add")}
+                    placeholder={t("task-workspace.subtask_quick_add_placeholder")}
+                    onChange={(e) => setQuickAddTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (composing(e.nativeEvent)) return;
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void submitQuickAddSubtask();
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        closeQuickAddSubtask();
+                      }
+                    }}
+                    className="tw-subtask-quick-input"
+                  />
+                  {quickAddBusy ? (
+                    <Spinner size={12} />
+                  ) : (
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <IconButton
+                        icon="enter"
+                        size={24}
+                        iconSize={12}
+                        label={t("task-workspace.subtask_quick_add")}
+                        disabled={!quickAddTitle.trim()}
+                        onClick={() => void submitQuickAddSubtask()}
+                      />
+                      <IconButton
+                        icon="x"
+                        size={24}
+                        iconSize={12}
+                        label={t("task-workspace.cancel")}
+                        onClick={closeQuickAddSubtask}
+                      />
                     </div>
                   )}
                 </div>
-              )}
-            </div>
-          )}
+              ) : (
+                <button
+                  type="button"
+                  data-testid="tw-subtask-quick-add-trigger"
+                  onClick={openQuickAddSubtask}
+                  className="tw-subtask-quick-trigger"
+                >
+                  <Icon name="plus" size={13} stroke={2.1} className="shrink-0" />
+                  <span>{t("task-workspace.subtask_quick_add")}</span>
+                </button>
+              )
+            )}
+
+            {doneChildren.length > 0 && (
+              <div className={cx(openChildren.length > 0 && "pt-0.5")}>
+                <button
+                  type="button"
+                  data-testid="tw-detail-children-done-toggle"
+                  aria-expanded={doneOpen}
+                  onClick={() => setDoneOverride({ taskId, open: !doneOpen })}
+                  className="tw-subtask-done-toggle"
+                >
+                  <Icon
+                    name="chevron"
+                    size={10}
+                    stroke={2.4}
+                    className="shrink-0 opacity-60 transition-transform"
+                    style={{ transform: doneOpen ? "none" : "rotate(-90deg)" }}
+                  />
+                  <span className="truncate tabular-nums">
+                    {t("task-workspace.detail_subtasks_done_toggle", { count: doneChildren.length })}
+                  </span>
+                </button>
+                {doneOpen && (
+                  <div data-testid="tw-detail-children-done-list" className="mt-1.5 flex flex-col gap-1.5">
+                    {doneChildren.map(renderSubtaskRow)}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </section>
       )}
 

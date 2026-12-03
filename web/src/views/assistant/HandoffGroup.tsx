@@ -139,7 +139,7 @@ export function HandoffGroup({ handoffs, groupKey }: { handoffs: Handoff[]; grou
                   data-handoff-summary-state={seg.bucket}
                   className={cx(
                     "whitespace-nowrap",
-                    seg.tone === "danger" ? "font-medium text-red" : seg.tone === "attention" ? "font-medium text-attention" : "text-ink-2",
+                    seg.tone === "danger" ? "font-medium text-red" : seg.tone === "attention" ? "font-medium text-status-needs-ink" : "text-ink-2",
                   )}
                 >
                   {seg.label}

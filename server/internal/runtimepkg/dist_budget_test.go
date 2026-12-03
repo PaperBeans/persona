@@ -182,8 +182,9 @@ func TestDistBudget(t *testing.T) {
 	// Antigravity bounded sign-in grace replacement, auth-generation worker cutover, stale-process token reversion guard, and darwin active-file Keychain bypass add 2,501 B (382,450 B -> 384,951 B).
 	// Antigravity transcript admission, watched retention, and bounded single-flight reads add 1,644 B in map.js (384,948 B -> 386,592 B).
 	// The previous budget had 3 B of headroom, so increase it by 1,641 B.
-	// Preserving Antigravity history across equivalent live-to-exported handoffs and safe in-place GENERIC updates while emitting tip resets for all rewrites adds 1,710 B (386,592 B -> 388,302 B).
-	const budget = 388_302
+	// An explicit switch for the Antigravity Assistant Bash command gate in Full access adds 57 B in the merged
+	// build (388,364 B).
+	const budget = 388_364
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

@@ -22,7 +22,7 @@ mkdirSync(shots, { recursive: true });
 const watchdog = setTimeout(() => { console.error("TIMEOUT parked-task browser verification (180s)"); process.exit(124); }, 180_000);
 const sid = "parked-task-demo";
 const REASON = "The design team has to pick the icon set first";
-const group = { en: "Parked", "zh-Hans": "搁置", ja: "保留中" };
+const group = { en: "Waiting", "zh-Hans": "等待", ja: "待機中" };
 const all = { en: "All", "zh-Hans": "全部", ja: "すべて" };
 const readings = [];
 

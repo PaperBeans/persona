@@ -203,7 +203,7 @@
   "auto_supervision_mode_off": "关闭",
   "auto_supervision_mode_unconfirmed": "助手未能确认自动督办消息设置，请重新加载后再试。",
   "delivery_gate": "PR/Issue 交付关单门禁",
-  "delivery_gate_hint": "默认情况下，关联了 PR 或 Issue 的督办任务会在 PR 合入且关联 Issue 关闭后才允许验收关单（等待期间保持搁置）。选择「上线并验证」将额外要求确认运行中的 hub 已部署上线；选择「关闭」则仅按验收标准关单。",
+  "delivery_gate_hint": "默认情况下，关联了 PR 或 Issue 的督办任务会在 PR 合入且关联 Issue 关闭后才允许验收关单（等待期间保持等待状态）。选择「上线并验证」将额外要求确认运行中的 hub 已部署上线；选择「关闭」则仅按验收标准关单。",
   "delivery_gate_off": "关闭（仅按验收标准）",
   "delivery_gate_merged": "PR 已合入且 Issue 已关闭（默认）",
   "delivery_gate_live": "上线并验证",

@@ -1026,7 +1026,7 @@ const CodingAgentRow = memo(function CodingAgentRow({ s, selected, time, mutes, 
         <span className="mt-0.5 flex items-center gap-2">
           <span className="min-w-0 flex-1 truncate text-tree-row text-ink-2">
             {line?.lead && (
-              <span className={cx("mr-1 font-medium", line.tone === "reply" ? "text-green" : "text-attention")}>
+              <span className={cx("mr-1 font-medium", line.tone === "reply" ? "text-green" : "text-status-needs-ink")}>
                 {line.lead}
               </span>
             )}

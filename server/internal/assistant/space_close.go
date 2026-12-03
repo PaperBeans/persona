@@ -444,7 +444,7 @@ func (svc *Service) closeSpaceWorkspace(ctx context.Context, lang i18n.Lang, mac
 	}
 	if !res.Removed {
 		out.Reason = i18n.T(lang, "hub-space_close.workspace_failed")
-		out.Detail = res.State
+		out.Detail = string(res.State)
 		return out
 	}
 	out.Action = spaceCloseWorkspaceDone

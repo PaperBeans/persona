@@ -13,6 +13,42 @@ export function blockedDecisionSkip(ix: Interaction): "terminal" | "terminal_cha
 const isPersonaQuestion = (name: string | undefined): boolean => Boolean(name === "ask_user" || name?.endsWith("__ask_user"));
 const isQuestionTool = (name: string | undefined): boolean => isPersonaQuestion(name) || name === "AskUserQuestion" || name === "request_user_input";
 
+export function isConversationReplyCard(
+  ix: Pick<Interaction, "kind" | "tool_name" | "tool_use_id" | "folded_as" | "folded_side" | "questions">,
+): boolean {
+  return ix.kind === "question" &&
+    ix.tool_name === "persona_triage" &&
+    !ix.tool_use_id &&
+    !ix.folded_as &&
+    !ix.folded_side &&
+    Boolean(ix.questions?.length) &&
+    (ix.questions?.[0]?.options?.length ?? 0) === 0;
+}
+
+function normalizeProseSnippet(text: string): string {
+  return text.replace(/\*\*|__/g, "").replace(/\s+/g, " ").trim();
+}
+
+function conversationReplyExcerpt(question: string | undefined): string {
+  if (!question) return "";
+  const lines = question.split("\n").map((line) => line.trim()).filter(Boolean);
+  if (!lines.length) return "";
+  const body = lines.length > 1 && /[:：]$/.test(lines[0]) ? lines[1] : lines[0];
+  return normalizeProseSnippet(body.replace(/^(?:[-*+]\s+|\d+[.)]\s+|\d+、)/, "")).slice(0, 40);
+}
+
+function conversationReplySource(ix: Interaction, items: readonly Item[]): string | undefined {
+  const excerpt = conversationReplyExcerpt(ix.questions?.[0]?.question);
+  let fallback: string | undefined;
+  for (let i = items.length - 1; i >= Math.max(0, items.length - 400); i--) {
+    const item = items[i];
+    if (item.kind !== "text" || item.role !== "assistant" || !item.text?.trim()) continue;
+    fallback ??= item.id;
+    if (excerpt && normalizeProseSnippet(item.text).includes(excerpt)) return item.id;
+  }
+  return fallback;
+}
+
 function firstQuestion(input: unknown): unknown {
   if (typeof input !== "object" || input === null || !("questions" in input) || !Array.isArray(input.questions)) return undefined;
   const first: unknown = input.questions[0];
@@ -22,6 +58,7 @@ function firstQuestion(input: unknown): unknown {
 /** The message just before the asking tool in the same turn. A task's terminal card uses its latest question call. */
 export function decisionSource(ix: Interaction, items: readonly Item[], task: boolean): string | undefined {
   if (!task && ix.kind !== "question") return undefined;
+  if (isConversationReplyCard(ix)) return conversationReplySource(ix, items);
   const question = ix.questions?.[0]?.question;
   let call = items.length - 1;
   for (; call >= Math.max(0, items.length - 400); call--) {

@@ -14,7 +14,11 @@ import { openAsk, personalVerificationAsk, type Todo } from "../../lib/todos";
 import { latestReview, reviewState } from "../../lib/supervision";
 import { useCachedDirectionNames } from "../../lib/direction-names";
 import type { Interaction, Session } from "../../lib/types";
-import { Button, cx, IconButton, Loading } from "../../ui/atoms";
+import { Button, cx, IconButton, Loading, toast } from "../../ui/atoms";
+import { askConfirm } from "../../ui/confirm";
+import { ACCEPT_ALL_MIN, acceptAllItems, acceptVerifications } from "../../lib/accept-verifications";
+import { useShownManager } from "../../lib/manager-choice";
+import { errorText } from "../../lib/api";
 import { Icon } from "../../ui/icons";
 import { StatusMark } from "../../ui/StatusMark";
 import { cardLine } from "../chat/dock";
@@ -198,7 +202,7 @@ function NeedsYouRow({ item, conversation, group, open, onToggle, onOpenChat, ve
       className={cx("flex w-full min-w-0 items-center gap-2 rounded-control px-3 py-2 text-left text-sm hover:bg-hover", open ? "" : "bg-field")}
     >
       {label}
-      {!open && <span className={cx("max-w-[40%] shrink-0 truncate text-right text-xs", verify ? "text-ink-2" : "text-attention")}>{folded.kicker}</span>}
+      {!open && <span className={cx("max-w-[40%] shrink-0 truncate text-right text-xs", verify ? "text-ink-2" : "text-status-needs-ink")}>{folded.kicker}</span>}
       {chevron}
     </button>
   );
@@ -275,6 +279,43 @@ function OwnAskRow({ ix, onOpen }: { ix: Interaction; onOpen: () => void }) {
       </span>
       <span className="shrink-0 whitespace-nowrap text-xs text-ink-2">{interactionKicker(ix)}</span>
     </button>
+  );
+}
+
+/** Accept all beside All in the main conversation's To verify tray (#21863): shown only with ACCEPT_ALL_MIN or more
+ *  plain verifications, it asks once naming the count, then the hub accepts each one it still finds a plain
+ *  verification in the round shown. Decisions, questions and approvals are never among them; what the hub skips or
+ *  cannot take stays in the tray for one-by-one handling. */
+function AcceptAllButton({ conversation, rows }: { conversation: string; rows: readonly NeedsYouItem[] }) {
+  const manager = useShownManager();
+  const [busy, setBusy] = useState(false);
+  const items = useMemo(() => acceptAllItems(rows.flatMap((item) => item.kind === "task" ? [item] : [])), [rows]);
+  if (items.length < ACCEPT_ALL_MIN) return null;
+  const run = async () => {
+    if (busy) return;
+    const ok = await askConfirm({
+      title: t("assistant-tasks.accept_all_title", { count: items.length }),
+      message: t("assistant-tasks.accept_all_message"),
+      confirmLabel: t("assistant-tasks.accept_all_confirm"),
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const reply = await acceptVerifications(conversation, items, manager);
+      const done = reply.accepted + reply.handled;
+      const left = reply.skipped + reply.failed;
+      if (!left) toast(t("assistant-tasks.accept_all_done", { count: done }), "ok");
+      else toast(t("assistant-tasks.accept_all_partial", { count: done, left }), done ? "info" : "error");
+    } catch (e) {
+      toast(t("assistant-brief.accept_failed", { error: errorText(e) }), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Button testId="tray-accept-all" tone="primary" busy={busy} disabled={busy} onClick={() => void run()} className="shrink-0 whitespace-nowrap">
+      {t("assistant-tasks.accept_all", { count: items.length })}
+    </Button>
   );
 }
 
@@ -356,6 +397,7 @@ export function AssistantTrayContents({ tray, id, label, expanded, toggleExpande
       <div className={cx("flex shrink-0 items-center gap-2 bg-surface px-3 py-2 text-sm", tray === "running" && "@max-sm/running-tray:flex-wrap @max-sm/running-tray:gap-y-1")}>
         <h2 className={cx("min-w-0 flex-1 truncate font-semibold", tray === "running" && "@max-sm/running-tray:basis-full")}>{label}</h2>
         {tray === "running" && <RunningModeToggle mode={runningMode} onChange={changeRunningMode} />}
+        {directWaiting && (tray === "verify" || criterionReview && tray === "needs") && <AcceptAllButton conversation={conversation} rows={entries.verify} />}
         <Button onClick={openBoard}>{t("assistant-tasks.all")}</Button>
         <IconButton icon={expanded ? "collapse" : "expand"} label={t(expanded ? "assistant-tasks.tray_restore" : "assistant-tasks.tray_expand")} onClick={toggleExpanded} />
         <IconButton icon="x" label={t("ui-atoms.close")} onClick={close} />

@@ -525,7 +525,7 @@ export function TodoBoard({
                           </span>
                         )}
                         {row.childSummary.needs_you > 0 && (
-                          <span data-testid="board-child-summary-blocked" className="font-medium text-attention">
+                          <span data-testid="board-child-summary-blocked" className="font-medium text-status-needs-ink">
                             {t("todos.goal_blocked", { count: row.childSummary.needs_you })}
                           </span>
                         )}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // The manager's tables copy from a shared database into its own as they are: rows (a parent before what refers to
@@ -273,6 +274,138 @@ func TestHubTablesAreTheHubSets(t *testing.T) {
 	for _, tbl := range mine {
 		if !slices.Contains(ManagerTables(), tbl) {
 			t.Errorf("%s: in a manager-set database, not in ManagerTables", tbl)
+		}
+	}
+}
+
+// TestCopyTablesExemptsStatementTimeoutAndRestoresPoolDefault proves that both the source
+// COPY TO STDOUT transaction and the destination COPY FROM STDIN transaction are exempt from
+// the pool's default statement_timeout, and that pooled connections enforce their default
+// statement_timeout again once CopyTables returns.
+func TestCopyTablesExemptsStatementTimeoutAndRestoresPoolDefault(t *testing.T) {
+	ctx := t.Context()
+	srcURL := migratedDatabase(t, AllSets)
+	dstURL := migratedDatabase(t, ManagerSet)
+
+	from, err := Open(ctx, srcURL, AllSets,
+		WithMaxConns(1),
+		WithStatementTimeout(80*time.Millisecond),
+		WithSessionTimeouts(5*time.Second, 2*time.Second),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer from.Close()
+	to, err := Open(ctx, dstURL, ManagerSet,
+		WithMaxConns(1),
+		WithStatementTimeout(80*time.Millisecond),
+		WithSessionTimeouts(5*time.Second, 2*time.Second),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer to.Close()
+
+	if _, err := from.pool.Exec(ctx, `INSERT INTO todos (id, title) VALUES ('t1', 'copy-timeout-exempt')`); err != nil {
+		t.Fatal(err)
+	}
+	// Make COPY FROM STDIN on the destination take 200ms (> 80ms statement_timeout).
+	if _, err := to.pool.Exec(ctx, `
+		CREATE FUNCTION test_copy_slow_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			PERFORM pg_sleep(0.2);
+			RETURN NEW;
+		END;
+		$$;
+		CREATE TRIGGER test_copy_slow_insert_trg BEFORE INSERT ON todos
+			FOR EACH ROW EXECUTE FUNCTION test_copy_slow_insert();
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Hold an ACCESS EXCLUSIVE lock on todos in the source database so COPY TO STDOUT blocks
+	// past the 80ms statement_timeout before we release the lock.
+	blocker, err := pgx.Connect(ctx, srcURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Close(context.Background())
+	blockingTx, err := blocker.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blockingTx.Rollback(context.Background())
+	if _, err := blockingTx.Exec(ctx, `LOCK TABLE todos IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+
+	type copyResult struct {
+		rep CopyReport
+		err error
+	}
+	copyDone := make(chan copyResult, 1)
+	go func() {
+		rep, err := CopyTables(ctx, from, to, t.Logf)
+		copyDone <- copyResult{rep: rep, err: err}
+	}()
+
+	waitTick := time.NewTicker(5 * time.Millisecond)
+	defer waitTick.Stop()
+	waitLimit := time.NewTimer(3 * time.Second)
+	defer waitLimit.Stop()
+	observedWait := false
+	for !observedWait {
+		select {
+		case res := <-copyDone:
+			t.Fatalf("CopyTables ended before waiting on source table lock: rep=%+v err=%v", res.rep, res.err)
+		case <-waitTick.C:
+			var waiting int
+			if err := blockingTx.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+				WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+				t.Fatalf("poll source lock wait: %v", err)
+			}
+			if waiting > 0 {
+				observedWait = true
+			}
+		case <-waitLimit.C:
+			t.Fatal("timed out waiting for CopyTables source COPY TO STDOUT to block on todos lock")
+		}
+	}
+
+	// Keep the lock held past the 80ms pool statement_timeout, then release it.
+	time.Sleep(180 * time.Millisecond) // sleep-ok: hold source lock past 80ms pool statement_timeout
+	if err := blockingTx.Rollback(ctx); err != nil {
+		t.Fatalf("release source lock: %v", err)
+	}
+
+	res := <-copyDone
+	if res.err != nil {
+		t.Fatalf("CopyTables failed under 80ms pool statement_timeout: %v", res.err)
+	}
+	if res.rep.Rows["todos"] != 1 {
+		t.Fatalf("CopyTables rows[todos] = %d, want 1", res.rep.Rows["todos"])
+	}
+	if _, ok, err := to.MovedIn(ctx); err != nil || !ok {
+		t.Fatalf("destination MovedIn = (%v, %v), want (true, nil)", ok, err)
+	}
+
+	// Both MaxConns=1 pools must still enforce their 80ms statement_timeout after CopyTables returns.
+	for name, d := range map[string]*DB{"from": from, "to": to} {
+		var setting string
+		if err := d.QueryRow(ctx, `SHOW statement_timeout`).Scan(&setting); err != nil {
+			t.Fatalf("%s SHOW statement_timeout: %v", name, err)
+		}
+		if setting != "80ms" {
+			t.Fatalf("%s statement_timeout after CopyTables = %q, want %q", name, setting, "80ms")
+		}
+		var one int
+		err := d.QueryRow(ctx, `SELECT pg_sleep(0.25)`).Scan(&one)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "57014" {
+			t.Fatalf("%s post-copy pg_sleep error = %v, want SQLSTATE 57014", name, err)
+		}
+		if err := d.QueryRow(ctx, `SELECT 1`).Scan(&one); err != nil || one != 1 {
+			t.Fatalf("%s pool recovery after 57014: one=%d err=%v", name, one, err)
 		}
 	}
 }

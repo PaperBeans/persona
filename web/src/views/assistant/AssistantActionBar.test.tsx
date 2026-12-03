@@ -484,7 +484,7 @@ describe("Assistant Needs you / In progress trays", () => {
     expect(status().dataset.taskWait).toBe("external");
     expect(status().textContent).toBe(t("lib-state-labels.waits_external"));
     expect(status().className).toContain("text-ink-2");
-    expect(status().className).not.toContain("text-attention");
+    expect(status().className).not.toContain("text-status-needs-ink");
     act(() => upsertSession({ ...worker, work: { phase: "blocked", on: "agent", wait: "the other Agent's merge", line: "Wait for the other Agent" } }));
     expect(status().textContent).toBe(t("lib-state-labels.waits_prerequisite"));
   });
@@ -1567,7 +1567,7 @@ describe("Assistant Needs you / In progress trays", () => {
     try {
       expect(entries().map((button) => button.getAttribute("data-tray-entry"))).toEqual(["needs", "running"]);
       expect(entry("needs").textContent).toBe(`${label.needs}1`);
-      expect(entry("needs").querySelector("[aria-hidden]")?.classList).toContain("bg-attention");
+      expect(entry("needs").querySelector("[aria-hidden]")?.classList).toContain("bg-status-needs");
       // In progress counts what the To-dos page counts (#3331): the plan's tasks are no to-dos yet
       expect(entry("running").textContent).toBe(`${label.running}1`);
       act(() => entry("running").click());

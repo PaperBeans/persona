@@ -18,6 +18,7 @@ import { Icon } from "../../ui/icons";
 import type { MenuItem } from "../../ui/menu-model";
 import { SearchField } from "../../ui/SearchField";
 import { StatusMark } from "../../ui/StatusMark";
+import { scrollBehavior } from "../../ui/stream/motion";
 import {
   buildDirectionOptions,
   buildRepositoryOptions,
@@ -703,7 +704,7 @@ export function TaskWorkspaceBoard({
     setDoneOpen(true);
     setDoneDirectionFilter(dirKey);
     requestAnimationFrame(() => {
-      doneFoldRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+      doneFoldRef.current?.scrollIntoView?.({ behavior: scrollBehavior(), block: "nearest" });
     });
   }, []);
 
@@ -949,38 +950,42 @@ export function TaskWorkspaceBoard({
   ) : unavailable ? (
     detailPane
   ) : (
-    <TaskWorkspaceCanvas
-      manager={manager}
-      owner={owner}
-      canWrite={canWrite}
-      loading={isColdLoading}
-      board={canvasBoard}
-      activeTab={canvasTab}
-      onSelectTab={setCanvasTab}
-      directionFilter={activeDirectionId}
-      directionLabel={activeDirectionLabel}
-      onSelectDirection={(dirId) => openWorkspaceScope(dirId)}
-      scopedTaskIds={scopedTaskIds}
-      scopedConflicts={scopedConflicts}
-      conflictsLoading={conflictsLoading}
-      conflictsError={conflictsError}
-      pendingDecisionCount={pendingDecisionCount}
-      mergeTrainCount={liveMergeTrainCount}
-      refreshTick={refreshTick + localRefresh}
-      taskById={taskById}
-      hydratedTitles={hydratedTitles}
-      directionByTask={directionByTask}
-      directionOptions={directionOptions}
-      workspaceTaskOptions={workspaceTaskOptions}
-      resolveTitle={resolveBoardTaskTitle}
-      onSelectTask={onSelectTask}
-      onRefresh={handleRefresh}
-      onRefreshConflicts={() => setConflictsReload((n) => n + 1)}
-      onDecisionCountChange={setLiveDecisionCount}
-      onMergeTrainCountChange={setLiveMergeTrainCount}
-      onBack={narrow ? () => setNarrowCanvasOpen(false) : undefined}
-      onNewTask={canWrite ? onNewTask : undefined}
-    />
+    <WorkspaceScopeContext.Provider value={scopeContextValue}>
+      <TaskWorkspaceCanvas
+        manager={manager}
+        owner={owner}
+        canWrite={canWrite}
+        loading={isColdLoading}
+        board={canvasBoard}
+        activeTab={canvasTab}
+        onSelectTab={setCanvasTab}
+        directionFilter={activeDirectionId}
+        directionLabel={activeDirectionLabel}
+        onSelectDirection={(dirId) => openWorkspaceScope(dirId)}
+        scopedTaskIds={scopedTaskIds}
+        scopedConflicts={scopedConflicts}
+        conflictsLoading={conflictsLoading}
+        conflictsError={conflictsError}
+        pendingDecisionCount={pendingDecisionCount}
+        mergeTrainCount={liveMergeTrainCount}
+        refreshTick={refreshTick + localRefresh}
+        openTaskById={openTaskById}
+        taskById={taskById}
+        hydratedTitles={hydratedTitles}
+        directionByTask={directionByTask}
+        directionLabelById={directionLabelById}
+        directionOptions={directionOptions}
+        workspaceTaskOptions={workspaceTaskOptions}
+        resolveTitle={resolveBoardTaskTitle}
+        onSelectTask={onSelectTask}
+        onRefresh={handleRefresh}
+        onRefreshConflicts={() => setConflictsReload((n) => n + 1)}
+        onDecisionCountChange={setLiveDecisionCount}
+        onMergeTrainCountChange={setLiveMergeTrainCount}
+        onBack={narrow ? () => setNarrowCanvasOpen(false) : undefined}
+        onNewTask={canWrite ? onNewTask : undefined}
+      />
+    </WorkspaceScopeContext.Provider>
   );
 
   return (

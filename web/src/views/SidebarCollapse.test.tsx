@@ -18,7 +18,7 @@ import type { AssistantInfo, Session } from "../lib/types";
 import { eventChord, getBindings, matchShortcut } from "../lib/shortcuts";
 import { checkBinding } from "../lib/shortcut-catalog";
 import { useShortcuts } from "../lib/use-shortcuts";
-import { initI18n } from "../i18n";
+import { initI18n, t } from "../i18n";
 import { NavGrid, Sidebar, SidebarRail, useNavPages } from "./Sidebar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -521,7 +521,7 @@ describe("the main conversation: Persona chats' first row, pinned (the owner, 20
     // a row: its name, then its pending count, in its name too
     expect(mainRow().textContent).toBe("主对话2");
     expect(mainRow().getAttribute("data-main-waiting")).toBe("2");
-    expect(mainRow().getAttribute("aria-label")).toBe("主对话 2");
+    expect(mainRow().getAttribute("aria-label")).toBe(t("sidebar.main_waiting_badge_title", { count: 2 }));
     expect(mainRow().title).toContain("主对话");
     expect(host.querySelectorAll('a[aria-description="Persona 主对话"]')).toHaveLength(1);
     expect(host.querySelector('a[href="/persona/main"]')).toBeNull();

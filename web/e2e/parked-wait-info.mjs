@@ -168,7 +168,7 @@ try {
       const foregroundText = await foreground.innerText();
       assert.deepEqual({
         foregroundNextCheck: foregroundText.includes(nextCheckLabel),
-        foregroundParkedLine: foregroundText.includes({ en: "Parked until", "zh-Hans": "搁置到", ja: "まで保留" }[mode.lang]),
+        foregroundParkedLine: foregroundText.includes({ en: "Waiting until", "zh-Hans": "等待至", ja: "まで待機" }[mode.lang]),
         foregroundChips: await foreground.locator("[data-task-todo-state]").count(),
         idleNextCheck: (await idle.innerText()).includes(nextCheckLabel),
         idleChips: await idle.locator("[data-task-todo-state]").count(),

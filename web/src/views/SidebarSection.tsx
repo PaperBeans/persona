@@ -142,7 +142,7 @@ export function GroupCount({ n, label, className, dataGoalProgress }: { n: numbe
 export function NeedsCount({ n }: { n: number }) {
   if (n <= 0) return null;
   return (
-    <span title={stateCount("needs_you", n)} className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-field px-1 text-[10.5px] font-semibold text-attention tabular-nums">
+    <span title={stateCount("needs_you", n)} className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-field px-1 text-[10.5px] font-semibold text-status-needs-ink tabular-nums">
       {n}<span className="sr-only"> {t("sidebar.needs_you_suffix", { count: n })}</span>
     </span>
   );

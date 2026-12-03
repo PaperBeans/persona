@@ -188,5 +188,15 @@
   "open_pr": "查看 PR",
   "detail_breadcrumb_label": "任务层级",
   "detail_subtasks_count": "子任务 {done}/{total}",
-  "detail_subtasks_needs_you": "{count} 项待处理"
+  "detail_subtasks_needs_you": "{count} 项待处理",
+  "quick_add_label": "快速新建任务",
+  "quick_add_placeholder": "输入任务标题，回车立即创建…",
+  "quick_add_submit": "创建任务",
+  "created_quick": "已创建「{title}」",
+  "view_details": "查看详情",
+  "saving": "保存中…",
+  "click_to_edit_title": "点击编辑标题",
+  "click_to_edit_notes": "点击编辑备注",
+  "notes_edit_hint": "失焦或 ⌘/Ctrl+Enter 保存 · Esc 取消",
+  "retry_save": "重试保存"
 }

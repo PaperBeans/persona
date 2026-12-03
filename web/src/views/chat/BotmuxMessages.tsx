@@ -96,7 +96,7 @@ function AttentionNote({ session }: { session: Session }) {
   if (!reason) return null;
   const link = externalLink(session);
   return (
-    <div role="status" data-testid="chat-attention" className="flex items-start gap-2 rounded-[12px] border-l-2 border-attention bg-inset px-3 py-2 text-meta" style={{ animation: "fade-up 200ms ease-out both" }}>
+    <div role="status" data-testid="chat-attention" className="flex items-start gap-2 rounded-[12px] border-l-2 border-status-needs bg-inset px-3 py-2 text-meta" style={{ animation: "fade-up 200ms ease-out both" }}>
       <span className="flex h-[18px] shrink-0 items-center"><StatusMark state="needs_you" /></span>
       <span className="line-clamp-3 min-w-0 flex-1 text-ink-2">{reason}</span>
       {link && (

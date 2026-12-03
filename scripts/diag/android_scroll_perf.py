@@ -13,7 +13,7 @@ Failed ADB commands and unusable frame counts stop the current scenario before i
 from functools import partial
 import json, os, re, statistics, sys, time
 
-from android_perf_capture import adb_command, frame_counts, write_report
+from android_perf_capture import adb_command, frame_counts, launch_activity, write_report
 
 serial, package, out = sys.argv[1:4]
 styles = sys.argv[4:] or ["glass", "brief", "board"]
@@ -31,11 +31,11 @@ x = w // 2
 
 def launch(style, extras):
     adb("shell", "am", "force-stop", package)
-    args = ["shell", "am", "start", "-W", "-n", f"{package}/persona.android.debug.DebugEntryActivity",
+    args = ["-n", f"{package}/persona.android.debug.DebugEntryActivity",
             "--es", "debug.automation", "true", "--es", "debug.style", style]
     for i in range(0, len(extras), 2):
         args += ["--es", extras[i], extras[i + 1]]
-    adb(*args)
+    launch_activity(adb, *args)
 
 def fling(up=True):
     y1, y2 = (int(h * 0.78), int(h * 0.28)) if up else (int(h * 0.28), int(h * 0.78))

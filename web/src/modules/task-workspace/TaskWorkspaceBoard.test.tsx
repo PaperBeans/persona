@@ -1141,4 +1141,374 @@ describe("TaskWorkspaceDetailContext", () => {
     expect(host.querySelector('[data-testid="tw-detail-children-done-list"]')).toBeNull();
     expect(hydratedTaskFetches).toEqual([]);
   });
+
+  it("renders Global Workspace Direction Kanban with cross-column direction drag/rollback, inline column quick-create, slide-over quick-peek drawer, and hides board in single-direction scope (P4-14d)", async () => {
+    let failNextReorganize = false;
+    const reorganizeCalls: { ids: string[]; direction_id?: string }[] = [];
+    const createCalls: { title: string }[] = [];
+    let nextNewId = 1;
+
+    const KANBAN_TASKS: TaskSummary[] = [
+      { id: taskID("todo_a1"), manager: taskManagerID("team-mgr"), title: "Ship release checklist" as never, phase: "needs_you", updated_at: "2026-12-01T10:00:00Z" },
+      { id: taskID("todo_b1"), manager: taskManagerID("team-mgr"), title: "Audit focus rings" as never, phase: "working", updated_at: "2026-12-01T10:05:00Z" },
+      { id: taskID("todo_u1"), manager: taskManagerID("team-mgr"), title: "Triage loose task" as never, phase: "idle", updated_at: "2026-12-01T09:00:00Z" },
+    ];
+
+    const KANBAN_BOARD = {
+      status_groups: [
+        { key: "needs_you", total_count: 1, visible_count: 1, entries: [{ todo_id: "todo_a1", child_summary: { total: 2, open: 1, needs_you: 0, working: 1, done: 1 } }] },
+        { key: "in_progress", total_count: 1, visible_count: 1, entries: [{ todo_id: "todo_b1" }] },
+        { key: "todo", total_count: 1, visible_count: 1, entries: [{ todo_id: "todo_u1" }] },
+      ],
+      direction_groups: [
+        {
+          direction_id: "dir_release",
+          label: "Release",
+          counts: { needs_you: 1, in_progress: 0, pending_review: 0, waiting: 0, done: 3, total: 4 },
+          todo_ids: ["todo_a1"],
+        },
+        {
+          direction_id: "dir_ui",
+          label: "Design System",
+          counts: { needs_you: 0, in_progress: 1, pending_review: 0, waiting: 0, done: 1, total: 2 },
+          todo_ids: ["todo_b1"],
+        },
+        {
+          direction_id: "",
+          label: "",
+          counts: { needs_you: 0, in_progress: 0, pending_review: 0, waiting: 0, done: 0, total: 1 },
+          todo_ids: ["todo_u1"],
+        },
+      ],
+      project_groups: [],
+      pending_decisions: [],
+      sidebar_tree: [],
+      counts: { needs_you: 1, can_wait: 0, in_progress: 1, pending_review: 0, waiting: 0, todo: 1, someday: 0, done: 4, cancelled: 0, open_total: 3 },
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        const url = new URL(input, "http://hub.example.com");
+        const method = init?.method ?? "GET";
+        if (url.pathname === "/api/v1/modules/task-workspace/board") return json(KANBAN_BOARD);
+        if (url.pathname === "/api/v1/modules/task-workspace/directions") {
+          return json({
+            directions: [
+              { id: "dir_release", name: "Release" },
+              { id: "dir_ui", name: "Design System" },
+            ],
+          });
+        }
+        if (url.pathname === "/api/v1/modules/task-workspace/repositories") return json({ repositories: [] });
+        if (url.pathname === "/api/v1/modules/task-workspace/write-conflicts") return json({ conflicts: [] });
+        if (url.pathname === "/api/v1/modules/task-workspace/reorganize" && method === "POST") {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { ids: string[]; direction_id?: string };
+          reorganizeCalls.push(body);
+          if (failNextReorganize) {
+            failNextReorganize = false;
+            return json({ error: "reorganize failed" }, 500);
+          }
+          return json({ updated: body.ids.map((id) => ({ id, title: id, part_of: "", direction_id: body.direction_id ?? "" })) });
+        }
+        if (url.pathname === "/api/v1/tasks" && method === "POST") {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { title: string };
+          createCalls.push(body);
+          const id = `todo_new_${nextNewId++}`;
+          return json({
+            task: {
+              id,
+              manager: "team-mgr",
+              title: body.title,
+              notes: "",
+              created_at: "2026-12-01T12:00:00Z",
+              updated_at: "2026-12-01T12:00:00Z",
+              quiet: false,
+            },
+          });
+        }
+        if (url.pathname === "/api/v1/tasks/todo_a1") {
+          return json({
+            task: {
+              id: "todo_a1",
+              manager: "team-mgr",
+              title: "Ship release checklist",
+              notes: "Check release notes",
+              phase: "needs_you",
+              created_at: "2026-12-01T08:00:00Z",
+              updated_at: "2026-12-01T10:00:00Z",
+              done_at: null,
+              quiet: false,
+              agents: [],
+            },
+            criteria: [],
+            rounds: [],
+            decisions: [],
+            links: [],
+          });
+        }
+        if (url.pathname === "/api/v1/tasks/todo_a1/timeline") {
+          return json({ id: "todo_a1", manager: "team-mgr", events: [] });
+        }
+        if (url.pathname.startsWith("/api/v1/modules/task-workspace/hierarchy/")) {
+          return json({ task_id: "todo_a1", part_of: "", children: [], child_items: [] });
+        }
+        return json({});
+      }),
+    );
+
+    const onSelectTask = vi.fn();
+    act(() =>
+      root.render(
+        <TaskWorkspaceBoard
+          manager="team-mgr"
+          detailManager="team-mgr"
+          tasks={KANBAN_TASKS}
+          canWrite
+          narrow={false}
+          refreshTick={0}
+          onSelectTask={onSelectTask}
+          onSwitchToBasic={vi.fn()}
+          onRefresh={vi.fn()}
+          detailPane={<div data-testid="detail-slot" />}
+        />,
+      ),
+    );
+    await flush();
+
+    // 1. Default global overview is Summary; switch to Direction board with one click
+    expect(host.querySelector('[data-testid="tw-overview-mode-switch"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="tw-direction-kanban"]')).toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-overview-mode-board"]')!.click());
+    await flush();
+
+    // 2. Renders columns strictly by Direction + final Uncategorized column
+    const cols = [...host.querySelectorAll<HTMLElement>('[data-testid="tw-kanban-column"]')];
+    expect(cols.map((c) => c.getAttribute("data-direction-id"))).toEqual(["dir_release", "dir_ui", ""]);
+    expect(cols[0]?.querySelector('[data-testid="tw-kanban-col-done-count"]')?.textContent).toContain("3");
+    expect(cols[0]?.querySelector('[data-testid="tw-kanban-card"][data-task-id="todo_a1"]')).not.toBeNull();
+    expect(cols[2]?.querySelector('[data-testid="tw-kanban-card"][data-task-id="todo_u1"]')).not.toBeNull();
+
+    // 3. Cross-column drag into Uncategorized calls reorganizeWorkspaceTasks with direction_id: ""
+    const cardA1 = cols[0]!.querySelector<HTMLElement>('[data-testid="tw-kanban-card"][data-task-id="todo_a1"]')!;
+    const uncatCol = cols[2]!;
+    const dtData: Record<string, string> = {};
+    const dt = {
+      setData: (type: string, val: string) => { dtData[type] = val; },
+      getData: (type: string) => dtData[type] ?? "",
+      effectAllowed: "move",
+      dropEffect: "move",
+    };
+    act(() => {
+      const startEvt = new Event("dragstart", { bubbles: true, cancelable: true });
+      Object.defineProperty(startEvt, "dataTransfer", { value: dt });
+      cardA1.dispatchEvent(startEvt);
+    });
+    act(() => {
+      const overEvt = new Event("dragover", { bubbles: true, cancelable: true });
+      Object.defineProperty(overEvt, "dataTransfer", { value: dt });
+      uncatCol.dispatchEvent(overEvt);
+    });
+    act(() => {
+      const dropEvt = new Event("drop", { bubbles: true, cancelable: true });
+      Object.defineProperty(dropEvt, "dataTransfer", { value: dt });
+      uncatCol.dispatchEvent(dropEvt);
+    });
+    await flush();
+    expect(reorganizeCalls[0]).toEqual({ ids: ["todo_a1"], direction_id: "" });
+
+    // 4. Failed drag move automatically rolls back card to original column
+    failNextReorganize = true;
+    const cardB1 = host.querySelector<HTMLElement>('[data-testid="tw-kanban-card"][data-task-id="todo_b1"]')!;
+    const releaseCol = host.querySelector<HTMLElement>('[data-testid="tw-kanban-column"][data-direction-id="dir_release"]')!;
+    act(() => {
+      const startEvt = new Event("dragstart", { bubbles: true, cancelable: true });
+      Object.defineProperty(startEvt, "dataTransfer", { value: dt });
+      cardB1.dispatchEvent(startEvt);
+    });
+    act(() => {
+      const dropEvt = new Event("drop", { bubbles: true, cancelable: true });
+      Object.defineProperty(dropEvt, "dataTransfer", { value: dt });
+      releaseCol.dispatchEvent(dropEvt);
+    });
+    await flush();
+    expect(reorganizeCalls[1]).toEqual({ ids: ["todo_b1"], direction_id: "dir_release" });
+    expect(
+      host.querySelector('[data-testid="tw-kanban-column"][data-direction-id="dir_ui"] [data-task-id="todo_b1"]'),
+    ).not.toBeNull();
+
+    // 5. Column-footer inline quick-create in named direction calls createTask + reorganizeWorkspaceTasks
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-kanban-add-btn-dir_ui"]')!.click());
+    await flush();
+    const colInput = host.querySelector<HTMLInputElement>('[data-testid="tw-kanban-quick-input-dir_ui"]')!;
+    act(() => setInputValue(colInput, "Polish card spacing"));
+    act(() => colInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+    await flush();
+    expect(createCalls).toEqual([{ title: "Polish card spacing" }]);
+    expect(reorganizeCalls[2]).toEqual({ ids: ["todo_new_1"], direction_id: "dir_ui" });
+    expect(colInput.value).toBe("");
+
+    // 6. Clicking a card opens right-side Quick-Peek Drawer; Esc closes it cleanly
+    act(() =>
+      host.querySelector<HTMLButtonElement>('[data-testid="tw-kanban-card"][data-task-id="todo_a1"] .tw-kanban-card-hit')!.click(),
+    );
+    await flush();
+    const drawer = host.querySelector('[data-testid="tw-kanban-drawer"]');
+    expect(drawer).not.toBeNull();
+    expect(drawer?.getAttribute("data-task-id")).toBe("todo_a1");
+    expect(drawer?.textContent).toContain("Ship release checklist");
+
+    act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    await flush();
+    expect(host.querySelector('[data-testid="tw-kanban-drawer"]')).toBeNull();
+
+    // 7. Opening drawer and clicking "Open full view" calls onSelectTask
+    act(() =>
+      host.querySelector<HTMLButtonElement>('[data-testid="tw-kanban-card"][data-task-id="todo_a1"] .tw-kanban-card-hit')!.click(),
+    );
+    await flush();
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-kanban-drawer-expand"]')!.click());
+    await flush();
+    expect(onSelectTask).toHaveBeenCalledWith("todo_a1", "team-mgr");
+    expect(host.querySelector('[data-testid="tw-kanban-drawer"]')).toBeNull();
+
+    // 8. Entering single-direction workspace hides mode switch and multi-column board (keeps calm summary)
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-scope-dir-dir_release"]')!.click());
+    await flush();
+    expect(host.querySelector('[data-testid="tw-overview-mode-switch"]')).toBeNull();
+    expect(host.querySelector('[data-testid="tw-direction-kanban"]')).toBeNull();
+    expect(host.querySelector('[data-testid="tw-overview-panel"]')).not.toBeNull();
+  });
+
+  it("supports inline + Add subtask rapid Enter creation calling createTask + setWorkspaceTaskParent (P4-14d)", async () => {
+    const createdTitles: string[] = [];
+    const parentLinks: { childId: string; partOf: string }[] = [];
+    let seq = 1;
+    const childItems: TaskSummary[] = [
+      {
+        id: taskID("todo_existing_sub"),
+        manager: taskManagerID("team-mgr"),
+        title: "Existing subtask" as never,
+        phase: "working",
+        updated_at: "2026-12-01T10:00:00Z",
+      },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        const url = new URL(input, "http://hub.example.com");
+        const method = init?.method ?? "GET";
+        if (url.pathname === "/api/v1/modules/task-workspace/board") return json(FULL_BOARD);
+        if (url.pathname === "/api/v1/modules/task-workspace/directions") return json({ directions: [] });
+        if (url.pathname === "/api/v1/modules/task-workspace/repositories") return json({ repositories: [] });
+        if (url.pathname === "/api/v1/tasks" && method === "POST") {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { title: string };
+          createdTitles.push(body.title);
+          const id = `todo_sub_new_${seq++}`;
+          return json({
+            task: {
+              id,
+              manager: "team-mgr",
+              title: body.title,
+              notes: "",
+              created_at: "2026-12-01T12:00:00Z",
+              updated_at: "2026-12-01T12:00:00Z",
+              quiet: false,
+            },
+          });
+        }
+        const hierPut = /^\/api\/v1\/modules\/task-workspace\/hierarchy\/(.+)$/.exec(url.pathname);
+        if (hierPut && method === "PUT") {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { part_of: string };
+          const cid = hierPut[1]!;
+          parentLinks.push({ childId: cid, partOf: body.part_of });
+          childItems.push({
+            id: taskID(cid),
+            manager: taskManagerID("team-mgr"),
+            title: (createdTitles.at(-1) ?? cid) as never,
+            phase: "idle",
+            updated_at: "2026-12-01T12:00:00Z",
+          });
+          return json({ task_id: cid, part_of: body.part_of });
+        }
+        if (url.pathname === "/api/v1/modules/task-workspace/hierarchy/todo_parent_epic") {
+          return json({
+            task_id: "todo_parent_epic",
+            part_of: "",
+            children: childItems.map((c) => c.id),
+            child_items: childItems,
+          });
+        }
+        return json({});
+      }),
+    );
+
+    const detail: TaskDetailsResponse = {
+      task: {
+        id: taskID("todo_parent_epic"),
+        manager: taskManagerID("team-mgr"),
+        title: "Parent Epic" as never,
+        notes: "",
+        phase: "working",
+        created_at: "2026-12-01T08:00:00Z",
+        updated_at: "2026-12-01T11:00:00Z",
+        done_at: null,
+        quiet: false,
+        agents: [],
+      },
+      criteria: [],
+      rounds: [],
+      decisions: [],
+      links: [],
+    };
+
+    const onMutated = vi.fn();
+    act(() =>
+      root.render(
+        <TaskWorkspaceDetailContext
+          taskId="todo_parent_epic"
+          manager="team-mgr"
+          detail={detail}
+          canWrite
+          onOpenTask={vi.fn()}
+          onMutated={onMutated}
+        />,
+      ),
+    );
+    await flush();
+
+    // Open inline quick-add input
+    const trigger = host.querySelector<HTMLButtonElement>('[data-testid="tw-subtask-quick-add-trigger"]')!;
+    expect(trigger).not.toBeNull();
+    act(() => trigger.click());
+    await flush();
+
+    const input = host.querySelector<HTMLInputElement>('[data-testid="tw-subtask-quick-add-input"]')!;
+    expect(input).not.toBeNull();
+
+    // Rapidly create 2 subtasks with consecutive Enter presses
+    act(() => setInputValue(input, "Write unit tests"));
+    act(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+    await flush();
+
+    act(() => setInputValue(input, "Capture dark screenshots"));
+    act(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+    await flush();
+
+    expect(createdTitles).toEqual(["Write unit tests", "Capture dark screenshots"]);
+    expect(parentLinks).toEqual([
+      { childId: "todo_sub_new_1", partOf: "todo_parent_epic" },
+      { childId: "todo_sub_new_2", partOf: "todo_parent_epic" },
+    ]);
+    expect(host.textContent).toContain("Write unit tests");
+    expect(host.textContent).toContain("Capture dark screenshots");
+    expect(onMutated).toHaveBeenCalledTimes(2);
+
+    // Escape collapses the inline input back to trigger button
+    act(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    await flush();
+    expect(host.querySelector('[data-testid="tw-subtask-quick-add-input"]')).toBeNull();
+    expect(host.querySelector('[data-testid="tw-subtask-quick-add-trigger"]')).not.toBeNull();
+  });
 });

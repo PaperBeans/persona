@@ -16,6 +16,7 @@ import { lazyPage } from "../../lib/lazy-page";
 import { defaultManager } from "../../lib/manager-choice";
 import { multiManager, useRoster } from "../../lib/managers";
 import { navigate } from "../../lib/router";
+import { composing } from "../../lib/send-history";
 import { askOptions, askTake, openAsk, type AskResponse, type TodoAgent, type TodoImage } from "../../lib/todos";
 import { Button, cx, Dialog, IconButton, Loading, Menu, toast, useMenu } from "../../ui/atoms";
 import { AttachmentTray } from "../../ui/AttachmentTray";
@@ -88,6 +89,8 @@ export interface TaskDetailViewProps {
   onMutated?: () => void;
   /** Called after deletion so the parent can clear selection. */
   onDeleted?: () => void;
+  /** Optional override for navigating to a related task (e.g. inside a quick-peek drawer). */
+  onOpenTask?: (taskId: string, manager?: string) => void;
   /** Optional mobile sidebar trigger when opened directly on narrow screens. */
   onToggleSidebar?: () => void;
 }
@@ -369,6 +372,7 @@ export function TaskDetailView({
   onBack,
   onMutated,
   onDeleted,
+  onOpenTask,
   onToggleSidebar,
 }: TaskDetailViewProps) {
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
@@ -384,12 +388,30 @@ export function TaskDetailView({
   const [reloadTick, setReloadTick] = useState(0);
   const [breadcrumb, setBreadcrumb] = useState<TaskDetailBreadcrumbData | null>(null);
 
-  // Editable draft fields (Loop 1)
+  // Reading-first click-to-edit / blur-to-save state (Loop 1)
   const [titleDraft, setTitleDraft] = useState(cached?.detail.task.title ?? "");
   const [notesDraft, setNotesDraft] = useState(cached?.detail.task.notes ?? "");
-  const [savingMeta, setSavingMeta] = useState(false);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [editingNotes, setEditingNotes] = useState(false);
+  const [savingTitle, setSavingTitle] = useState(false);
+  const [savingNotes, setSavingNotes] = useState(false);
+  const [titleSaved, setTitleSaved] = useState(false);
+  const [notesSaved, setNotesSaved] = useState(false);
+  const [titleError, setTitleError] = useState<string | null>(null);
+  const [notesError, setNotesError] = useState<string | null>(null);
+  const titleInputRef = useRef<HTMLTextAreaElement>(null);
+  const notesInputRef = useRef<HTMLTextAreaElement>(null);
+  const editingTitleRef = useRef(false);
+  const editingNotesRef = useRef(false);
+  const titleSkipBlurRef = useRef(false);
+  const notesSkipBlurRef = useRef(false);
+  const titleSavedTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const notesSavedTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+
+  editingTitleRef.current = editingTitle;
+  editingNotesRef.current = editingNotes;
 
   // Loop 3: Ask reply & manual decision recording
   const [askReplyText, setAskReplyText] = useState("");
@@ -450,11 +472,24 @@ export function TaskDetailView({
     setDismissReceipt(null);
     setAskReplyText("");
     setBreadcrumb(null);
+    setEditingTitle(false);
+    setEditingNotes(false);
+    setTitleError(null);
+    setNotesError(null);
+    setTitleSaved(false);
+    setNotesSaved(false);
+    clearTimeout(titleSavedTimerRef.current);
+    clearTimeout(notesSavedTimerRef.current);
     setDecisionFormOpen(false);
     setGateFormOpen(false);
     setLinkFormOpen(false);
     setExtRunFormOpen(false);
   }, [taskId, effectiveManager, owner]);
+
+  useEffect(() => () => {
+    clearTimeout(titleSavedTimerRef.current);
+    clearTimeout(notesSavedTimerRef.current);
+  }, []);
 
   // Reset drafts & load fresh cold-read detail + timeline whenever (owner, effectiveManager, taskId, reloadTick) changes.
   useEffect(() => {
@@ -462,8 +497,8 @@ export function TaskDetailView({
     const existing = getCachedTaskDetail(effectiveManager, taskId);
     setDetail(existing?.detail ?? null);
     setTimeline(existing?.timeline ?? null);
-    setTitleDraft(existing?.detail.task.title ?? "");
-    setNotesDraft(existing?.detail.task.notes ?? "");
+    if (!editingTitleRef.current) setTitleDraft(existing?.detail.task.title ?? "");
+    if (!editingNotesRef.current) setNotesDraft(existing?.detail.task.notes ?? "");
     setError(null);
     setLoading(!existing);
 
@@ -477,8 +512,8 @@ export function TaskDetailView({
         });
         if (ac.signal.aborted || credentialOwner() !== owner) return;
         setDetail(fetched);
-        setTitleDraft(fetched.task.title);
-        setNotesDraft(fetched.task.notes ?? "");
+        if (!editingTitleRef.current) setTitleDraft(fetched.task.title);
+        if (!editingNotesRef.current) setNotesDraft(fetched.task.notes ?? "");
         const fetchedReviewAt = taskDecisionReviewAt(fetched.task);
         setDismissReceipt((prev) => {
           if (!prev) return null;
@@ -527,26 +562,116 @@ export function TaskDetailView({
     return roster?.managers.find((m) => m.id === id)?.name ?? id;
   }, [isMultiAssistant, roster, task?.manager, requestedManager]);
 
-  const metaDirty = Boolean(task && (titleDraft.trim() !== task.title || notesDraft !== (task.notes ?? "")));
+  const startEditTitle = () => {
+    if (!task || !canWrite) return;
+    titleSkipBlurRef.current = false;
+    setTitleDraft(titleError ? titleDraft : task.title);
+    setTitleError(null);
+    setEditingTitle(true);
+    requestAnimationFrame(() => {
+      const el = titleInputRef.current;
+      if (!el) return;
+      el.focus();
+      const len = el.value.length;
+      el.setSelectionRange(len, len);
+    });
+  };
 
-  const saveMeta = async () => {
-    if (!task || !canWrite || !metaDirty || savingMeta) return;
-    const trimmedTitle = titleDraft.trim();
-    if (!trimmedTitle) return;
-    setSavingMeta(true);
+  const cancelEditTitle = () => {
+    if (!task) return;
+    titleSkipBlurRef.current = true;
+    setTitleDraft(task.title);
+    setTitleError(null);
+    setEditingTitle(false);
+  };
+
+  const commitTitleEdit = async () => {
+    if (!task || !canWrite || savingTitle) return;
+    const trimmed = titleDraft.trim();
+    if (!trimmed) {
+      setTitleDraft(task.title);
+      setTitleError(null);
+      setEditingTitle(false);
+      return;
+    }
+    if (trimmed === task.title) {
+      setTitleDraft(task.title);
+      setTitleError(null);
+      setEditingTitle(false);
+      return;
+    }
+    setSavingTitle(true);
+    setTitleError(null);
     try {
-      const patch: { title?: string; notes?: string } = {};
-      if (trimmedTitle !== task.title) patch.title = trimmedTitle;
-      if (notesDraft !== (task.notes ?? "")) patch.notes = notesDraft;
-      const reply = await editTask(task.id, patch, targetManager);
+      const reply = await editTask(task.id, { title: trimmed }, targetManager);
       applyTaskWrittenToCache(reply.task);
-      toast(t("tasks-core.saved"), "ok");
+      setDetail((cur) => (cur && cur.task.id === task.id ? { ...cur, task: { ...cur.task, title: reply.task.title, updated_at: reply.task.updated_at } } : cur));
+      setTitleDraft(reply.task.title);
+      setEditingTitle(false);
+      setTitleSaved(true);
+      clearTimeout(titleSavedTimerRef.current);
+      titleSavedTimerRef.current = setTimeout(() => setTitleSaved(false), 2000);
       onMutated?.();
       reload();
     } catch (err) {
-      toast(t("tasks-core.save_failed", { error: errorText(err) }), "error");
+      const msg = t("tasks-core.save_failed", { error: errorText(err) });
+      setTitleError(msg);
+      toast(msg, "error");
     } finally {
-      setSavingMeta(false);
+      setSavingTitle(false);
+    }
+  };
+
+  const startEditNotes = () => {
+    if (!task || !canWrite) return;
+    notesSkipBlurRef.current = false;
+    setNotesDraft(notesError ? notesDraft : (task.notes ?? ""));
+    setNotesError(null);
+    setEditingNotes(true);
+    requestAnimationFrame(() => {
+      const el = notesInputRef.current;
+      if (!el) return;
+      el.focus();
+      const len = el.value.length;
+      el.setSelectionRange(len, len);
+    });
+  };
+
+  const cancelEditNotes = () => {
+    if (!task) return;
+    notesSkipBlurRef.current = true;
+    setNotesDraft(task.notes ?? "");
+    setNotesError(null);
+    setEditingNotes(false);
+  };
+
+  const commitNotesEdit = async () => {
+    if (!task || !canWrite || savingNotes) return;
+    const serverNotes = task.notes ?? "";
+    if (notesDraft === serverNotes) {
+      setNotesError(null);
+      setEditingNotes(false);
+      return;
+    }
+    setSavingNotes(true);
+    setNotesError(null);
+    try {
+      const reply = await editTask(task.id, { notes: notesDraft }, targetManager);
+      applyTaskWrittenToCache(reply.task);
+      setDetail((cur) => (cur && cur.task.id === task.id ? { ...cur, task: { ...cur.task, notes: reply.task.notes, updated_at: reply.task.updated_at } } : cur));
+      setNotesDraft(reply.task.notes ?? "");
+      setEditingNotes(false);
+      setNotesSaved(true);
+      clearTimeout(notesSavedTimerRef.current);
+      notesSavedTimerRef.current = setTimeout(() => setNotesSaved(false), 2000);
+      onMutated?.();
+      reload();
+    } catch (err) {
+      const msg = t("tasks-core.save_failed", { error: errorText(err) });
+      setNotesError(msg);
+      toast(msg, "error");
+    } finally {
+      setSavingNotes(false);
     }
   };
 
@@ -913,13 +1038,17 @@ export function TaskDetailView({
   const handleSlotOpenTask = useCallback(
     (nextId: string, nextManager?: string) => {
       const resolvedManager = nextManager || targetManager;
+      if (onOpenTask) {
+        onOpenTask(nextId, resolvedManager);
+        return;
+      }
       navigate({
         name: "tasks",
         id: nextId,
         ...(resolvedManager ? { manager: resolvedManager } : {}),
       });
     },
-    [targetManager],
+    [onOpenTask, targetManager],
   );
 
   const handleSlotMutated = useCallback(() => {
@@ -1184,11 +1313,6 @@ export function TaskDetailView({
           </div>
 
           <div data-testid="task-detail-sticky-actions" className="ml-auto flex shrink-0 flex-wrap items-center gap-1.5">
-            {metaDirty && canWrite && (
-              <Button tone="primary" size="sm" busy={savingMeta} testId="task-save-meta" onClick={() => void saveMeta()}>
-                {t("tasks-core.save")}
-              </Button>
-            )}
             {!terminal && primaryActiveAgent ? (
               <>
                 <Button
@@ -1279,30 +1403,89 @@ export function TaskDetailView({
               </div>
             )}
 
-            {/* Reading-first Title, concise Meta Line & Notes (no heavy outer card border) */}
+            {/* Reading-first Title, concise Meta Line & Notes (click-to-edit, blur-to-save) */}
             <section className="flex flex-col gap-3">
-              <textarea
-                aria-label={t("tasks-core.title_label")}
-                value={titleDraft}
-                disabled={!canWrite}
-                rows={1}
-                onChange={(e) => setTitleDraft(e.target.value.replace(/\r?\n/g, " "))}
-                onBlur={() => {
-                  if (metaDirty && titleDraft.trim()) void saveMeta();
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    if (metaDirty) void saveMeta();
-                    e.currentTarget.blur();
-                  } else if (e.key === "Escape") {
-                    e.preventDefault();
-                    setTitleDraft(task.title);
-                    e.currentTarget.blur();
-                  }
-                }}
-                className="tasks-core-title-input"
-              />
+              <div className="flex flex-col gap-1">
+                <div className="flex items-start gap-2">
+                  {editingTitle && canWrite ? (
+                    <textarea
+                      ref={titleInputRef}
+                      aria-label={t("tasks-core.title_label")}
+                      aria-busy={savingTitle || undefined}
+                      data-testid="task-title-input"
+                      value={titleDraft}
+                      disabled={savingTitle}
+                      rows={1}
+                      onChange={(e) => setTitleDraft(e.target.value.replace(/\r?\n/g, " "))}
+                      onBlur={() => {
+                        if (titleSkipBlurRef.current) {
+                          titleSkipBlurRef.current = false;
+                          return;
+                        }
+                        void commitTitleEdit();
+                      }}
+                      onKeyDown={(e) => {
+                        if (composing(e.nativeEvent)) return;
+                        if (e.key === "Enter" && !e.shiftKey) {
+                          e.preventDefault();
+                          titleSkipBlurRef.current = true;
+                          void commitTitleEdit();
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          cancelEditTitle();
+                        }
+                      }}
+                      className="tasks-core-title-input min-w-0 flex-1"
+                    />
+                  ) : canWrite ? (
+                    <button
+                      type="button"
+                      data-testid="task-title-display"
+                      aria-label={`${t("tasks-core.title_label")}: ${task.title}`}
+                      title={t("tasks-core.click_to_edit_title")}
+                      onClick={startEditTitle}
+                      className="tasks-core-title-display min-w-0 flex-1"
+                    >
+                      <h1 className="m-0 text-inherit font-inherit leading-inherit [overflow-wrap:anywhere]">
+                        {task.title}
+                      </h1>
+                    </button>
+                  ) : (
+                    <h1
+                      data-testid="task-title-display"
+                      className="tasks-core-title-readonly m-0 min-w-0 flex-1 [overflow-wrap:anywhere]"
+                    >
+                      {task.title}
+                    </h1>
+                  )}
+                  {(savingTitle || titleSaved) && (
+                    <span
+                      data-testid="task-title-status"
+                      aria-live="polite"
+                      className="mt-2 shrink-0 text-submeta whitespace-nowrap text-ink-3"
+                    >
+                      {savingTitle ? t("tasks-core.saving") : t("tasks-core.saved")}
+                    </span>
+                  )}
+                </div>
+
+                {titleError && (
+                  <div className="tasks-core-inline-error" role="alert" data-testid="task-title-error">
+                    <span className="min-w-0 flex-1">{titleError}</span>
+                    <span onMouseDown={(e) => e.preventDefault()}>
+                      <Button
+                        tone="quiet"
+                        size="sm"
+                        busy={savingTitle}
+                        onClick={() => void commitTitleEdit()}
+                      >
+                        {t("tasks-core.retry_save")}
+                      </Button>
+                    </span>
+                  </div>
+                )}
+              </div>
 
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-label text-ink-3" data-testid="task-detail-meta">
                 <span
@@ -1367,20 +1550,101 @@ export function TaskDetailView({
                 </span>
               </div>
 
-              <div className="tasks-core-notes-box">
-                <textarea
-                  aria-label={t("tasks-core.notes_label")}
-                  value={notesDraft}
-                  disabled={!canWrite}
-                  rows={2}
-                  placeholder={t("tasks-core.notes_placeholder")}
-                  onChange={(e) => setNotesDraft(e.target.value)}
-                  onBlur={() => {
-                    if (metaDirty) void saveMeta();
-                  }}
-                  className="tasks-core-notes-input"
-                />
-              </div>
+              {(editingNotes || Boolean(task.notes?.trim()) || canWrite) && (
+                <div className="flex flex-col gap-1">
+                  {editingNotes && canWrite ? (
+                    <div className="tasks-core-notes-box" data-editing="true">
+                      <textarea
+                        ref={notesInputRef}
+                        aria-label={t("tasks-core.notes_label")}
+                        aria-busy={savingNotes || undefined}
+                        data-testid="task-notes-input"
+                        value={notesDraft}
+                        disabled={savingNotes}
+                        rows={3}
+                        placeholder={t("tasks-core.notes_placeholder")}
+                        onChange={(e) => setNotesDraft(e.target.value)}
+                        onBlur={() => {
+                          if (notesSkipBlurRef.current) {
+                            notesSkipBlurRef.current = false;
+                            return;
+                          }
+                          void commitNotesEdit();
+                        }}
+                        onKeyDown={(e) => {
+                          if (composing(e.nativeEvent)) return;
+                          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                            e.preventDefault();
+                            notesSkipBlurRef.current = true;
+                            void commitNotesEdit();
+                          } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            cancelEditNotes();
+                          }
+                        }}
+                        className="tasks-core-notes-input"
+                      />
+                      <div className="mt-1 flex items-center justify-between gap-2 text-submeta text-ink-3">
+                        <span>{t("tasks-core.notes_edit_hint")}</span>
+                        {savingNotes && <span data-testid="task-notes-status">{t("tasks-core.saving")}</span>}
+                      </div>
+                    </div>
+                  ) : canWrite ? (
+                    <button
+                      type="button"
+                      data-testid="task-notes-display"
+                      data-empty={task.notes?.trim() ? "false" : "true"}
+                      aria-label={t("tasks-core.click_to_edit_notes")}
+                      title={t("tasks-core.click_to_edit_notes")}
+                      onClick={startEditNotes}
+                      className="tasks-core-notes-display"
+                    >
+                      {task.notes?.trim() ? (
+                        <span className="block whitespace-pre-wrap text-meta leading-relaxed text-ink [overflow-wrap:anywhere]">
+                          {task.notes}
+                        </span>
+                      ) : (
+                        <span className="block text-meta text-ink-3">
+                          {t("tasks-core.notes_placeholder")}
+                        </span>
+                      )}
+                      {notesSaved && (
+                        <span
+                          data-testid="task-notes-status"
+                          aria-live="polite"
+                          className="mt-1 block text-right text-submeta text-ink-3"
+                        >
+                          {t("tasks-core.saved")}
+                        </span>
+                      )}
+                    </button>
+                  ) : task.notes?.trim() ? (
+                    <div
+                      data-testid="task-notes-display"
+                      className="tasks-core-notes-readonly whitespace-pre-wrap text-meta leading-relaxed text-ink [overflow-wrap:anywhere]"
+                    >
+                      {task.notes}
+                    </div>
+                  ) : null}
+
+                  {notesError && (
+                    <div className="tasks-core-inline-error" role="alert" data-testid="task-notes-error">
+                      <span className="min-w-0 flex-1">{notesError}</span>
+                      <span onMouseDown={(e) => e.preventDefault()}>
+                        <Button
+                          tone="quiet"
+                          size="sm"
+                          busy={savingNotes}
+                          onClick={() => void commitNotesEdit()}
+                        >
+                          {t("tasks-core.retry_save")}
+                        </Button>
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
             </section>
 
             {/* Loop 3 (part A): Start failure retry notice */}

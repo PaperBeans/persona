@@ -183,8 +183,6 @@
 "POST /api/v1/todos/{id}/handoff"
 "POST /api/v1/todos/{id}/retry"
 "POST /api/v1/todos/{id}/start/answer"
-"POST /api/v1/todos/{id}/watch/check"
-"POST /api/v1/todos/{id}/watch/stop"
 "POST /api/v1/todos/{id}/workspace-naming/plans"
 "POST /api/v1/todos/{id}/workspace-naming/preview"
 "PUT /api/v1/assistant"

@@ -89,7 +89,7 @@ function OverviewDecisionRow({ todo }: { todo: Todo }) {
           {detail && <span className="mt-0.5 block truncate text-label text-ink-2">{detail}</span>}
         </span>
         {!answered && (
-          <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-field px-1.5 text-submeta font-medium whitespace-nowrap text-attention">
+          <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-field px-1.5 text-submeta font-medium whitespace-nowrap text-status-needs-ink">
             {t("assistant-tasks.review_needs_user")}
           </span>
         )}

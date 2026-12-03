@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -286,5 +287,313 @@ func TestConversationReplyReminderRequiresActiveFallbackAfterRestart(t *testing.
 				t.Fatalf("withdrawn fallback reminder survived restart: %s", got)
 			}
 		})
+	}
+}
+
+func TestConversationReplyQuestionRejectsRelaysSummariesAndFragments(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		text string
+	}{
+		{
+			name: "relayed feedback asking another direction to reconfirm",
+			text: "- **已转告：** 你的原话原样发给了 Persona 方向，请他们重新确认……还要不要继续。",
+		},
+		{
+			name: "declarative topic summary ending with period",
+			text: "自动修复为什么报异常，告警要不要修、要不要把重复的合并成一条。",
+		},
+		{
+			name: "bare markdown list heading without body or options",
+			text: "1. **要不要现在就把“清屏 + 新 iOS 包”推下去**：",
+		},
+		{
+			name: "standalone markdown heading",
+			text: "## 要不要继续推进",
+		},
+		{
+			name: "standalone bold heading",
+			text: "**根上要不要修**",
+		},
+		{
+			name: "self-directed future plan",
+			text: "本轮先记录现状，下轮再判断要不要重试。",
+		},
+		{
+			name: "courtesy closer",
+			text: "已经处理完成了。如果有其他问题，要不要随时告诉我。",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := conversationReplyQuestion(tc.text); got != "" {
+				t.Fatalf("unexpected fallback question %q for non-question text %q", got, tc.text)
+			}
+		})
+	}
+}
+
+func TestConversationReplyQuestionKeepsCompleteParagraphAndOptions(t *testing.T) {
+	t.Run("numbered heading with body and options keeps full block", func(t *testing.T) {
+		reply := strings.Join([]string{
+			"整理完当前状态后，有一件事需要你拍板：",
+			"",
+			"1. **要不要现在就把“清屏 + 新 iOS 包”推下去**：",
+			"   - 主干测试已通过，推下去会直接触发新版本分发。",
+			"   - 选项 A：现在推；选项 B：明天上午再推。",
+		}, "\n")
+		got := conversationReplyQuestion(reply)
+		if got == "" {
+			t.Fatal("expected fallback question for multi-line prompt")
+		}
+		for _, want := range []string{"清屏 + 新 iOS 包", "主干测试已通过", "选项 A：现在推", "选项 B：明天上午再推"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("fallback truncated context, missing %q in %q", want, got)
+			}
+		}
+		if strings.Contains(got, "**") {
+			t.Fatalf("expected clean plain text without raw bold markers, got %q", got)
+		}
+	})
+
+	t.Run("relay notice followed by real question ignores relay and keeps real question block", func(t *testing.T) {
+		reply := strings.Join([]string{
+			"- **已转告：** 你的原话原样发给了 Persona 方向，请他们重新确认……还要不要继续。",
+			"",
+			"另外有一个决策需要你确认：",
+			"要不要现在就把“清屏 + 新 iOS 包”推下去？",
+			"- 现在推：立刻打新包并发布",
+			"- 明天再推：先观察主干一晚",
+		}, "\n")
+		got := conversationReplyQuestion(reply)
+		if got == "" {
+			t.Fatal("expected fallback question for real question after relay")
+		}
+		if strings.Contains(got, "已转告") {
+			t.Fatalf("fallback mistakenly picked relay line: %q", got)
+		}
+		for _, want := range []string{"清屏 + 新 iOS 包", "现在推", "明天再推"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("missing %q in %q", want, got)
+			}
+		}
+	})
+
+	t.Run("direct question followed by numbered options keeps all options", func(t *testing.T) {
+		reply := strings.Join([]string{
+			"要不要现在就把“清屏 + 新 iOS 包”推下去？",
+			"1. 现在推：立刻构建并分发",
+			"2. 明天推：先观察主干一晚",
+		}, "\n")
+		got := conversationReplyQuestion(reply)
+		for _, want := range []string{"清屏 + 新 iOS 包", "1. 现在推", "2. 明天推"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("missing %q in %q", want, got)
+			}
+		}
+	})
+
+	t.Run("colon-ended request followed by numbered options keeps full block", func(t *testing.T) {
+		reply := strings.Join([]string{
+			"目前有两个方案供选择，请你确认：",
+			"1. 现在就把“清屏 + 新 iOS 包”推下去",
+			"2. 等明天上午窗口再发",
+		}, "\n")
+		got := conversationReplyQuestion(reply)
+		for _, want := range []string{"请你确认", "1. 现在就把", "2. 等明天上午窗口再发"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("missing %q in %q", want, got)
+			}
+		}
+	})
+
+	t.Run("direct question with blank line before option list keeps options", func(t *testing.T) {
+		reply := strings.Join([]string{
+			"要不要现在就把“清屏 + 新 iOS 包”推下去？",
+			"",
+			"- 现在推：立刻构建并分发",
+			"- 明天推：先观察主干一晚",
+		}, "\n")
+		got := conversationReplyQuestion(reply)
+		for _, want := range []string{"清屏 + 新 iOS 包", "现在推", "明天推"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("missing %q in %q", want, got)
+			}
+		}
+	})
+}
+
+func TestConversationReplyFormalCardInTurnSuppressesFallback(t *testing.T) {
+	cases := []struct {
+		name  string
+		items []proto.Item
+	}{
+		{
+			name: "single underscore MCP ask_user",
+			items: []proto.Item{
+				{Kind: proto.KindToolUse, ToolName: "mcp_persona_ask_user", ToolUseID: "call1"},
+				{Kind: proto.KindToolResult, ToolUseID: "call1", IsError: false},
+			},
+		},
+		{
+			name: "scoped single underscore MCP task_review needs_user",
+			items: []proto.Item{
+				{Kind: proto.KindToolUse, ToolName: "mcp_persona_0c671287_task_review", ToolUseID: "call2", ToolInput: json.RawMessage(`{"verdict":"needs_user"}`)},
+				{Kind: proto.KindToolResult, ToolUseID: "call2", IsError: false},
+			},
+		},
+		{
+			name: "native AskUserQuestion",
+			items: []proto.Item{
+				{Kind: proto.KindToolUse, ToolName: "AskUserQuestion", ToolUseID: "call3"},
+				{Kind: proto.KindToolResult, ToolUseID: "call3", IsError: false},
+			},
+		},
+		{
+			name: "clipped task_review needs_user input",
+			items: []proto.Item{
+				{Kind: proto.KindToolUse, ToolName: "mcp__persona__task_review", ToolUseID: "call4", ToolInput: json.RawMessage(`{"_clipped":true,"preview":"{\"verdict\":\"needs_user\",\"reason\":\"long..."}`)},
+				{Kind: proto.KindToolResult, ToolUseID: "call4", IsError: false},
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := conversationReplyRig(t, tc.items...)
+			s.conversationReplySettled(context.Background(), "box", "lead")
+			if cards := s.workCards(); len(cards) != 0 {
+				t.Fatalf("formal card %s did not suppress fallback: %+v", tc.name, cards)
+			}
+		})
+	}
+
+	t.Run("manager-recorded ask_user suppresses same-turn prose restatement even without tool items", func(t *testing.T) {
+		s, f := conversationReplyRig(t)
+		ctx := context.Background()
+		_, err := s.toolAskUser(ctx, "box", "lead", json.RawMessage(`{"questions":[{"question":"Push now?"}],"why_owner":"irreversible","wait":false}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Simulate the card already being answered/cleared before settle, while the turn's prose restates the question.
+		s.questions.mu.Lock()
+		clear(s.questions.m)
+		s.questions.mu.Unlock()
+		f.mu.Lock()
+		f.sessions["box"][0].PendingInteractions = 0
+		f.mu.Unlock()
+
+		s.conversationReplySettled(ctx, "box", "lead")
+		if cards := s.workCards(); len(cards) != 0 {
+			t.Fatalf("same-turn ask_user did not suppress fallback: %+v", cards)
+		}
+
+		// A fresh user turn that only asks in prose should still produce a fallback card.
+		s.UserSpoke(ctx, SessionRef{MachineID: "box", SessionID: "lead"})
+		f.mu.Lock()
+		f.sessions["box"][0].UpdatedAt = time.Now().UTC().Add(time.Minute)
+		f.mu.Unlock()
+		s.conversationReplySettled(ctx, "box", "lead")
+		if cards := s.workCards(); len(cards) != 1 {
+			t.Fatalf("next prose-only turn failed to create fallback: %+v", cards)
+		}
+	})
+
+	t.Run("manager-recorded task_review needs_user suppresses same-turn prose restatement", func(t *testing.T) {
+		s, f, todo := newSupervisedService(t)
+		waitsForReview(t, s, f, todo.ID, "Two options: ship now or tomorrow.")
+		ctx := context.Background()
+		c := stopped("conv1", "Should we ship the build now?")
+		c.Assistant, c.UpdatedAt = true, time.Now().UTC()
+		f.mu.Lock()
+		replaced := false
+		for i := range f.sessions["server"] {
+			if f.sessions["server"][i].SessionID == "conv1" {
+				f.sessions["server"][i] = c
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			f.sessions["server"] = append(f.sessions["server"], c)
+		}
+		f.mu.Unlock()
+		f.answerNode(DeviceSessionItems, func(string, json.RawMessage) (any, error) {
+			return map[string]any{"items": []proto.Item{
+				{Role: "user", Kind: proto.KindText, Text: "Review the task."},
+				{Role: "assistant", Kind: proto.KindText, Text: "要不要现在就把“清屏 + 新 iOS 包”推下去？"},
+			}}, nil
+		})
+		if _, err := reviewErr(s, todo.ID, rolloutDecision()); err != nil {
+			t.Fatalf("task_review needs_user failed: %v", err)
+		}
+		s.conversationReplySettled(ctx, "server", "conv1")
+		if cards := s.workCards(); len(cards) != 0 {
+			t.Fatalf("same-turn task_review needs_user did not suppress fallback: %+v", cards)
+		}
+		// Repeated settle on the same turn stays suppressed.
+		s.conversationReplySettled(ctx, "server", "conv1")
+		if cards := s.workCards(); len(cards) != 0 {
+			t.Fatalf("repeated settle on same turn produced fallback: %+v", cards)
+		}
+		// A later turn without UserSpoke/TurnStarted retires the earlier turn's marker and creates a fallback.
+		f.mu.Lock()
+		for i := range f.sessions["server"] {
+			if f.sessions["server"][i].SessionID == "conv1" {
+				f.sessions["server"][i].UpdatedAt = c.UpdatedAt.Add(time.Minute)
+			}
+		}
+		f.mu.Unlock()
+		s.conversationReplySettled(ctx, "server", "conv1")
+		if cards := s.workCards(); len(cards) != 1 {
+			t.Fatalf("later prose-only turn was wrongly suppressed by prior turn formal ask: %+v", cards)
+		}
+	})
+}
+
+func TestConversationReplyCardIncludesSourceContext(t *testing.T) {
+	_, f := conversationReplyRig(t)
+	st := &workMemStore{}
+	s := newServiceOn(t, f, st)
+	ctx := context.Background()
+	if err := st.PutSetting(ctx, settingsKey, map[string]any{"main": "main", "machine_id": "server", "main_machine_id": "server"}); err != nil {
+		t.Fatal(err)
+	}
+	reply := strings.Join([]string{
+		"1. **要不要现在就把“清屏 + 新 iOS 包”推下去**：",
+		"   - 方案 A：现在推，立刻验证",
+		"   - 方案 B：明天上午再推",
+	}, "\n")
+	f.mu.Lock()
+	f.sessions["box"][0].Title = "Persona Direction"
+	f.sessions["box"][0].LastText = reply
+	f.mu.Unlock()
+	f.answerNode(DeviceSessionItems, func(string, json.RawMessage) (any, error) {
+		return map[string]any{"items": []proto.Item{
+			{Role: "user", Kind: proto.KindText, Text: "Status?"},
+			{Role: "assistant", Kind: proto.KindText, Text: reply},
+		}}, nil
+	})
+
+	s.conversationReplySettled(ctx, "box", "lead")
+	cards := s.workCards()
+	if len(cards) != 1 {
+		t.Fatalf("expected 1 fallback card, got %+v", cards)
+	}
+	card := cards[0]
+	if card.SessionTitle != "Persona Direction" {
+		t.Fatalf("SessionTitle=%q, want %q", card.SessionTitle, "Persona Direction")
+	}
+	if card.FoldedUnder != "main" || card.SessionID != "lead" {
+		t.Fatalf("unexpected routing: folded_under=%q session_id=%q", card.FoldedUnder, card.SessionID)
+	}
+	if len(card.Questions) != 1 {
+		t.Fatalf("Questions=%+v", card.Questions)
+	}
+	if !strings.Contains(card.Questions[0].Header, "Persona Direction") {
+		t.Fatalf("Question.Header=%q does not identify source conversation", card.Questions[0].Header)
+	}
+	for _, want := range []string{"清屏 + 新 iOS 包", "方案 A", "方案 B"} {
+		if !strings.Contains(card.Questions[0].Question, want) {
+			t.Fatalf("Question=%q missing %q", card.Questions[0].Question, want)
+		}
 	}
 }

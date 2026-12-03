@@ -2881,6 +2881,9 @@ extension Interaction {
             if foldedAs == SideFold.side || foldedSide != nil, !title.isEmpty {
                 return String(localized: "From Side Session · \(title)")
             }
+            if isConversationReplyFallback, !title.isEmpty {
+                return String(localized: "From conversation “\(title)” [Message Source]")
+            }
             let name = title.isEmpty ? String(localized: "Subagent task [Child Session]") : title
             return String(localized: "From subagent · \(name)")
         }

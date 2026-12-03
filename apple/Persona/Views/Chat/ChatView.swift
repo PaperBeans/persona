@@ -2807,7 +2807,9 @@ struct ChatView: View {
     private func findCardSources() {
         let items = store.items
         var found: [String: String] = [:]
-        for card in pendingCards { found[card.id] = CardSource.item(for: card.interaction, in: items) }
+        for card in pendingCards where card.interaction.sessionKey == shownKey {
+            found[card.id] = CardSource.item(for: card.interaction, in: items)
+        }
         if cardSources.items != found { cardSources.items = found }
         // After the card has folded (`InteractionPanel`): the list's new height first, then the jump, which lands where
         // the list measured it.
@@ -3163,6 +3165,12 @@ struct ChatView: View {
                     interaction: ix, enabled: enabled, localOnly: localOnly, blocked: blocked,
                     from: Self.sideCardSource(side, ix, model))
             }
+            if style == .assistant, ix.sessionKey != key,
+               ix.isConversationReplyFallback || model.session(ix.sessionKey)?.assistant == true {
+                return PendingCards.Card(
+                    interaction: ix, enabled: enabled, localOnly: localOnly, blocked: blocked,
+                    from: Self.conversationCardSource(ix, model))
+            }
             return PendingCards.Card(interaction: ix, enabled: enabled, localOnly: localOnly, blocked: blocked)
         }
         // A card answered in a terminal dialog of several questions stays, greyed, until the next one comes (#2970).
@@ -3201,6 +3209,14 @@ struct ChatView: View {
     static func sideCardSource(_ side: SessionKey, _ ix: Interaction, _ model: AppModel) -> String {
         let title = model.session(side)?.displayTitle ?? ix.sessionTitle ?? ""
         return String(localized: "From Side Session · \(title)")
+    }
+
+    /// "From conversation “<title>”": the line a cross-conversation card carries when folded under Main.
+    static func conversationCardSource(_ ix: Interaction, _ model: AppModel) -> String? {
+        let title = (model.session(ix.sessionKey)?.displayTitle ?? ix.sessionTitle ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return nil }
+        return String(localized: "From conversation “\(title)” [Message Source]")
     }
 
     /// The conversation the post-resolution entry points at: another one, still needing you, not muted or quiet (#4348).

@@ -99,6 +99,22 @@ const grouping = async (name: "status" | "folder" | "direction") => {
   await click(find("todos-grouping-trigger"));
   await click(control("menuitemradio", t(`todos.grouping_v2_${name}`)));
 };
+// #18023: the to-do type choice lives in the filter menu's first section, between its heading and the next heading.
+const kindOption = (label: string) => {
+  const menu = document.querySelector<HTMLElement>("[data-menu]");
+  const heading = menu && [...menu.querySelectorAll<HTMLElement>('[role="presentation"]')]
+    .find((el) => el.textContent?.trim() === t("todos.kind_filter_label"));
+  let node: Element | null = heading ? heading.nextElementSibling : null;
+  while (node && node.getAttribute("role") !== "presentation") {
+    if (node.matches("button") && node.textContent?.trim() === label) return node as HTMLElement;
+    node = node.nextElementSibling;
+  }
+  return null;
+};
+const chooseKind = async (label: string) => {
+  await click(find("todos-filter")?.querySelector("button"));
+  await click(kindOption(label));
+};
 
 async function mount() {
   await act(async () => root.render(<Screen />));
@@ -150,7 +166,7 @@ describe("the Web To-dos projection and saved views", () => {
     expect(ids(section("cancelled"))).toEqual(["abandoned"]);
 
     // List filters leave the server-selected batch rounds and Needs you total intact.
-    await click(control("radio", t("todos.kind_filter_todos")));
+    await chooseKind(t("todos.kind_filter_todos"));
     expect(ids(section("todo"))).toEqual(["ordinary"]);
     expect(find("todos-header-attention")?.dataset.count).toBe(String(count));
     const queueButton = find("todos-decision-queue-open");
@@ -176,7 +192,7 @@ describe("the Web To-dos projection and saved views", () => {
 
   it("restores List filters after a delayed read and keeps each grouping through remounts and URL changes", async () => {
     await mount();
-    await click(control("radio", t("todos.kind_filter_tasks")));
+    await chooseKind(t("todos.kind_filter_tasks"));
     await click(find("shared-blocker-chip"));
     await grouping("folder");
     expect(find("todos-grouping-menu")?.dataset.grouping).toBe("folder");
@@ -184,7 +200,8 @@ describe("the Web To-dos projection and saved views", () => {
 
     Object.assign(getState(), { sharedBlockers: [], todosLoaded: false });
     await remount();
-    expect(control("radio", t("todos.kind_filter_tasks"))?.getAttribute("aria-checked")).toBe("true");
+    await click(find("todos-filter")?.querySelector("button"));
+    expect(kindOption(t("todos.kind_filter_tasks"))?.getAttribute("aria-checked")).toBe("true");
     expect(find("todos-grouping-menu")?.dataset.grouping).toBe("folder");
     expect(find("shared-blocker-chip")).toBeNull();
     api.mockImplementation(async (path) => path === "/todos" ? { todos, board, shared_blockers: blockers } : {});
@@ -225,11 +242,12 @@ describe("the Web To-dos projection and saved views", () => {
 
     await act(async () => patchAssistant({ todos_v2: false }));
     expect(find("todos-summary")).toBeTruthy();
-    expect(find("todos-kind-filter")).toBeNull();
+    expect(find("todos-v2-overflow")).toBeNull();
     expect(find("shared-blocker-chip")).toBeNull();
     expect(find("todos-decision-queue-open")).toBeNull();
     await act(async () => patchAssistant({ todos_v2: true }));
     expect(completed()?.getAttribute("aria-pressed")).toBe("true");
+    expect(find("todos-v2-overflow")).toBeTruthy();
   });
 
   it("uses the selected assistant's hub counts instead of the merged board's counts", async () => {

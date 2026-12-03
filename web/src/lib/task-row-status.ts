@@ -58,10 +58,10 @@ export function agentRowLabel(key: AgentRowKey, wait?: WaitReason): string {
   }
 }
 
-/** The colour of the status column's words: Needs you and a wait on the owner (Waiting on you, #11090) attention, a
- *  usage limit orange, a cut or failed one red. */
+/** The colour of the status column's words: Needs you and a wait on the owner (Waiting on you, #11090) use Needs-you blue,
+ *  a usage limit orange, a cut or failed one red. */
 export function agentRowTone(key: AgentRowKey, wait?: WaitReason): string {
-  if (key === "needs_you" || (key === "waiting" && wait === "owner")) return "text-attention";
+  if (key === "needs_you" || (key === "waiting" && wait === "owner")) return "text-status-needs-ink";
   if (key === "usage_limit") return "text-orange";
   if (key === "interrupted" || key === "failed") return "text-red";
   return "text-ink-2";

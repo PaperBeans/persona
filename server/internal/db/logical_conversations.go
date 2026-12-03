@@ -1019,7 +1019,13 @@ type ConversationInteractionRoute struct {
 
 func (d *DB) PutConversationInteraction(ctx context.Context, id, machine, session, physicalMachine, physicalSession string, epoch int64) error {
 	_, err := d.pool.Exec(ctx, `INSERT INTO conversation_interaction_routes(interaction_id,logical_machine,logical_session,machine_id,session_id,epoch)
-	 VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, id, machine, session, physicalMachine, physicalSession, epoch)
+	 VALUES($1,$2,$3,$4,$5,$6)
+	 ON CONFLICT (interaction_id) DO UPDATE SET pending = true
+	 WHERE conversation_interaction_routes.logical_machine = EXCLUDED.logical_machine
+	   AND conversation_interaction_routes.logical_session = EXCLUDED.logical_session
+	   AND conversation_interaction_routes.machine_id = EXCLUDED.machine_id
+	   AND conversation_interaction_routes.session_id = EXCLUDED.session_id
+	   AND conversation_interaction_routes.epoch = EXCLUDED.epoch`, id, machine, session, physicalMachine, physicalSession, epoch)
 	if err != nil {
 		return err
 	}

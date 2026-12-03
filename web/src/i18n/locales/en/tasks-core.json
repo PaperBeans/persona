@@ -189,5 +189,15 @@
   "open_pr": "Open PR",
   "detail_breadcrumb_label": "Task hierarchy",
   "detail_subtasks_count": "{done}/{total} subtasks",
-  "detail_subtasks_needs_you": "{count} needs you"
+  "detail_subtasks_needs_you": "{count} needs you",
+  "quick_add_label": "Quick-add task",
+  "quick_add_placeholder": "Add a task and press Enter…",
+  "quick_add_submit": "Create task",
+  "created_quick": "Created \"{title}\"",
+  "view_details": "View details",
+  "saving": "Saving…",
+  "click_to_edit_title": "Click to edit title",
+  "click_to_edit_notes": "Click to edit notes",
+  "notes_edit_hint": "Click outside or press ⌘/Ctrl+Enter to save · Esc to cancel",
+  "retry_save": "Retry save"
 }

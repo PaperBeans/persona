@@ -400,6 +400,7 @@ test('ProviderWizardSheet, ModelLaunchersDirectory, AdminWorkspacePage invariant
   assert.ok(wizardSrc.includes('wizard.scope.share'));
   assert.ok(wizardSrc.includes('wizard.scope.machine.'));
   assert.ok(wizardSrc.includes('wizard.scope.problem'));
+  assert.doesNotMatch(dirSrc, /\}\s*\)\s*\.bindSheet\(/, 'ModelLaunchersDirectory must not chain two .bindSheet() modifiers on the same ArkUI node');
 
   const s0 = defaultProviderScopeState();
   const s1 = cloneScopeState(s0, { share: 'selected' });

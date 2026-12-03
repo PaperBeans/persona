@@ -419,7 +419,7 @@ func (n *Node) runtimeWorktreeCreate(ctx context.Context, h *runtimeConn, worksp
 	if err != nil {
 		return res, err
 	}
-	return proto.WorktreeCreateResult{WorkspaceID: w.ID, Path: n.catalogDir(w.Cwd), Branch: firstOf(w.Branch, branch)}, nil
+	return proto.WorktreeCreateResult{WorkspaceID: proto.PaneWorkspaceID(w.ID), Path: n.catalogDir(w.Cwd), Branch: firstOf(w.Branch, branch)}, nil
 }
 
 // runtimeFolderName is the folder name a runtime engine gives a worktree it is asked to name name (Paseo's slugify):
@@ -480,7 +480,7 @@ func (n *Node) runtimeWorktreeCreateAutomatic(ctx context.Context, h *runtimeCon
 	if err != nil {
 		return res, err
 	}
-	return proto.WorktreeCreateResult{WorkspaceID: w.ID, Path: n.catalogDir(w.Cwd), Branch: w.Branch}, nil
+	return proto.WorktreeCreateResult{WorkspaceID: proto.PaneWorkspaceID(w.ID), Path: n.catalogDir(w.Cwd), Branch: w.Branch}, nil
 }
 
 // runtimeNewWorktree has runtime h make a worktree of src's repository (workspace.create) on branch, in a folder named
@@ -601,7 +601,7 @@ func (n *Node) runtimeWorktreeAdd(ctx context.Context, h *runtimeConn, cwd, bran
 		if err != nil {
 			return res, refusal("worktree_failed", err.Error(), nil)
 		}
-		return proto.WorktreeAdded{Path: n.catalogDir(w.Cwd), Branch: firstOf(w.Branch, b), Root: repo.root, WorkspaceID: w.ID}, nil
+		return proto.WorktreeAdded{Path: n.catalogDir(w.Cwd), Branch: firstOf(w.Branch, b), Root: repo.root, WorkspaceID: proto.PaneWorkspaceID(w.ID)}, nil
 	}
 	return res, noAgentBranch(ctx)
 }

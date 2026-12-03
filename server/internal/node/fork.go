@@ -75,27 +75,47 @@ func (n *Node) claudeTranscript(id string, look bool) string {
 // fork copies session id's transcript up to the turn of item at (a transcript item id, "<uuid>#<n>"). An empty at
 // copies the latest persisted turn, excluding an open turn still being written by an external process.
 func (n *Node) fork(ctx context.Context, id, at string) (string, error) {
+	newID, _, err := n.forkWith(ctx, id, at, forkOptions{})
+	return newID, err
+}
+
+// forkOptions are what an assistant side chat (assistant_aside.go) asks of a fork beyond a Branch's.
+type forkOptions struct {
+	newID string // the copy's id, chosen by the manager (it notes the side's origin before the copy exists)
+	title string // the copy's name instead of the Branch's
+	// asideOf: the copy is a read-only side chat of this conversation. Its state carries the side's origin and link, and
+	// none of the conversation's roles; a turn still running is left out (the copy ends at the last finished one)
+	// instead of refusing the fork.
+	asideOf string
+}
+
+// forkWith is fork with options. midTurn: the copy ends at the last finished turn because one was still running.
+func (n *Node) forkWith(ctx context.Context, id, at string, o forkOptions) (newID string, midTurn bool, err error) {
 	if h, _, _ := n.runtimes.belongs(id); h != nil {
+		if o.asideOf != "" {
+			return "", false, refusal("fork_unsupported", "A side chat of a runtime's conversation is not supported yet", nil)
+		}
 		s, ok := h.row(id)
 		if !ok {
 			h.mu.Lock()
 			s = proto.Session{SessionID: id, SourceKind: proto.SourceRuntime, Agent: h.hello.Agent}
 			h.mu.Unlock()
 		}
-		return n.forkRuntime(ctx, s, at)
+		newID, err := n.forkRuntime(ctx, s, at)
+		return newID, false, err
 	}
 	if !validID(id) {
-		return "", fmt.Errorf("invalid session id %q", id)
+		return "", false, fmt.Errorf("invalid session id %q", id)
 	}
 	a, live := n.agent(id)
 	st, recorded := n.state.get(id)
 	src := n.claudeTranscript(id, true)
 	if src == "" || !n.forkable(proto.Session{SessionID: id, Agent: a.Agent, IsSubagent: st.IsSubagent}) {
-		return "", refusal("fork_unsupported", "这个会话不能分支：只支持 Claude Code 的会话", nil)
+		return "", false, refusal("fork_unsupported", "这个会话不能分支：只支持 Claude Code 的会话", nil)
 	}
 	file, err := os.Lstat(src)
 	if err != nil || !file.Mode().IsRegular() {
-		return "", refusal("fork_unsupported", i18n.Err("claude-takeover.fork_transcript").Error(), nil)
+		return "", false, refusal("fork_unsupported", i18n.Err("claude-takeover.fork_transcript").Error(), nil)
 	}
 	m := n.meta(src, file)
 	var outside claudeProc
@@ -115,22 +135,45 @@ func (n *Node) fork(ctx context.Context, id, at string) (string, error) {
 	knownProject := outside.pid != 0 || desktop
 	if !n.sessionScopeAllows(cwd) || n.listBlocked(id, firstNonEmpty(cwd, st.Cwd, m.cwd)) ||
 		knownProject && (profile == "" || cwd == "") {
-		return "", refusal("fork_unsupported", i18n.Err("claude-takeover.fork_project").Error(), nil)
+		return "", false, refusal("fork_unsupported", i18n.Err("claude-takeover.fork_project").Error(), nil)
 	}
 	uuid, _, _ := strings.Cut(at, "#")
-	newID := newUUID()
+	newID = newUUID()
+	if o.newID != "" {
+		if !validID(o.newID) {
+			return "", false, fmt.Errorf("invalid session id %q", o.newID)
+		}
+		newID = o.newID
+	}
 	dst := filepath.Join(filepath.Dir(src), newID+".jsonl")
 	// Outside sessions can still be writing without any of our hooks. Use only a completed turn when their
 	// registry does not show them at rest. A stable size bounds the copy even if a new append arrives during it.
 	outstandingTurn := outside.pid != 0 && outside.Status != "idle" && outside.Status != "shell"
-	whole, err := copyTranscriptUntil(src, dst, id, newID, uuid, forkTitle(m.title, m.first), file, outstandingTurn)
-	if err != nil {
-		return "", err
+	// A side chat opened while its conversation answers copies the turns already finished (the bounded copy cuts at
+	// the last turn's close), rather than waiting for the turn as a Branch does.
+	asideRunning := o.asideOf != "" && (live && a.AgentStatus == proto.StatusWorking || n.assistantBusy(id))
+	title := forkTitle(m.title, m.first)
+	if o.title != "" {
+		title = o.title
 	}
-	if whole && (live && a.AgentStatus == proto.StatusWorking || n.assistantBusy(id)) {
+	whole, err := copyTranscriptUntil(src, dst, id, newID, uuid, title, file, outstandingTurn || asideRunning)
+	if err != nil {
+		return "", false, err
+	}
+	if whole && !asideRunning && (live && a.AgentStatus == proto.StatusWorking || n.assistantBusy(id)) {
 		// The turn is still being written: the copy could end on a tool call without its result.
 		_ = os.Remove(dst)
-		return "", refusal("fork_turn_running", "这一轮还没做完，等它停下再分支", nil)
+		return "", false, refusal("fork_turn_running", "这一轮还没做完，等它停下再分支", nil)
+	}
+	midTurn = asideRunning && !whole
+	if o.asideOf != "" {
+		// A side chat runs on what its conversation runs on (launcher, model, profile) but is none of its roles: no
+		// supervision policy, no main chat's settings, and its own read-only origin (assistant_aside.go).
+		n.state.put(newID, sessionState{Launcher: st.Launcher, Cwd: st.Cwd, Model: st.Model, ModelFingerprint: st.ModelFingerprint,
+			ModelEffort: st.ModelEffort, ConfigDir: st.ConfigDir, Origin: originAside, OriginKnown: true, SideOf: o.asideOf,
+			StartedAt: time.Now().UTC()})
+		n.forkMade(newID, dst)
+		return newID, midTurn, nil
 	}
 	// Reuse the original transcript's profile, even if the computer now starts plain Claude through another one.
 	next := sessionState{Launcher: st.Launcher, Cwd: st.Cwd, Model: st.Model, ModelFingerprint: st.ModelFingerprint, ModelEffort: st.ModelEffort, Guest: st.Guest, ConfigDir: st.ConfigDir}
@@ -150,7 +193,7 @@ func (n *Node) fork(ctx context.Context, id, at string) (string, error) {
 	}
 	n.state.put(newID, next)
 	n.forkMade(newID, dst)
-	return newID, nil
+	return newID, false, nil
 }
 
 // Terminal-profile forks continue with the managed terminal even when the machine's default engine is a runtime.

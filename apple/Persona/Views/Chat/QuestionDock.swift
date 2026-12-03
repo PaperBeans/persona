@@ -96,6 +96,12 @@ nonisolated enum QuestionDockLogic {
         case .question, .elicitation: return nil
         }
     }
+
+    /// Whether a docked card belongs to another conversation and should offer View in Chat to open that
+    /// conversation in place (for example a direction's fallback folded under Main).
+    static func opensSourceInOtherChat(sessionID: String, conversation: String) -> Bool {
+        !sessionID.isEmpty && sessionID != conversation
+    }
 }
 
 /// What the To Decide entry and its pager share in one conversation: collapsed or not, and the card shown. A class, so the
@@ -239,7 +245,7 @@ struct QuestionDock: View {
     /// The pager's card.
     private func page(_ c: DockCard, resize: CardResize?, ids: [String]) -> some View {
         var dock = CardDock(collapse: { collapse(ids) })
-        if c.task {
+        if c.task || QuestionDockLogic.opensSourceInOtherChat(sessionID: c.interaction.sessionID, conversation: conversation) {
             let ix = c.interaction
             dock.source = { openAgent(ix) }
         }

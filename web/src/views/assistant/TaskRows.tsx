@@ -405,7 +405,7 @@ export const TaskQuestions = memo(function TaskQuestions({ conversation }: { con
       {answered.length > 0 && <AnsweredSummary answered={answered} />}
       {first && (
         <>
-          <div className="flex items-center gap-1.5 px-1 text-label font-semibold text-attention">
+          <div className="flex items-center gap-1.5 px-1 text-label font-semibold text-status-needs-ink">
             <Icon name="hand" size={13} />
             <span className="truncate">{first.todo.title}</span>
             <span className="flex-1" />
@@ -497,7 +497,7 @@ export const TaskDock = memo(function TaskDock({ conversation }: { conversation:
                 e.preventDefault();
                 setMenuFor({ todo, el: e.currentTarget });
               }}
-              className={cx(pill, st === "needs_you" || st === "interrupted" ? "bg-field text-attention" : "bg-field text-ink hover:bg-hover")}
+              className={cx(pill, st === "needs_you" ? "bg-field text-status-needs-ink" : st === "interrupted" ? "bg-field text-attention" : "bg-field text-ink hover:bg-hover")}
             >
               <TaskMark status={st} size={8} />
               <span className="truncate">{todo.title}</span>
@@ -514,7 +514,7 @@ export const TaskDock = memo(function TaskDock({ conversation }: { conversation:
               type="button"
               aria-label={t("assistant-tasks.dock_agent", { title: sessionTitle(s), state: stateName(state === "needs_you" ? "needs_you" : "working") })}
               onClick={() => openAgent(s.machine_id, s.session_id)}
-              className={cx(pill, state === "needs_you" ? "bg-field text-attention" : "bg-field text-ink hover:bg-hover")}
+              className={cx(pill, state === "needs_you" ? "bg-field text-status-needs-ink" : "bg-field text-ink hover:bg-hover")}
             >
               <StatusMark state={state} />
               <Icon name="agent" size={13} className={cx("shrink-0", state !== "needs_you" && "text-ink-2")} />

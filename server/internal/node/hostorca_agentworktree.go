@@ -64,7 +64,7 @@ func (n *Node) orcaAgentWorktreeAdd(ctx context.Context, o *orcaHost, repo workt
 		n.worktreeLocalFiles(ctx, repo.root, created.Path)
 		n.markWorktreeShell(withAgentWorktree(ctx, true), o, created)
 		_ = n.refreshHosts(ctx, o) // the new worktree is a workspace the start finds
-		return proto.WorktreeAdded{Path: created.Path, Branch: created.Branch, Root: repo.root, WorkspaceID: created.SpaceID}, true, nil
+		return proto.WorktreeAdded{Path: created.Path, Branch: created.Branch, Root: repo.root, WorkspaceID: proto.PaneWorkspaceID(created.SpaceID)}, true, nil
 	}
 	return res, true, noAgentBranch(ctx)
 }

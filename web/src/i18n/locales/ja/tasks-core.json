@@ -188,5 +188,15 @@
   "open_pr": "PR を開く",
   "detail_breadcrumb_label": "タスク階層",
   "detail_subtasks_count": "サブタスク {done}/{total}",
-  "detail_subtasks_needs_you": "{count} 件要対応"
+  "detail_subtasks_needs_you": "{count} 件要対応",
+  "quick_add_label": "タスクをすばやく追加",
+  "quick_add_placeholder": "タスク名を入力して Enter で作成…",
+  "quick_add_submit": "タスクを作成",
+  "created_quick": "「{title}」を作成しました",
+  "view_details": "詳細を見る",
+  "saving": "保存中…",
+  "click_to_edit_title": "クリックしてタイトルを編集",
+  "click_to_edit_notes": "クリックしてメモを編集",
+  "notes_edit_hint": "フォーカスを外すか ⌘/Ctrl+Enter で保存 · Esc でキャンセル",
+  "retry_save": "再保存"
 }

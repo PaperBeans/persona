@@ -570,8 +570,8 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 		}
 		return nil, true, err
 	}
-	if method == "session.fork" {
-		// The response identifies the newly created branch, not its source.
+	if method == "session.fork" || method == DeviceAssistantAside {
+		// The response identifies the newly created branch (or side chat), not its source.
 		return out, true, nil
 	}
 	// Control replies may contain the physical session row. Only the public root

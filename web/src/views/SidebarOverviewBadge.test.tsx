@@ -71,14 +71,14 @@ describe("sidebar count explanations", () => {
     expect(home.title).toBe(said);
     expect(home.querySelector(".sr-only")?.textContent).toBe(said);
     expect(home.textContent).toBe(`${page}1${said}`);
-    expect(badge(home)?.className).toContain("text-attention");
+    expect(badge(home)?.className).toContain("text-status-needs-ink");
 
     const inboxSaid = t("sidebar.inbox_badge_title", { count: 1 });
     const inbox = link("/inbox");
     expect(inbox.title).toBe(inboxSaid);
     expect(inbox.querySelector(".sr-only")?.textContent).toBe(inboxSaid);
     expect(inbox.textContent).toBe(`${t("sidebar.nav_inbox")}1${inboxSaid}`);
-    expect(badge(inbox)?.className).toContain("text-attention");
+    expect(badge(inbox)?.className).toContain("text-status-needs-ink");
 
     act(() => root.render(<SidebarRail route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));
     await flush();

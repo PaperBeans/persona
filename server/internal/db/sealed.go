@@ -191,6 +191,10 @@ func (d *DB) ResealSecrets(ctx context.Context, fn func(sealed string) (string, 
 		return rep, err
 	}
 	defer tx.Rollback(context.Background())
+	// Re-sealing can wait up to lock_timeout and scan/update all sealed rows; SET LOCAL avoids false 57014 from the foreground pool default.
+	if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout = '0'`); err != nil {
+		return rep, err
+	}
 	if hub, err := hasAny(ctx, tx, hubOnlyTables()); err != nil {
 		return rep, err
 	} else if hub {
@@ -257,6 +261,10 @@ func (d *DB) SealingKeySettled(ctx context.Context, wait time.Duration) (*Sealin
 		return nil, err
 	}
 	defer tx.Rollback(context.Background())
+	// Waiting for an in-flight re-seal is bounded by lock_timeout and ctx, not the foreground pool's statement_timeout.
+	if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout = '0'`); err != nil {
+		return nil, err
+	}
 	if _, err := tx.Exec(ctx, fmt.Sprintf(`SET LOCAL lock_timeout = '%dms'`, wait.Milliseconds())); err != nil {
 		return nil, err
 	}

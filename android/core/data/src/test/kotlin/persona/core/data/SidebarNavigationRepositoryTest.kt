@@ -185,6 +185,35 @@ class SidebarNavigationRepositoryTest {
         assertEquals(authoritative, restarted.state.value.prefs)
     }
 
+    @Test fun readOnlyStatusSticksAcrossLaterSuccessfulFetches() = withScope { scope ->
+        // A 403 ReadOnly is the device's hub-granted role for the session. Once a write is refused with ReadOnly
+        // (which reverts the optimistic edit to the authoritative record), a later successful GET — the init refresh
+        // racing an explicit refresh, or a retry — must keep ReadOnly instead of overwriting it with Synced, while the
+        // hub's newer pages still update the shown prefs. This is the state-machine interleaving that made
+        // pendingUploadRejectedWith403RevertsWhenHubHasAuthoritativeRecord fail red on loaded CI.
+        val authoritative = SidebarPrefs(hidden = listOf("routines"))
+        val newer = SidebarPrefs(hidden = listOf("kb", "inbox"))
+        val api = FakeNavigationApi(
+            fetch = { NavigationFetchResult.Loaded(authoritative) },
+            save = { NavigationSaveResult.ReadOnly },
+        )
+        val repo = SidebarNavigationRepository(api, FakeConnection(), scope, ListSnapshotStore(temporary.newFolder()))
+        repo.refresh()
+        assertEquals(authoritative, repo.state.value.prefs)
+        assertEquals(NavigationSyncStatus.Synced, repo.state.value.syncStatus)
+
+        // The device tries an edit; the hub refuses it 403 and the repo reverts to the authoritative record.
+        assertFalse(repo.update(SidebarPrefs(hidden = listOf("kb"))))
+        assertEquals(authoritative, repo.state.value.prefs)
+        assertEquals(NavigationSyncStatus.ReadOnly, repo.state.value.syncStatus)
+
+        // A subsequent plain successful fetch returns newer authoritative pages; the read-only role stays sticky.
+        api.fetch = { NavigationFetchResult.Loaded(newer) }
+        repo.refresh()
+        assertEquals(newer, repo.state.value.prefs)
+        assertEquals(NavigationSyncStatus.ReadOnly, repo.state.value.syncStatus)
+    }
+
     @Test fun pendingUploadRejectedWith403RevertsWhenHubHasAuthoritativeRecord() = withScope { scope ->
         val disk = ListSnapshotStore(temporary.newFolder())
         val offlineApi = FakeNavigationApi(

@@ -197,7 +197,7 @@ describe("todo rows on a sessions push", () => {
     expect(state()?.parentElement?.className).toContain("text-orange");
     await act(async () => upsertSession(session("s1", { state: "needs_you", status: "blocked" })));
     expect(state()?.textContent).toBe(TODO_STATUS_INFO.needs_you.label);
-    expect(state()?.parentElement?.className).toContain("text-attention");
+    expect(state()?.parentElement?.className).toContain("text-status-needs-ink");
     expect(state()?.parentElement?.className).not.toContain("orange");
   });
 

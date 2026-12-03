@@ -324,7 +324,7 @@ def run(args):
                     expect(review_row.locator("[data-task-status]")).to_have_text("Supervisor reviewing")
                     expect(review_row.locator('[data-task-mark="stopped"]')).to_have_count(0)
                     capture("supervisor-review")
-                    expect(bar.locator('[data-tray-entry="parked"]')).to_contain_text("Parked")
+                    expect(bar.locator('[data-tray-entry="parked"]')).to_contain_text("Waiting")
                     expect(bar.locator('[data-tray-entry="pr"]')).to_have_count(0)
                     bar.locator('[data-tray-entry="parked"]').click()
                     merge_row = bar.locator('[data-pr-waiting-row="demo-waiting-merge"]')

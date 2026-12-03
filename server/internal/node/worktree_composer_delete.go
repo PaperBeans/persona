@@ -136,8 +136,8 @@ func (n *Node) worktreeDelete(ctx context.Context, kind, id string, raw json.Raw
 		if err != nil {
 			return nil, err
 		}
-		return proto.WorktreeDeletePreview{WorkspaceID: id, Kind: kind, HostID: "local", InstanceID: w.InstanceID,
-			Path: w.Path, Branch: strings.TrimPrefix(w.Branch, "refs/heads/"), Dirty: dirty,
+		return proto.WorktreeDeletePreview{WorkspaceID: proto.PaneWorkspaceID(id), Kind: proto.WorktreeDeletePreviewKind(kind), HostID: "local",
+			InstanceID: proto.WorktreeInstanceID(w.InstanceID), Path: w.Path, Branch: strings.TrimPrefix(w.Branch, "refs/heads/"), Dirty: dirty,
 			Folder: folderComposerWorkspace(w), PreviewToken: key}, nil
 	}
 	if time.Since(prior.created) > 10*time.Minute || !os.SameFile(prior.pathInfo, current.pathInfo) ||
@@ -185,18 +185,18 @@ func (n *Node) worktreeDelete(ctx context.Context, kind, id string, raw json.Raw
 		if errors.As(err, &rpcErr) && rpcErr.Code != "runtime_timeout" {
 			return nil, orcaErr(err)
 		}
-		return proto.WorktreeDeleteResult{WorkspaceID: id, State: "unknown"}, nil
+		return proto.WorktreeDeleteResult{WorkspaceID: proto.PaneWorkspaceID(id), State: proto.WorktreeDeleteResultStateUnknown}, nil
 	}
 	if result.Removing || !result.Removed {
-		state := "unknown"
+		state := proto.WorktreeDeleteResultStateUnknown
 		if result.Removing {
-			state = "removing"
+			state = proto.WorktreeDeleteResultStateRemoving
 		}
 		// Folder unregister replies may omit removed; catalog reconciliation is authoritative for folders.
 		if folderComposerWorkspace(w) {
 			return n.reconcileComposerDeletion(ctx, prior), nil
 		}
-		return proto.WorktreeDeleteResult{WorkspaceID: id, State: state}, nil
+		return proto.WorktreeDeleteResult{WorkspaceID: proto.PaneWorkspaceID(id), State: state}, nil
 	}
 	// Even a runtime completion acknowledgement must agree with the host-owned catalog and checkout disappearance.
 	completed := n.reconcileComposerDeletion(ctx, prior)
@@ -230,7 +230,7 @@ func sameComposerWorkspace(a, b orcart.Worktree) bool {
 
 func (n *Node) reconcileComposerDeletion(ctx context.Context, prior *composerDeletion) proto.WorktreeDeleteResult {
 	w := prior.workspace
-	res := proto.WorktreeDeleteResult{WorkspaceID: w.WorktreeID, State: "unknown"}
+	res := proto.WorktreeDeleteResult{WorkspaceID: proto.PaneWorkspaceID(w.WorktreeID), State: proto.WorktreeDeleteResultStateUnknown}
 	h, err := n.hostOfKind("orca")
 	if err != nil {
 		return res
@@ -254,9 +254,9 @@ func (n *Node) reconcileComposerDeletion(ctx context.Context, prior *composerDel
 		if !sameComposerWorkspace(w, current) {
 			return res
 		}
-		res.State = "present"
+		res.State = proto.WorktreeDeleteResultStatePresent
 		if current.Removing {
-			res.State = "removing"
+			res.State = proto.WorktreeDeleteResultStateRemoving
 		}
 		return res
 	}
@@ -265,7 +265,7 @@ func (n *Node) reconcileComposerDeletion(ctx context.Context, prior *composerDel
 			return res
 		}
 	}
-	res.Removed, res.State = true, "removed"
+	res.Removed, res.State = true, proto.WorktreeDeleteResultStateRemoved
 	return res
 }
 

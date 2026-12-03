@@ -154,6 +154,7 @@ describe("the sidebar's Recent (#4873, #5195)", () => {
       conv("old", { assistant: true, archived: true }), // the answer leaves archived ones out
       conv("gone", { assistant: true, deleted: true }),
       conv("health", { assistant: true, space: "health" }), // another space's
+      conv("aside", { assistant: true, origin: "aside", folded_as: "side", folded_under: "main" }), // a side chat: its parent's panel only
     ];
     const made = [
       conv("lark", { assistant: true, origin: "lark_agent" }), // an integration's POST /assistant/conversations

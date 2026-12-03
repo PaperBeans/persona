@@ -38,6 +38,22 @@ describe("extension palette tokens", () => {
   });
 });
 
+describe("cross-client Needs-you tokens", () => {
+  const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+  const block = (scheme: "light" | "dark") => (scheme === "light" ? /:root\s*\{([^}]+)\}/ : /\.dark\s*\{([^}]+)\}/).exec(css)?.[1] ?? "";
+  const token = (scheme: "light" | "dark", name: string) => new RegExp(`--${name}:\\s*(#[0-9a-f]+)`, "i").exec(block(scheme))?.[1] ?? "";
+
+  it.each([
+    { scheme: "light" as const, dot: "#007aff", ink: "#0057a2", caution: "#855500" },
+    { scheme: "dark" as const, dot: "#0a84ff", ink: "#63adff", caution: "#f2bb6b" },
+  ])("keeps $scheme Needs-you blue separate from amber caution", ({ scheme, dot, ink, caution }) => {
+    expect(token(scheme, "status-needs")).toBe(dot);
+    expect(token(scheme, "status-needs-ink")).toBe(ink);
+    expect(token(scheme, "attention")).toBe(caution);
+    expect(contrast(token(scheme, "status-needs-ink"), token(scheme, "field"))).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
 describe("page tokens", () => {
   // What pageToken read from the whole stylesheet before it got only the token map (page-tokens.ts).
   const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");

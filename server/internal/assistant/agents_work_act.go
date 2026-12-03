@@ -296,6 +296,9 @@ func workCard(machine string, c proto.Session, w proto.WorkState, id string) pro
 	}
 	if w.By == conversationReplyBy {
 		ix.Private = true // Inferred prose must never grant a supervisor decision rights.
+		if src := conversationReplySource(c); src != "" {
+			ix.SessionTitle = src
+		}
 	}
 	return markWorkCardDefers(ix)
 }

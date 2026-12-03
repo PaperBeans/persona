@@ -45,5 +45,9 @@ it("lays a Persona conversation's menu out in the phone's sections and order, ev
   const main = groupAssistantMenu(["profile", "kb", "compact", "clear", "newmain", "copyinfo", "background-activity", "info", "sid", "cwd"].map(action));
   expect(keys(main)).toEqual(["kb", "profile", "background-activity", "cwd", "copyinfo", "sid", "compact", "clear", "newmain", "info"]);
   expect(main.filter((item) => item.divider).map((item) => item.key)).toEqual(["cwd", "compact", "info"]);
+  // Ask on the side… heads the context section, just before Compact
+  const side = groupAssistantMenu(["profile", "kb", "side-chat", "compact", "copyinfo", "info"].map(action));
+  expect(keys(side)).toEqual(["kb", "profile", "copyinfo", "side-chat", "compact", "info"]);
+  expect(side.filter((item) => item.divider).map((item) => item.key)).toEqual(["copyinfo", "side-chat", "info"]);
   expect(groupAssistantMenu([])).toEqual([]);
 });

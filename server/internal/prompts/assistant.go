@@ -244,15 +244,6 @@ type SnapshotPlan struct {
 	Tasks  int       // how many tasks it has
 }
 
-// SnapshotNotified is one notification the user was sent: when, at which push level ("P0" interrupts, "P1" does not),
-// its title (clipped, never the body) and whether quiet mode held it back from the phone.
-type SnapshotNotified struct {
-	At    time.Time
-	Level string
-	Title string
-	Held  bool
-}
-
 // SnapshotAsked is an ask_user question that became a to-do (#1617): what was asked, the to-do, when it was asked (in the
 // user's zone).
 type SnapshotAsked struct {

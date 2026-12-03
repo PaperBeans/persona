@@ -97,6 +97,15 @@ func TestNotifyUserFeishuCopyFollowsPushGradingOverTheBus(t *testing.T) {
 		if res.StatusCode != http.StatusOK {
 			t.Fatalf("PUT push grading switch %s: %d %s", body, res.StatusCode, b)
 		}
+		// The hub tells the manager of the switch a moment later (managerUpdated), and the manager re-reads its MCP
+		// tool visibility on that update, refusing tool calls until it is done: wait until it has the switch, then
+		// for that update, or a notify_user below lands in the re-read.
+		v, _ := testAssistants.Load(h)
+		bh := v.(*testAssistant).bh
+		eventually(t, 10*time.Second, "the manager to hear the push grading switch", func() bool {
+			hello, _ := bh.Hello(context.Background())
+			return hello.QuietPush == on
+		})
 		settleAssistant(h)
 	}
 	held := func(title string) string {

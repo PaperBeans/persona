@@ -18,7 +18,7 @@
   "days_one": "{count} day",
   "days_other": "{count} days",
   "waiting_age": "Waiting {age}",
-  "parked_age": "Parked {age}",
+  "parked_age": "Waiting {age}",
   "last_contact": "Last asked by {sender} · {time} · {channel}",
   "contact_unknown": "Sent request not recorded",
   "wake": "Expected change: {wake}",

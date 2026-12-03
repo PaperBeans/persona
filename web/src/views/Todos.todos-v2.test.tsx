@@ -3,11 +3,12 @@ import { conversationID, todoID } from "../lib/ids-wire";
 import { act } from "react";
 import { describe, expect, it } from "vitest";
 import type { Todo, TodoBoardProjection } from "../lib/todos";
-import { clickKind, flush, host, HOUR, iso, kindFilterEl, patchAssistant, render, remountRoot, root, summary, t, view, visibleTodoIds } from "../features/todos/testdata/render-todos-v2";
+import { clickKind, flush, host, HOUR, iso, kindFilterEl, kindMenuRows, openFilterMenu, patchAssistant, render, remountRoot, root, summary, t, view, visibleTodoIds } from "../features/todos/testdata/render-todos-v2";
 
 describe("TodosView under todos_v2 Labs toggle (#14642)", () => {
   it("renders identically to legacy when todos_v2 is false or omitted by an older Hub", async () => {
     await render({ todosV2: undefined, selectedId: "personal_plain" });
+    expect(host.querySelector("[data-testid=todos-kind-filter]")).toBeNull();
     expect(kindFilterEl()).toBeNull();
     expect(host.querySelector("[data-testid=todo-project-tag]")).toBeNull();
     const legacyHtml = host.querySelector("[data-testid=todos-list-column]")?.innerHTML;
@@ -18,6 +19,7 @@ describe("TodosView under todos_v2 Labs toggle (#14642)", () => {
     await act(async () => root.unmount());
     remountRoot();
     await render({ todosV2: false, selectedId: "personal_plain" });
+    expect(host.querySelector("[data-testid=todos-kind-filter]")).toBeNull();
     expect(kindFilterEl()).toBeNull();
     expect(host.querySelector("[data-testid=todo-project-tag]")).toBeNull();
     expect(host.querySelector("[data-testid=todos-list-column]")?.innerHTML).toBe(legacyHtml);
@@ -26,7 +28,15 @@ describe("TodosView under todos_v2 Labs toggle (#14642)", () => {
 
   it("shows All / To-dos / Tasks filter under todos_v2=true with consistent counts before view placement", async () => {
     await render({ todosV2: true });
+    // The type choice sits in the filter menu's first section (#18023); no standalone segmented control remains.
+    expect(host.querySelector("[data-testid=todos-kind-filter]")).toBeNull();
+    await openFilterMenu();
     expect(kindFilterEl()).toBeTruthy();
+    expect(kindMenuRows().map((b) => b.textContent?.trim())).toEqual([
+      t("todos.kind_filter_all"),
+      t("todos.kind_filter_todos"),
+      t("todos.kind_filter_tasks"),
+    ]);
     // Under todos_v2 (#14830), redundant 5-part summary is replaced by concise needs-you pill; Done starts folded.
     expect(host.querySelector("[data-testid=todos-summary]")).toBeNull();
     expect(host.querySelector("[data-testid=todos-header-attention]")?.textContent).toContain(t("todos.v2_header_needs_you", { count: 1 }));

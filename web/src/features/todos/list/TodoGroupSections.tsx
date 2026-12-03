@@ -20,7 +20,7 @@ import type { TodoRowView } from "./todo-row-view";
 import { TodoListItem } from "./TodoListItem";
 import { ownerCount, OwnerMarkCount } from "./TodoRowMarks";
 
-const TREE_TONE: Record<TreeState, string> = { needs_you: "text-attention", working: "text-orange", bg_waiting: "text-status-waiting", waiting: "text-ink-2", done: "text-ink-3" };
+const TREE_TONE: Record<TreeState, string> = { needs_you: "text-status-needs-ink", working: "text-orange", bg_waiting: "text-status-waiting", waiting: "text-ink-2", done: "text-ink-3" };
 
 /** Section-local parent/child hierarchy row for Direction and Project groupings under todos_v2 (#16939, #17938). */
 function TodoHierarchyRow({

@@ -16,6 +16,7 @@ type healthDeepDB interface {
 	QueryRow(ctx context.Context, query string, args ...any) pgx.Row
 	PoolStats() db.PoolStatsReport
 	AgedIdleInTx(ctx context.Context, minAge time.Duration) ([]db.IdleInTx, error)
+	LockWaits(ctx context.Context, minAge time.Duration) ([]db.LockWait, error)
 }
 
 type extensionLeaseAgeReader interface {
@@ -44,6 +45,7 @@ func (s *Service) healthDeepReport(ctx context.Context, ext Extensions) assistan
 	stats := hdb.PoolStats()
 	rep.DBPoolReentrantAcquireTotal = stats.ReentrantAcquireTotal
 	rep.DBPoolSaturatedTotal = stats.SaturatedTotal
+	rep.DBLockNotAvailableTotal = stats.LockNotAvailableTotal
 	rep.Pools = make([]assistantwire.PoolStatView, 0, len(stats.Pools))
 	fgSaturated := false
 	for _, p := range stats.Pools {
@@ -84,6 +86,19 @@ func (s *Service) healthDeepReport(ctx context.Context, ext Extensions) assistan
 				PID:         row.PID,
 				Application: row.Application,
 				AgeSeconds:  row.Age.Seconds(),
+				Query:       row.Query,
+			})
+		}
+	}
+
+	if waits, err := hdb.LockWaits(ctrlCtx, 0); err == nil {
+		rep.DBLockWaiting = len(waits)
+		for _, row := range waits {
+			rep.DBLockWaitRows = append(rep.DBLockWaitRows, assistantwire.LockWaitView{
+				PID:         row.PID,
+				Application: row.Application,
+				AgeSeconds:  row.Age.Seconds(),
+				WaitEvent:   row.WaitEvent,
 				Query:       row.Query,
 			})
 		}

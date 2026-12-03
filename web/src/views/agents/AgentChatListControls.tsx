@@ -366,7 +366,7 @@ export const AgentChatListRow = memo(function AgentChatListRow({
             (line?.lead || previewText) && (
               <span className="truncate text-submeta leading-4 text-ink-3">
                 {line?.lead && (
-                  <span className={cx("mr-1 font-medium", line.tone === "reply" ? "text-green" : "text-attention")}>
+                  <span className={cx("mr-1 font-medium", line.tone === "reply" ? "text-green" : "text-status-needs-ink")}>
                     {line.lead}
                   </span>
                 )}

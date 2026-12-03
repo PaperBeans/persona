@@ -502,7 +502,8 @@ export struct ModelLaunchersDirectory {
   }
 
   build() {
-    Column({ space: Tokens.spaceM }) {
+    Column() {
+      Column({ space: Tokens.spaceM }) {
       // Search + Add Provider bar
       Row({ space: Tokens.spaceS }) {
         TextInput({ text: this.query, placeholder: tr('pw_dir_search_placeholder') })
@@ -694,12 +695,14 @@ export struct ModelLaunchersDirectory {
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
-    .bindSheet($$this.wizardOpen, this.wizardSheetBuilder(), {
+    .bindSheet($$this.detailOpen, this.detailSheetBuilder(), {
       height: SheetSize.LARGE,
       showClose: false,
       onWillDismiss: (dismiss: DismissSheetAction) => { dismiss.dismiss(); }
     })
-    .bindSheet($$this.detailOpen, this.detailSheetBuilder(), {
+    }
+    .width('100%')
+    .bindSheet($$this.wizardOpen, this.wizardSheetBuilder(), {
       height: SheetSize.LARGE,
       showClose: false,
       onWillDismiss: (dismiss: DismissSheetAction) => { dismiss.dismiss(); }

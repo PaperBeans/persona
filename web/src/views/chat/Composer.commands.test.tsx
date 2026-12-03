@@ -145,7 +145,7 @@ describe("the send button with a picker command", () => {
 describe("confirming /clear from the slash palette", () => {
   const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
   const button = (label: "Confirm" | "Cancel") => {
-    const text = t(label === "Confirm" ? "chat-composer.confirm_ok" : "chat-composer.confirm_cancel");
+    const text = t(label === "Confirm" ? "chat-composeroverlays.confirm_ok" : "common.cancel");
     return [...dialog()!.querySelectorAll("button")].find((el) => el.textContent?.trim() === text)!;
   };
 

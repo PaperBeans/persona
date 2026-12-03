@@ -12,7 +12,7 @@ import { contextMenuProps } from "../ui/context-menu";
 import { Icon } from "../ui/icons";
 import type { MenuAt } from "../ui/menu-model";
 import { lazyDialog } from "./LazyOverlay";
-import type { GoFn, NavPage, RegFn } from "./SidebarParts";
+import { pageLabel, type GoFn, type NavPage, type RegFn } from "./SidebarParts";
 import { NavRow } from "./SidebarRows";
 
 const PageGroupNameDialog = lazyDialog(() => import("./PageGroupNameDialog").then((m) => m.PageGroupNameDialog));
@@ -150,6 +150,7 @@ export const SidebarPageList = memo(function SidebarPageList({ list, reg, hover,
 function PageFold({ id, title, pages, activeKey, onMenu, children }: { id: string; title: string; pages: NavPage[]; activeKey: string; onMenu?: (at: MenuAt) => void; children: React.ReactNode }) {
   const [open, toggle] = usePageGroupOpen(id, pages.some((p) => p.k === activeKey));
   const waiting = open ? 0 : pages.reduce((n, p) => n + (typeof p.badge === "number" ? p.badge : 0), 0);
+  const waitingLabel = pages.filter((p) => typeof p.badge === "number").map(pageLabel).join(t("sidebar.list_separator"));
   return (
     <div data-page-group={id} className="flex flex-col gap-px">
       <button
@@ -163,7 +164,7 @@ function PageFold({ id, title, pages, activeKey, onMenu, children }: { id: strin
           <Icon name="chevron" size={11} stroke={2.2} className="transition-transform" style={{ transform: open ? "none" : "rotate(-90deg)" }} />
         </span>
         <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
-        {waiting > 0 && <span className="shrink-0 text-label font-semibold text-attention tabular-nums">{waiting}</span>}
+        {waiting > 0 && <span title={waitingLabel} className="shrink-0 text-label font-semibold text-status-needs-ink tabular-nums"><span aria-hidden>{waiting}</span><span className="sr-only">{waitingLabel}</span></span>}
       </button>
       {open && <div className={cx("flex flex-col gap-px pl-3")}>{children}</div>}
     </div>

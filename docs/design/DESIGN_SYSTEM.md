@@ -922,7 +922,9 @@ With no worker running, the panel says "Waiting for worker". It opens and closes
 - the Team panel's strip, with the sides flat (sides of sides too): needs you first, then working, then by last activity, newest first, stopped ones last. Each pill is the `StatusMark` and the session's title; its tooltip and spoken name add the plain state word. No ids, paths, engine or model names;
 - the shown side's own conversation, the chat page without its header (its composer, its cards and Stop), landed at the message a link asked for.
 
-It never opens by itself: by hand, or for a link to a side (a deep link, a notification, a card in Needs you or the Inbox, a search hit), which opens the parent with that side shown, at any width. With no side left it says "No side sessions". There is no action that starts a side session (the desktop app makes them). A session with both workers and sides shows both controls, each with its own panel. Why the Team panel's layout and not a new one: it is already the web's way to read and answer another session from a session's page, and two layouts for the same job would differ in their keys and their ends (principle 4).
+It never opens by itself: by hand, or for a link to a side (a deep link, a notification, a card in Needs you or the Inbox, a search hit), which opens the parent with that side shown, at any width. With no side left it says "No side sessions". Side sessions are started from the parent's ⋯ with **Ask on the side…** (an Agent's, #19005; an assistant chat's, below) or by the desktop app.
+
+An **assistant side chat** (web; `docs/protocol/protocol.md` "Assistant side chats") uses this panel unchanged and adds two things, both for everyday users who need to know why it will not act for them (principle 3). Under the panel's header, after the side's title, a **Read-only** pill (`Pill`; zh-Hans 只读, ja 読み取り専用) with a tooltip and spoken text saying it can read but cannot send messages, start work or change anything, and how to bring a reply back. In a reply's ⋯ and its context menu, **Send to main chat** (zh-Hans 发给主对话, ja メインチャットに送る; "Send to <title>" when the parent is another chat) puts the reply into the parent chat's composer as a "Use as context" card and sends nothing: the owner reads it there and sends it, the side's only way to change anything. The entry is one item in the assistant chat's menu, **Ask on the side…**, at the head of its context group before Compact; new items in the assistant menu keep #13396's restraint (one item per job, the menu stays scannable) even though its top-level count is not capped. There is no header button for it: the Side sessions control appears only once the chat has a side (principle 2). A session with both workers and sides shows both controls, each with its own panel. Why the Team panel's layout and not a new one: it is already the web's way to read and answer another session from a session's page, and two layouts for the same job would differ in their keys and their ends (principle 4).
 
 The closeout card (web, #3612; `web/src/views/chat/CloseoutCard.tsx`) is a stopped Agent session's own account of its work, drawn above the transcript and never inside a message: the card surface (`rounded-card`, `bg-surface`, `shadow-card`) at the chat column's width, a head that folds the details (`Collapse`), and label / value rows. It says it is the Agent's own report. A claim the hub checked shows the finding beside it in one of three states that differ in words, mark and color: confirmed (`--green` with the check), contradicted (`--orange` on `--orange-tint` with the warning mark) and not checked (`--ink-3`). Why a new card: no existing surface sets a claim against a finding, and a status tint over the whole card would read as an error, which a closeout is not (`docs/web/web.md`, "Color hierarchy and quiet surfaces"). Other clients that draw it keep the three states and the "own report" line. iOS (`apple/Persona/Views/Chat/CloseoutCard.swift`) draws it in the chat's folding header on the plain well fill the goal bar and the workflow card use there (glass does not fade with the header), with `Theme.positive` and the check for confirmed, the caution `Chip` with the warning mark for contradicted, and secondary words with a dash for not checked. Its head is one button the height of a tap target at every text size (`tapTarget`, section 6.3), the card's own top and bottom padding inside it. Verified commands named by inline code or recognizable command text add factual command evidence beside the claim, matched only against this closeout exchange's normalized tool calls and results. The evidence shows the actual recorded command and, as recorded, a numeric exit, `is_error`, background or running state, no match, or unavailable evidence; `is_error: false` is not an exit 0 and no match never means the command definitely did not run. Folded records load on demand through the transcript's existing fold reader; a failed or capped read stays unavailable with Retry, not not-found. This adds no green verification badge, model judgment or approval.
 
@@ -1010,12 +1012,14 @@ existing overview list style.
 ### 3.4 Lists and rows
 
 **Prose-only Assistant questions (#21083).** Everyday users see a recognized direct decision request in the existing
-Needs you question surface as **Waiting for your reply in the conversation**, with the original question and no
-invented choices. Reply in the conversation or send a replacement structured question to clear it. This inferred
-entry never authorizes work or supplies a default. Reuse the current question layout, navigation and count;
-there is no additional setting or visual style. The existing per-interaction request-home fields also surface a
-direction's fallback in Main; answering still targets the original direction. The assistant's next context asks it to
-repair a still-open question.
+Needs you question surface as **Waiting for your reply in the conversation**, with the full question paragraph (and
+attached options when present), the originating conversation in the card header, a **View in Chat** entry back to the
+originating conversation, and no invented choices. Relays, status reports, declarative summaries, bare list titles, and
+turns that already sent a formal question card do not produce a fallback. Reply in the conversation or send a
+replacement structured question to clear it. This inferred entry never authorizes work or supplies a default. Reuse the
+current question layout, navigation and count; there is no additional setting or visual style. The existing
+per-interaction request-home fields also surface a direction's fallback in Main; answering still targets the original
+direction. The assistant's next context asks it to repair a still-open question.
 
 
 - **Android Agents seen rows** (#12584): reading a visible Unread or Just finished row keeps it in place as Seen for the
@@ -2450,6 +2454,13 @@ Cancel together at every text size. A waiting question or approval blocks the ac
 above the composer, with the chat footer reserving their height. A stale confirmation refreshes the chat and
 requires a new user action. Earlier messages and cards open on request from the chat's
 oldest edge. An older message link opens a focused window without expanding the default transcript.
+
+For owners clearing routine verifications (#21863), **Accept all N** sits beside **All** in the main conversation's
+To verify tray (iOS: its Needs you tray) only when two or more plain verifications wait. Acceptance cannot be undone
+from the app, so it asks once (`askConfirm` on the web, a confirmation dialog on Apple) with the count in the title, a
+message saying decisions, questions and approvals stay for one-by-one answers, and a button that repeats the verb
+(**Accept all**). The button shows its busy state at once; the result toast says how many were accepted and how many
+are left to look at one by one. The hub decides which items qualify, so the client never widens the set.
 
 Severity ladder to adopt:
 

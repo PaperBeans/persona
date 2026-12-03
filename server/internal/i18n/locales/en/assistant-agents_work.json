@@ -65,5 +65,6 @@
   "relay_why_done": "\n(Persona authorized it but couldn't tell the agent: tap “Authorized, go on”)",
   "conversation_invalid": "Conversation invalid: its compacted context belongs to another account. Start a new conversation to continue.",
   "conversation_reply": "Waiting for your reply in the conversation",
+  "conversation_reply_from": "From “{source}”",
   "conversation_reply_question": "Waiting for your reply in the conversation:\n{question}"
 }

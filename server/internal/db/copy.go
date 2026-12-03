@@ -75,6 +75,10 @@ func CopyTables(ctx context.Context, from, to *DB, logf func(string, ...any)) (C
 		return rep, err
 	}
 	defer srcTx.Rollback(context.WithoutCancel(ctx))
+	// Large table COPY streams can legitimately exceed the pool's statement_timeout; SET LOCAL scopes the exemption to this transaction.
+	if _, err := srcTx.Exec(ctx, `SET LOCAL statement_timeout = '0'`); err != nil {
+		return rep, err
+	}
 	if err := requireBaselineManagerData(ctx, srcTx); err != nil {
 		return rep, fmt.Errorf("source: %w", err)
 	}
@@ -100,6 +104,10 @@ func CopyTables(ctx context.Context, from, to *DB, logf func(string, ...any)) (C
 		return rep, err
 	}
 	err = pgx.BeginTxFunc(ctx, to.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		// Exempt the COPY load transaction from the pool's statement_timeout without affecting pooled reuse after commit/rollback.
+		if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout = '0'`); err != nil {
+			return err
+		}
 		if err := lockMigrationTx(ctx, tx); err != nil {
 			return err
 		}

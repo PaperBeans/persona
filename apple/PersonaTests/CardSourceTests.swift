@@ -100,4 +100,25 @@ struct CardSourceTests {
         let items = [item(1, "assistant", .text, "Hello")]
         #expect(CardSource.source(for: card("Which?", call: "toolu_gone"), in: items) == nil)
     }
+
+    @Test func aConversationReplyFallbackFindsItsAssistantReply() {
+        let items = [
+            item(1, "user", .text, "Any blockers?"),
+            item(2, "assistant", .text, "Status update without a question."),
+            item(3, "assistant", .text, "1. **Should we ship the new iOS build now**:\n   - Option A: Ship now\n   - Option B: Wait until tomorrow"),
+        ]
+        var fallback = Interaction(id: "work_reply", machineID: "m", sessionID: "lead", kind: .question)
+        fallback.toolName = "persona_triage"
+        fallback.questions = [
+            Question(
+                question: "Waiting for your reply in the conversation:\n1. Should we ship the new iOS build now:\n- Option A: Ship now\n- Option B: Wait until tomorrow",
+                header: "From “Persona Direction”",
+                multiSelect: false,
+                options: []
+            ),
+        ]
+        #expect(fallback.isConversationReplyFallback)
+        #expect(CardSource.item(for: fallback, in: items) == "3#0")
+        #expect(CardSource.source(for: fallback, in: items) == "3#0")
+    }
 }

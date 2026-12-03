@@ -1,0 +1,228 @@
+package assistant
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/nodeproto"
+	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/rpc"
+)
+
+// Side chats of assistant conversations (docs/assistant/assistant.md "Side chats"): the owner asks a question beside an
+// assistant conversation (the main chat, a direction's lead, an ordinary chat) without interrupting it or adding to it.
+// The side knows the conversation (a copy of it, or a record) and is read-only for every Persona tool
+// (aside_policy.go): it never supervises, sends, dispatches, asks through a card or changes anything. Its one write
+// path is the owner's: the apps bring one of its replies into the conversation's composer for the owner to send.
+//
+// POST /api/v1/assistant/conversations/{id}/aside {text, lang?, client_msg_id?, machine_id?} → {session_id, send_error?}
+//
+// The side's origin is noted before anything exists on the node (the copy takes the id chosen here), so no moment
+// has an unmarked copy of the conversation with every tool; a node too old to make a read-only side is refused (409
+// aside_unsupported) rather than given a plain branch.
+
+// DeviceAssistantAside and DeviceAssistantAsideLink are the node's side chat calls (node/assistant_aside.go).
+const (
+	DeviceAssistantAside     = "assistant.aside"
+	DeviceAssistantAsideLink = "assistant.aside_link"
+)
+
+// asideTextCap bounds the question, in runes (the Agent side chats' cap).
+const asideTextCap = 32000
+
+// asideTitleCap bounds the side's name, cut from the question, in runes.
+const asideTitleCap = 40
+
+type asideRequest struct {
+	Text        string `json:"text"`
+	Lang        string `json:"lang"`
+	ClientMsgID string `json:"client_msg_id"`
+	MachineID   string `json:"machine_id"` // "" is the conversation's own
+}
+
+type asideResult struct {
+	SessionID string `json:"session_id"`
+	SendError string `json:"send_error,omitempty"`
+}
+
+// asideNodeResult is assistant.aside's answer (node/assistant_aside.go assistantAsideResult).
+type asideNodeResult struct {
+	SessionID string `json:"session_id"`
+	MidTurn   bool   `json:"mid_turn"`
+	Record    string `json:"record"`
+	Agent     string `json:"agent"`
+	Launcher  string `json:"launcher"`
+	Model     string `json:"model"`
+	Parent    string `json:"parent"`
+}
+
+// asideError is a refusal with its code and the HTTP status it goes out as.
+type asideError struct {
+	status int
+	code   string
+	err    error
+}
+
+func (e *asideError) Error() string { return e.err.Error() }
+func (e *asideError) Unwrap() error { return e.err }
+
+func asideRefused(status int, code, key string) error {
+	return &asideError{status: status, code: code, err: i18n.Err("assistant-aside." + key)}
+}
+
+func (s *Service) asideRoutes() {
+	s.handle("POST /api/v1/assistant/conversations/{id}/aside", func(w http.ResponseWriter, r *http.Request) {
+		if !fullRole(r) {
+			apierr.Write(w, http.StatusForbidden, errors.New("only a full device can open a side chat"))
+			return
+		}
+		var in asideRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+			apierr.Write(w, http.StatusBadRequest, err)
+			return
+		}
+		lang := s.appLang(r.Context(), in.Lang)
+		ctx := i18n.With(r.Context(), lang)
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute) // a copy, then a process to start for its first message
+		defer cancel()
+		res, err := s.openAside(ctx, in.MachineID, r.PathValue("id"), in, lang)
+		var ae *asideError
+		switch {
+		case errors.As(err, &ae):
+			apierr.WriteCode(w, ae.status, ae.code, errors.New(i18n.Localize(ae.err, lang)))
+		case err != nil:
+			apierr.Call(w, err)
+		default:
+			apierr.WriteJSON(w, res)
+		}
+	})
+}
+
+// openAside opens a side chat of conversation id (its public id) with the question in.Text.
+func (s *Service) openAside(ctx context.Context, machine, id string, in asideRequest, lang i18n.Lang) (asideResult, error) {
+	text := strings.TrimSpace(in.Text)
+	if text == "" {
+		return asideResult{}, asideRefused(http.StatusBadRequest, "aside_text_required", "text_required")
+	}
+	if utf8.RuneCountInString(text) > asideTextCap {
+		return asideResult{}, asideRefused(http.StatusBadRequest, "aside_text_too_long", "text_too_long")
+	}
+	id = strings.TrimSpace(id)
+	if machine == "" {
+		machine = s.directionMachine(ctx, s.settings(ctx), id)
+	}
+	if err := s.asideEligible(ctx, machine, id); err != nil {
+		return asideResult{}, err
+	}
+	if !s.asideNodeReady(machine) {
+		return asideResult{}, asideRefused(http.StatusConflict, "aside_unsupported", "node_outdated")
+	}
+	parentTitle := ""
+	if c, ok := s.session(ctx, machine, id); ok {
+		parentTitle = strings.TrimSpace(c.Title)
+	}
+	sideID := newSessionReviewUUID()
+	// Noted first: should the copy exist and its answer be lost, it is a read-only side, never an ordinary chat.
+	s.originSet(ctx, machine, sideID, OriginAside, id, "")
+	var made asideNodeResult
+	err := s.call(ctx, machine, DeviceAssistantAside, map[string]any{"session_id": id, "new_session_id": sideID, "title": asideTitle(text)}, &made)
+	if err != nil {
+		var re *rpc.Error
+		if errors.As(err, &re) && re.Code == "aside_unsupported" {
+			return asideResult{}, &asideError{status: http.StatusConflict, code: "aside_unsupported", err: err}
+		}
+		return asideResult{}, err
+	}
+	note := prompts.AssistantAside{Language: string(lang), Parent: parentTitle, Message: text}
+	if made.SessionID != "" {
+		if made.SessionID != sideID { // a node that picked its own id: noted as well before the first message
+			s.originSet(ctx, machine, made.SessionID, OriginAside, id, "")
+		}
+		note.Forked, note.MidTurn = true, made.MidTurn
+		res := asideResult{SessionID: made.SessionID}
+		params := map[string]any{"session_id": made.SessionID, "text": prompts.RenderAssistantAside(note)}
+		if in.ClientMsgID != "" {
+			params["client_msg_id"] = in.ClientMsgID
+		}
+		if err := s.call(ctx, machine, DeviceAssistantSend, params, nil); err != nil {
+			res.SendError = i18n.Localize(err, lang)
+		}
+		return res, nil
+	}
+	// No copy (a Codex conversation): a new conversation on what it runs on, told the record.
+	note.Record = made.Record
+	sess, err := s.Start(ctx, StartParams{MachineID: machine, Launcher: made.Launcher, Model: made.Model,
+		Text: prompts.RenderAssistantAside(note), Origin: OriginAside, OriginRef: id, ClientMsgID: in.ClientMsgID})
+	if err != nil {
+		return asideResult{}, err
+	}
+	parent := firstNonEmpty(made.Parent, id)
+	if err := s.call(ctx, sess.MachineID, DeviceAssistantAsideLink, map[string]any{"session_id": sess.SessionID, "side_of": parent}, nil); err != nil {
+		s.logf("assistant: link side chat %s to %s: %v", short(sess.SessionID), short(parent), err)
+	}
+	return asideResult{SessionID: sess.SessionID}, nil
+}
+
+// asideNodeReady: machine's node makes read-only side chats (nodeproto.AssistantAside).
+func (s *Service) asideNodeReady(machine string) bool {
+	if s.asideAnnounced != nil {
+		return s.asideAnnounced(machine)
+	}
+	nodes, ok := s.physicalDevices().(nodeAnnouncer)
+	return ok && nodes.NodeAnnounced(machine, nodeproto.AssistantAside)
+}
+
+// asideEligible refuses a side chat of a conversation that cannot have one: not an assistant conversation of this
+// manager's, archived, in a space (health), a guest's, an Inbox handling chat, the background supervisor, a scheduled
+// task's own conversation, a meeting's room, or a side chat itself.
+func (s *Service) asideEligible(ctx context.Context, machine, id string) error {
+	unsupported := asideRefused(http.StatusConflict, "aside_unsupported", "unsupported")
+	if id == "" || machine == "" {
+		return unsupported
+	}
+	c, ok := s.session(ctx, machine, id)
+	if !ok || !c.Assistant || c.IsDeleted() || c.Archived || c.Space != "" {
+		return unsupported
+	}
+	if s.isBackground(ctx, id) || s.isRoom(id) {
+		return unsupported
+	}
+	if _, guest, err := s.guestOf(ctx, machine, id); err != nil {
+		return err
+	} else if guest {
+		return unsupported
+	}
+	b := &s.origins
+	b.mu.Lock()
+	if !s.originsLocked(ctx) {
+		b.mu.Unlock()
+		return errors.New("the conversations' origins could not be read")
+	}
+	origin := ""
+	if o := b.m[id]; o != nil {
+		origin = o.Origin
+	}
+	b.mu.Unlock()
+	switch origin {
+	case OriginInbox, OriginAside, OriginTask:
+		return unsupported
+	}
+	return nil
+}
+
+// asideTitle is a side chat's name: its question on one line, cut.
+func asideTitle(text string) string {
+	t := strings.Join(strings.Fields(text), " ")
+	if r := []rune(t); len(r) > asideTitleCap {
+		t = string(r[:asideTitleCap]) + "…"
+	}
+	return t
+}

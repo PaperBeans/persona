@@ -35,7 +35,7 @@ const TONE: Record<TodoTone, string> = {
   amber: "bg-orange-tint text-orange",
   idle: "bg-field text-ink-2",
   off: "bg-field text-ink-3",
-  attention: "bg-field text-attention",
+  attention: "bg-field text-status-needs-ink",
 };
 
 export function SpacePage({ mid, space: routeName, workspaceId, onToggleSidebar }: { mid: string; space: string; workspaceId?: string; onToggleSidebar: () => void }) {

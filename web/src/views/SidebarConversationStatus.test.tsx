@@ -248,7 +248,7 @@ describe("an unread Persona chat's sidebar mark (#13425)", () => {
     await show();
     expect(markOf("trip")).toBeNull();
     expect(restOf("trip")).not.toBeNull();
-    expect(rowOf("trip").querySelector(".text-attention")?.textContent).toBe("1");
+    expect(rowOf("trip").querySelector(".text-status-needs-ink [aria-hidden='true']")?.textContent).toBe("1");
     expect(markOf("notes")!.getAttribute("data-state")).toBe("working");
     expect(markOf("notes")!.getAttribute("data-shape")).toBe("arc");
     // a reply after the work: the arc gives way to the unread mark

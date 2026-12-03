@@ -5,9 +5,9 @@ import { cx } from "./atoms";
 
 export type CountTone = "needs" | "neutral" | "accent";
 const COUNT_TONE: Record<CountTone, string> = {
-  // the web's Needs-you counts as they are drawn today (the sidebar's, SidebarParts BADGE_CLASS.attention); #4653 turns
-  // every one of them to the Needs-you blue of DECISIONS 11-11 at once, this one with them
-  needs: "bg-field text-attention",
+  // the web's Needs-you counts as they are drawn today (the sidebar's, SidebarParts BADGE_CLASS.attention);
+  // --status-needs-ink matches the Apple and Android Needs-you text and stays distinct from Working's amber.
+  needs: "bg-field text-status-needs-ink",
   neutral: "bg-field text-ink-2",
   accent: "bg-accent-ink text-surface",
 };

@@ -60,9 +60,9 @@ describe("a waiting to-do's row (#11090)", () => {
     ]);
     for (const title of ["Task decide", "Task held"]) {
       expect(got[title]!.label, title).toBe(t("lib-state-labels.waits_owner"));
-      expect(got[title]!.className, title).toContain("text-attention");
+      expect(got[title]!.className, title).toContain("text-status-needs-ink");
     }
-    expect(got["Task ci"]!.className).not.toContain("text-attention");
+    expect(got["Task ci"]!.className).not.toContain("text-status-needs-ink");
   });
 
   it("names every other wait in the neutral color", () => {
@@ -81,7 +81,7 @@ describe("a waiting to-do's row (#11090)", () => {
     for (const [title, key] of Object.entries(want)) {
       expect(got[title]!.label, title).toBe(t(`lib-state-labels.${key}`));
       expect(got[title]!.className, title).toContain("text-ink-3");
-      expect(got[title]!.className, title).not.toContain("text-attention");
+      expect(got[title]!.className, title).not.toContain("text-status-needs-ink");
       expect(got[title]!.className, title).not.toContain("text-orange");
     }
   });
@@ -95,7 +95,7 @@ describe("a waiting to-do's row (#11090)", () => {
       const label = page.querySelector("[data-testid=todo-detail-status]");
       return label ? { className: label.parentElement!.className, label: label.textContent! } : null;
     };
-    expect(pill("held")).toEqual({ className: expect.stringContaining("text-attention"), label: t("lib-state-labels.waits_owner") });
+    expect(pill("held")).toEqual({ className: expect.stringContaining("text-status-needs-ink"), label: t("lib-state-labels.waits_owner") });
     expect(pill("pr")).toEqual({ className: expect.stringContaining("text-ink-2"), label: t("lib-state-labels.waits_delivery") });
   });
 

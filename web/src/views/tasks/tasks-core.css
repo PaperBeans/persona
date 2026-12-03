@@ -69,6 +69,40 @@
   flex-shrink: 0;
 }
 
+.tasks-core-quick-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 8px 0 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  background: var(--inset);
+  box-shadow: var(--shadow-hairline);
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.tasks-core-quick-add:focus-within {
+  background: var(--surface);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.tasks-core-quick-input {
+  min-width: 0;
+  flex: 1 1 0%;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-meta);
+  line-height: 1.45;
+  outline: none;
+}
+
+.tasks-core-quick-input::placeholder {
+  color: var(--ink-3);
+}
+
 .tasks-core-scroll {
   flex: 1 1 0%;
   min-height: 0;
@@ -372,17 +406,51 @@
   outline-offset: 1px;
 }
 
-.tasks-core-notes-box {
+.tasks-core-notes-display {
+  display: block;
+  width: 100%;
+  min-width: 0;
   border-radius: var(--radius-control);
-  background: var(--inset);
-  padding: 12px 14px;
-  box-shadow: var(--shadow-hairline);
-  transition: box-shadow 140ms ease, background-color 140ms ease;
+  background: transparent;
+  padding: 8px 10px;
+  margin: 0 -10px;
+  width: calc(100% + 20px);
+  text-align: left;
+  cursor: text;
+  transition: background-color 140ms ease;
 }
 
-.tasks-core-notes-box:focus-within {
+.tasks-core-notes-display:hover {
+  background: var(--hover);
+}
+
+.tasks-core-notes-display[data-empty="true"] {
+  background: var(--inset);
+  margin: 0;
+  width: 100%;
+  padding: 10px 12px;
+  box-shadow: var(--shadow-hairline);
+}
+
+.tasks-core-notes-display[data-empty="true"]:hover {
+  background: var(--hover);
+}
+
+.tasks-core-notes-display:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.tasks-core-notes-readonly {
+  padding: 4px 0;
+}
+
+.tasks-core-notes-box {
+  border-radius: var(--radius-control);
   background: var(--surface);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 38%, transparent);
+  padding: 12px 14px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 34%, transparent);
+  transition: box-shadow 140ms ease, background-color 140ms ease;
 }
 
 .tasks-core-notes-input {
@@ -401,6 +469,20 @@
 
 .tasks-core-notes-input::placeholder {
   color: var(--ink-3);
+}
+
+.tasks-core-inline-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--red);
+  background: var(--danger-wash);
+  color: var(--ink);
+  font-size: var(--text-submeta);
 }
 
 .tasks-core-section {
@@ -547,12 +629,46 @@
   color: var(--ink-3);
 }
 
+.tasks-core-title-display {
+  display: block;
+  width: calc(100% + 12px);
+  min-width: 0;
+  border: none;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink);
+  font-size: 1.375rem;
+  font-weight: 700;
+  line-height: 1.35;
+  padding: 2px 6px;
+  margin: -2px -6px;
+  text-align: left;
+  cursor: text;
+  transition: background-color 140ms ease;
+}
+
+.tasks-core-title-display:hover {
+  background: var(--hover);
+}
+
+.tasks-core-title-display:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.tasks-core-title-readonly {
+  color: var(--ink);
+  font-size: 1.375rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
 .tasks-core-title-input {
   width: 100%;
   min-width: 0;
   border: none;
-  border-bottom: 1px solid transparent;
-  border-radius: 6px;
+  border-bottom: 1.5px solid var(--accent);
+  border-radius: 0;
   background: transparent;
   color: var(--ink);
   font-size: 1.375rem;
@@ -565,16 +681,6 @@
   overflow: hidden;
   field-sizing: content;
   transition: border-color 140ms ease, background-color 140ms ease;
-}
-
-.tasks-core-title-input:hover {
-  background: var(--hover);
-}
-
-.tasks-core-title-input:focus {
-  background: transparent;
-  border-bottom-color: var(--accent);
-  border-radius: 0;
 }
 
 .tasks-core-section-title {
@@ -621,8 +727,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .tasks-core-quick-add,
   .tasks-core-pr-link,
+  .tasks-core-notes-display,
   .tasks-core-notes-box,
+  .tasks-core-title-display,
   .tasks-core-title-input {
     transition: none;
   }

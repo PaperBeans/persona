@@ -15,12 +15,16 @@ SAMPLE = 'Total frames rendered: 10\nJanky frames: 2\n90th percentile: 19ms\n'
 
 
 class AndroidScrollPerfTest(unittest.TestCase):
-    def run_scroll(self, output, *, failed_command=None, command_exception=None, sample=SAMPLE):
+    def run_scroll(self, output, *, failed_command=None, command_exception=None, launch_status='', sample=SAMPLE):
         def adb(command, **kwargs):
             args = command[4:]
             stdout = ''
             if args == ['wm', 'size']:
                 stdout = 'Physical size: 1080x2400'
+            elif args[:3] == ['am', 'start', '-W']:
+                stdout = launch_status
+            elif launch_status == 'Status: timeout\n' and args[0] in ('dumpsys', 'input'):
+                self.fail('frame collection started after an unsuccessful launch')
             elif args[-1] == 'framestats':
                 stdout = sample
             failed = failed_command is not None and args[:len(failed_command)] == failed_command
@@ -30,7 +34,7 @@ class AndroidScrollPerfTest(unittest.TestCase):
                 if kwargs.get('check'):
                     raise subprocess.CalledProcessError(1, command)
                 return subprocess.CompletedProcess(command, 1, '')
-            return subprocess.CompletedProcess(command, 0, stdout)
+            return subprocess.CompletedProcess(command, 0, stdout if kwargs.get('stdout') == subprocess.PIPE else None)
 
         argv = [str(SCRIPT), 'fixture', 'test.app', str(output), 'glass']
         with patch('sys.argv', argv), patch.dict(os.environ, {'ONLY': 'agents', 'RUNS': '1'}), \
@@ -99,6 +103,7 @@ class AndroidScrollPerfTest(unittest.TestCase):
 
     def test_failed_or_unusable_sample_preserves_existing_report(self):
         for args, error in (
+            ({'launch_status': 'Status: timeout\n'}, 'adb shell am start did not complete'),
             ({'failed_command': ['dumpsys', 'gfxinfo', 'test.app', 'reset']}, 'adb shell dumpsys failed'),
             ({'failed_command': ['input', 'swipe']}, 'adb shell input failed'),
             ({'failed_command': ['dumpsys', 'gfxinfo', 'test.app', 'framestats']}, 'adb shell dumpsys failed'),

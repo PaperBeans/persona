@@ -79,7 +79,7 @@ const DefaultAssistantFace = memo(function DefaultAssistantFace({ tone, waiting 
       {waiting && (
         <span
           data-avatar-waiting
-          className="absolute -top-px -right-px rounded-full bg-attention ring-2 ring-canvas"
+          className="absolute -top-px -right-px rounded-full bg-status-needs ring-2 ring-canvas"
           style={{ width: mark, height: mark }}
         />
       )}

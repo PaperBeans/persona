@@ -188,7 +188,7 @@ export function directionStateName(s: DirectionTaskState): string {
 
 /** A task state's text color: needs-you, working, caution for stuck and review, and quiet for not started (Tailwind
  *  token classes). */
-export const DIRECTION_STATE_TONE: Record<DirectionTaskState, string> = { needs_you: "text-attention", working: "text-orange", stuck: "text-orange", review: "text-orange", planned: "text-ink-3" };
+export const DIRECTION_STATE_TONE: Record<DirectionTaskState, string> = { needs_you: "text-status-needs-ink", working: "text-orange", stuck: "text-orange", review: "text-orange", planned: "text-ink-3" };
 
 /** Every agent of a task, its children included, depth first. */
 export function taskAgents(td: DirectionTask): DirectionAgent[] {

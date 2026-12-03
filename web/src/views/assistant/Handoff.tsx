@@ -188,7 +188,7 @@ export function HandoffCard({ handoff }: { handoff: Handoff }) {
           <span className="truncate">{`${TODO_STATUS_INFO.interrupted.label} · ${cut.reason}`}</span>
         </span>
       ) : state ? (
-        <span data-handoff-state={state} className={cx("inline-flex shrink-0 items-center gap-1 text-[12px] leading-4", state === "needs_you" ? "text-attention" : "text-ink-2")}>
+        <span data-handoff-state={state} className={cx("inline-flex shrink-0 items-center gap-1 text-[12px] leading-4", state === "needs_you" ? "text-status-needs-ink" : "text-ink-2")}>
           <StatusMark state={state} size="sm" label={false} />
           {stateName(state)}
         </span>

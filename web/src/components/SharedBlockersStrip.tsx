@@ -17,7 +17,7 @@ function blockerIcon(kind: SharedBlockerKind): IconName {
 function targetStatusDot(status: SharedBlockerTargetStatus): { color: string; label: string } {
   switch (status) {
     case "needs_you":
-      return { color: "bg-attention", label: t("todos.v2_blocker_status_needs_you") };
+      return { color: "bg-status-needs", label: t("todos.v2_blocker_status_needs_you") };
     case "done":
       return { color: "bg-green", label: t("todos.v2_blocker_status_done") };
     case "cancelled":

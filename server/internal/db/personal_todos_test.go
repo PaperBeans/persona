@@ -89,7 +89,17 @@ func TestPersonalTodoMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := d.migrateFrom(ctx, buildOf(t, func(v int64) bool { return v != detailVersion }, nil)); err != nil {
+	// The details arrive late, after every other migration; the storage checks on their tables (#21857) can only come
+	// with them or after, never before, so they stay out of the earlier pass too.
+	checkFiles, err := fs.Glob(migrations, "migrations/manager/*_personal_todo_storage_checks.sql")
+	if err != nil || len(checkFiles) != 1 {
+		t.Fatalf("personal to-do storage checks migration: %v, %v", checkFiles, err)
+	}
+	checkVersion, err := migrationVersion(path.Base(checkFiles[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.migrateFrom(ctx, buildOf(t, func(v int64) bool { return v != detailVersion && v != checkVersion }, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.pool.QueryRow(ctx, read).Scan(&before); err != nil {

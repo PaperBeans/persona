@@ -1,0 +1,8 @@
+{
+  "tool_refused": "A side chat is read-only and cannot call {tool}: it may not send messages, start, steer or review work, ask through cards, or change to-dos, settings or the knowledge base. Answer here; the owner can bring your reply back with Send to main chat.",
+  "text_required": "Write the question for the side chat.",
+  "text_too_long": "The question is too long for a side chat.",
+  "unsupported": "This conversation can't have a side chat.",
+  "node_outdated": "personad on this computer is too old for assistant side chats. Update its node.",
+  "engine_unsupported": "Side chats aren't available yet for conversations on this engine."
+}

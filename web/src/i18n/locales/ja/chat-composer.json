@@ -38,8 +38,5 @@
   "queue_hint": "キューに追加：今の返答が終わったら送信（Enter）",
   "cmd_permissions_desc": "権限モードを切り替え",
   "files_uploading": "ファイルをアップロード中です。完了してから送信してください",
-  "see_files": "添付ファイルを見てください",
-  "confirm_run_title": "{word} を実行しますか？",
-  "confirm_ok": "確定",
-  "confirm_cancel": "キャンセル"
+  "see_files": "添付ファイルを見てください"
 }

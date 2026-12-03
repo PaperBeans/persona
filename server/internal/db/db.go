@@ -189,6 +189,7 @@ func (d *DB) dialDedicatedConn(ctx context.Context, purpose string) (*pgx.Conn, 
 	if cfg.RuntimeParams == nil {
 		cfg.RuntimeParams = map[string]string{}
 	}
+	delete(cfg.RuntimeParams, "statement_timeout")
 	delete(cfg.RuntimeParams, "idle_in_transaction_session_timeout")
 	delete(cfg.RuntimeParams, "lock_timeout")
 	if base := cfg.RuntimeParams["application_name"]; base != "" && purpose != "" {
@@ -267,7 +268,7 @@ func connectPool(ctx context.Context, url, app string, role PoolRole, maxConns i
 	}
 	applySessionTimeouts(cfg.ConnConfig.RuntimeParams, role, openCfg)
 	cfg.MaxConns = maxConns
-	if rp != nil && rp.sem != nil {
+	if rp != nil {
 		cfg.ConnConfig.Tracer = releaseTracer{rp: rp}
 	}
 	cfg.AfterConnect = func(_ context.Context, c *pgx.Conn) error {
@@ -617,7 +618,7 @@ func migrateSet(ctx context.Context, conn migrationConn, layout migrationLayout,
 
 // applyMigration records a migration in the same transaction as its changes and assertions.
 func applyMigration(ctx context.Context, tx pgx.Tx, relation, part string, f migrationFile, change func() error) error {
-	if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '0'; SET LOCAL idle_in_transaction_session_timeout = '0'`); err != nil {
+	if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout = '0'; SET LOCAL lock_timeout = '0'; SET LOCAL idle_in_transaction_session_timeout = '0'`); err != nil {
 		return err
 	}
 	if err := change(); err != nil {

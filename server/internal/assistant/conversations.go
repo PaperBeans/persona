@@ -2023,6 +2023,9 @@ func (s *Service) toolConversationsList(ctx context.Context, self string, args j
 	var b strings.Builder
 	n := 0
 	for _, c := range list {
+		if c.SessionID != self && s.isAside(ctx, c.SessionID) {
+			continue // a side chat folds under its conversation and takes no messages (aside_policy.go)
+		}
 		name := conversationName(c, main)
 		if q != "" && !strings.Contains(strings.ToLower(name+"\n"+c.LastText), q) {
 			continue
@@ -2361,6 +2364,10 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 	}
 	if c.SessionID == self {
 		return "", errors.New("that is this conversation: you can't send a message to yourself")
+	}
+	if s.isAside(ctx, c.SessionID) {
+		// A side chat is the owner's read-only question beside a conversation: nothing else writes into it.
+		return "", errors.New("that conversation is a read-only side chat: it takes messages only from the owner")
 	}
 	if c.LogicalPlaceholder && !s.isZeroTurnPlaceholderConversation(ctx, c.MachineID, c.SessionID) {
 		// Its active physical segment is gone. Keep the durable conversation readable, but never manufacture a new

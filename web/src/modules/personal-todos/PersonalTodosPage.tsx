@@ -1,19 +1,22 @@
 // Personal To-dos module page (/personal-todos): lightweight everyday checklist, calendar projection,
-// Apple Reminders import, and explicit "Hand to AI" delegation with linked Core Task cards.
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+// Apple Reminders import, right-hand slide-out detail drawer with auto-save, inline checklist,
+// and Inbox-style Hand-off bar backed by server-recorded hand-offs and linked Core Tasks.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ModulePageProps } from "../../core/module-host";
 import { formatDate, t } from "../../i18n";
 import { errorText } from "../../lib/api";
 import { useShownManager } from "../../lib/manager-choice";
-import { href, navigate, onLinkClick } from "../../lib/router";
+import { href, onLinkClick } from "../../lib/router";
 import { Button, Dialog, IconButton, Loading, Menu, Pill, cx, toast, useMenu, useNow, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Empty, Field, Segmented, fieldClass, inputClass, textareaClass } from "../../views/assistant/parts";
 import {
+  PERSONAL_TODO_SECTION_MAX,
   buildDueFields,
+  checklistProgress,
   clearPersonalTodoSomeday,
+  collectSections,
   createPersonalTodo,
-  delegatePersonalTodo,
   delegatedTaskRoute,
   deletePersonalTodo,
   editPersonalTodo,
@@ -23,21 +26,21 @@ import {
   isItemOverdue,
   isItemReminding,
   isItemSomeday,
+  linkedTaskPhaseTone,
   listPersonalTodos,
   markPersonalTodoSomeday,
   parseRemindersImportInput,
-  readDelegations,
   restorePersonalTodo,
-  saveDelegation,
-  splitDueFields,
-  toDateTimeLocalValue,
-  type EditPersonalTodoInput,
   type PersonalCalendarEntry,
   type PersonalTodo,
   type PersonalTodoPriority,
   type ReminderImportResult,
 } from "./api";
+import { handoffRecordLabel } from "./handoff";
 import { PersonalCalendarView } from "./PersonalCalendarView";
+import { PersonalTodoDrawer } from "./PersonalTodoDrawer";
+import { PersonalTodoHandOffToasts } from "./PersonalTodoHandOff";
+import "./personal-todos.css";
 
 type ViewMode = "list" | "calendar";
 type ListFilter = "active" | "someday" | "done";
@@ -80,6 +83,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
   // Quick-add composer state
   const [quickTitle, setQuickTitle] = useState("");
   const [quickNotes, setQuickNotes] = useState("");
+  const [quickSection, setQuickSection] = useState("");
   const [quickDueDate, setQuickDueDate] = useState("");
   const [quickDueTime, setQuickDueTime] = useState("");
   const [quickRemindAt, setQuickRemindAt] = useState("");
@@ -88,12 +92,12 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
   const [creating, setCreating] = useState(false);
   const quickInputRef = useRef<HTMLInputElement>(null);
 
-  // Per-item busy & linked task state
-  const [delegations, setDelegations] = useState<Record<string, string>>(() => readDelegations(manager));
-  const [delegatingId, setDelegatingId] = useState<string | null>(null);
+  // Drawer & deletion state
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [fetchedSelected, setFetchedSelected] = useState<PersonalTodo | null>(null);
+  const [focusHandoffSeq, setFocusHandoffSeq] = useState(0);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [editingItem, setEditingItem] = useState<PersonalTodo | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const pageMenu = useMenu();
   const scopeGen = useRef(0);
@@ -122,13 +126,12 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
   useEffect(() => {
     setItems([]);
     setError("");
-    setEditingItem(null);
+    setSelectedId(null);
+    setFetchedSelected(null);
     setConfirmDeleteId(null);
     setDeletingId(null);
-    setDelegatingId(null);
     setCreating(false);
     setImportOpen(false);
-    setDelegations(readDelegations(manager));
     void load();
     return () => {
       scopeGen.current++;
@@ -151,12 +154,24 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
   const upsertItem = useCallback((updated: PersonalTodo) => {
     setItems((prev) => {
       const idx = prev.findIndex((x) => x.id === updated.id);
-      if (idx < 0) return [updated, ...prev];
+      if (idx < 0) {
+        return updated.schedule_only ? prev : [updated, ...prev];
+      }
       const next = [...prev];
       next[idx] = updated;
       return next;
     });
+    setFetchedSelected((cur) => (cur?.id === updated.id ? updated : cur));
   }, []);
+
+  const currentScopeGen = scopeGen.current;
+
+  const selectedItem = useMemo(() => {
+    if (!selectedId) return null;
+    return items.find((x) => x.id === selectedId) ?? (fetchedSelected?.id === selectedId ? fetchedSelected : null);
+  }, [selectedId, items, fetchedSelected]);
+
+  const existingSections = useMemo(() => collectSections(items), [items]);
 
   const counts = useMemo(() => {
     let active = 0;
@@ -184,6 +199,17 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     });
   }, [items, filter, now]);
 
+  const openDrawerFor = useCallback((item: PersonalTodo, focusHandoff = false) => {
+    setSelectedId(item.id);
+    if (item.schedule_only) setFetchedSelected(item);
+    if (focusHandoff) setFocusHandoffSeq((n) => n + 1);
+  }, []);
+
+  const closeDrawer = useCallback(() => {
+    setSelectedId(null);
+    setFetchedSelected(null);
+  }, []);
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     const title = quickTitle.trim();
@@ -193,9 +219,11 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     try {
       const due = buildDueFields(quickDueDate, quickDueTime);
       const remindIso = quickRemindAt ? new Date(quickRemindAt).toISOString() : undefined;
+      const section = quickSection.trim().slice(0, PERSONAL_TODO_SECTION_MAX);
       const created = await createPersonalTodo({
         title,
         ...(quickNotes.trim() ? { notes: quickNotes.trim() } : {}),
+        ...(section ? { section } : {}),
         ...due,
         ...(remindIso ? { remind_at: remindIso } : {}),
         ...(quickPriority ? { priority: quickPriority } : {}),
@@ -204,6 +232,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
       upsertItem(created);
       setQuickTitle("");
       setQuickNotes("");
+      setQuickSection("");
       setQuickDueDate("");
       setQuickDueTime("");
       setQuickRemindAt("");
@@ -302,6 +331,10 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
       await deletePersonalTodo(item.id);
       if (scopeGen.current !== gen) return;
       setItems((prev) => prev.filter((x) => x.id !== item.id));
+      if (selectedId === item.id) {
+        setSelectedId(null);
+        setFetchedSelected(null);
+      }
       setConfirmDeleteId(null);
       bumpRefresh();
       toast(t("personal-todos.deleted_toast"));
@@ -312,41 +345,18 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     }
   };
 
-  const handleDelegate = async (item: PersonalTodo) => {
-    if (delegatingId) return;
-    const gen = scopeGen.current;
-    const capturedManager = manager;
-    setDelegatingId(item.id);
-    try {
-      const res = await delegatePersonalTodo(item.id);
-      if (res.task_id) {
-        const nextDelegations = saveDelegation(capturedManager, item.id, res.task_id);
-        if (scopeGen.current !== gen) return;
-        setDelegations(nextDelegations);
-        const route = delegatedTaskRoute(res.task_id, capturedManager);
-        toast(t("personal-todos.delegated_toast"), "ok", {
-          label: t("personal-todos.open_task"),
-          run: () => navigate(route),
-        });
-      }
-    } catch (err) {
-      if (scopeGen.current === gen) toast(errorText(err));
-    } finally {
-      if (scopeGen.current === gen) setDelegatingId(null);
-    }
-  };
-
   const handleSelectCalendarEntry = async (entry: PersonalCalendarEntry) => {
     const existing = items.find((x) => x.id === entry.id);
     if (existing) {
-      setEditingItem(existing);
+      openDrawerFor(existing);
       return;
     }
     const gen = scopeGen.current;
     try {
       const fetched = await getPersonalTodo(entry.id);
       if (scopeGen.current !== gen) return;
-      setEditingItem(fetched);
+      setFetchedSelected(fetched);
+      setSelectedId(fetched.id);
     } catch (err) {
       if (scopeGen.current === gen) toast(errorText(err));
     }
@@ -450,212 +460,241 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4 sm:px-6">
-        <div className={cx("mx-auto flex w-full flex-1 flex-col gap-4", view === "calendar" ? "max-w-5xl" : "max-w-3xl")}>
-          {view === "calendar" ? (
-            <PersonalCalendarView
-              manager={manager}
-              refreshSeq={refreshSeq}
-              onSelectEntry={(entry) => void handleSelectCalendarEntry(entry)}
-              onToggleEntryDone={(entry) => void handleToggleCalendarEntryDone(entry)}
-              onAddForDay={handleAddForCalendarDay}
-            />
-          ) : (
-            <>
-              <form
-                onSubmit={handleCreate}
-                data-testid="personal-todos-quick-add"
-                className="flex flex-col gap-2.5 rounded-card bg-surface p-3.5 shadow-card"
-              >
-                <div className="flex items-center gap-2">
-                  <input
-                    ref={quickInputRef}
-                    type="text"
-                    value={quickTitle}
-                    onChange={(e) => setQuickTitle(e.target.value)}
-                    placeholder={t("personal-todos.quick_add_placeholder")}
-                    aria-label={t("personal-todos.quick_add_placeholder")}
-                    data-testid="personal-todos-title-input"
-                    className={cx(inputClass, "flex-1")}
-                    disabled={creating}
-                  />
-                  <Button
-                    type="submit"
-                    tone="primary"
-                    busy={creating}
-                    disabled={!quickTitle.trim()}
-                    testId="personal-todos-add-submit"
-                  >
-                    {t("personal-todos.quick_add_submit")}
-                  </Button>
-                </div>
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <div
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-4 py-4 sm:px-6"
+          onClick={(e) => {
+            if (selectedItem && e.target === e.currentTarget) {
+              closeDrawer();
+            }
+          }}
+        >
+          <div className={cx("mx-auto flex w-full flex-1 flex-col gap-4", view === "calendar" ? "max-w-5xl" : "max-w-3xl")}>
+            {view === "calendar" ? (
+              <PersonalCalendarView
+                manager={manager}
+                refreshSeq={refreshSeq}
+                onSelectEntry={(entry) => void handleSelectCalendarEntry(entry)}
+                onToggleEntryDone={(entry) => void handleToggleCalendarEntryDone(entry)}
+                onAddForDay={handleAddForCalendarDay}
+              />
+            ) : (
+              <>
+                <form
+                  onSubmit={handleCreate}
+                  data-testid="personal-todos-quick-add"
+                  className="flex flex-col gap-2.5 rounded-card bg-surface p-3.5 shadow-card"
+                >
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={quickInputRef}
+                      type="text"
+                      value={quickTitle}
+                      onChange={(e) => setQuickTitle(e.target.value)}
+                      placeholder={t("personal-todos.quick_add_placeholder")}
+                      aria-label={t("personal-todos.quick_add_placeholder")}
+                      data-testid="personal-todos-title-input"
+                      className={cx(inputClass, "flex-1")}
+                      disabled={creating}
+                    />
+                    <Button
+                      type="submit"
+                      tone="primary"
+                      busy={creating}
+                      disabled={!quickTitle.trim()}
+                      testId="personal-todos-add-submit"
+                    >
+                      {t("personal-todos.quick_add_submit")}
+                    </Button>
+                  </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    data-testid="personal-todos-toggle-details"
-                    onClick={() => setShowQuickDetails((v) => !v)}
-                    aria-expanded={showQuickDetails}
-                    className="inline-flex items-center gap-1.5 rounded-control px-2 py-1 text-xs font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
-                  >
-                    <Icon name="calendar" size={13} />
-                    <span>{showQuickDetails ? t("personal-todos.quick_add_less") : t("personal-todos.quick_add_more")}</span>
-                  </button>
-                  {!showQuickDetails && (quickDueDate || quickRemindAt || quickPriority || quickNotes) && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {quickDueDate && <Pill>{quickDueTime ? `${quickDueDate} ${quickDueTime}` : quickDueDate}</Pill>}
-                      {quickRemindAt && <Pill tone="accent">{formatShortDateTime(new Date(quickRemindAt).toISOString())}</Pill>}
-                      {quickPriority === "high" && <Pill tone="orange">{t("personal-todos.priority_high")}</Pill>}
-                    </div>
-                  )}
-                </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      data-testid="personal-todos-toggle-details"
+                      onClick={() => setShowQuickDetails((v) => !v)}
+                      aria-expanded={showQuickDetails}
+                      className="inline-flex items-center gap-1.5 rounded-control px-2 py-1 text-xs font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+                    >
+                      <Icon name="calendar" size={13} />
+                      <span>{showQuickDetails ? t("personal-todos.quick_add_less") : t("personal-todos.quick_add_more")}</span>
+                    </button>
+                    {!showQuickDetails && (quickSection || quickDueDate || quickRemindAt || quickPriority || quickNotes) && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {quickSection && <Pill>{quickSection}</Pill>}
+                        {quickDueDate && <Pill>{quickDueTime ? `${quickDueDate} ${quickDueTime}` : quickDueDate}</Pill>}
+                        {quickRemindAt && <Pill tone="accent">{formatShortDateTime(new Date(quickRemindAt).toISOString())}</Pill>}
+                        {quickPriority === "high" && <Pill tone="orange">{t("personal-todos.priority_high")}</Pill>}
+                      </div>
+                    )}
+                  </div>
 
-                {showQuickDetails && (
-                  <div className="grid grid-cols-1 gap-3 border-t border-line pt-3 sm:grid-cols-2" data-testid="personal-todos-quick-details">
-                    <Field label={t("personal-todos.due_date_label")}>
-                      <input
-                        type="date"
-                        value={quickDueDate}
-                        onChange={(e) => setQuickDueDate(e.target.value)}
-                        data-testid="personal-todos-due-date"
-                        className={inputClass}
-                      />
-                    </Field>
-                    <Field label={t("personal-todos.due_time_label")}>
-                      <input
-                        type="time"
-                        value={quickDueTime}
-                        onChange={(e) => setQuickDueTime(e.target.value)}
-                        disabled={!quickDueDate}
-                        data-testid="personal-todos-due-time"
-                        className={inputClass}
-                      />
-                    </Field>
-                    <Field label={t("personal-todos.remind_at_label")}>
-                      <input
-                        type="datetime-local"
-                        value={quickRemindAt}
-                        onChange={(e) => setQuickRemindAt(e.target.value)}
-                        data-testid="personal-todos-remind-at"
-                        className={inputClass}
-                      />
-                    </Field>
-                    <Field label={t("personal-todos.priority_label")}>
-                      <select
-                        value={quickPriority}
-                        onChange={(e) => setQuickPriority(e.target.value as PersonalTodoPriority)}
-                        data-testid="personal-todos-priority"
-                        className={cx(fieldClass, "w-full")}
-                      >
-                        <option value="">{t("personal-todos.priority_normal")}</option>
-                        <option value="high">{t("personal-todos.priority_high")}</option>
-                        <option value="low">{t("personal-todos.priority_low")}</option>
-                      </select>
-                    </Field>
-                    <div className="sm:col-span-2">
-                      <Field label={t("personal-todos.notes_label")}>
-                        <textarea
-                          rows={2}
-                          value={quickNotes}
-                          onChange={(e) => setQuickNotes(e.target.value)}
-                          placeholder={t("personal-todos.notes_placeholder")}
-                          data-testid="personal-todos-notes"
-                          className={textareaClass}
+                  {showQuickDetails && (
+                    <div className="grid grid-cols-1 gap-3 border-t border-line pt-3 sm:grid-cols-2" data-testid="personal-todos-quick-details">
+                      <Field label={t("personal-todos.due_date_label")}>
+                        <input
+                          type="date"
+                          value={quickDueDate}
+                          onChange={(e) => setQuickDueDate(e.target.value)}
+                          data-testid="personal-todos-due-date"
+                          className={inputClass}
                         />
                       </Field>
+                      <Field label={t("personal-todos.due_time_label")}>
+                        <input
+                          type="time"
+                          value={quickDueTime}
+                          onChange={(e) => setQuickDueTime(e.target.value)}
+                          disabled={!quickDueDate}
+                          data-testid="personal-todos-due-time"
+                          className={inputClass}
+                        />
+                      </Field>
+                      <Field label={t("personal-todos.remind_at_label")}>
+                        <input
+                          type="datetime-local"
+                          value={quickRemindAt}
+                          onChange={(e) => setQuickRemindAt(e.target.value)}
+                          data-testid="personal-todos-remind-at"
+                          className={inputClass}
+                        />
+                      </Field>
+                      <Field label={t("personal-todos.priority_label")}>
+                        <select
+                          value={quickPriority}
+                          onChange={(e) => setQuickPriority(e.target.value as PersonalTodoPriority)}
+                          data-testid="personal-todos-priority"
+                          className={cx(fieldClass, "w-full")}
+                        >
+                          <option value="">{t("personal-todos.priority_normal")}</option>
+                          <option value="high">{t("personal-todos.priority_high")}</option>
+                          <option value="low">{t("personal-todos.priority_low")}</option>
+                        </select>
+                      </Field>
+                      <div className="sm:col-span-2">
+                        <Field label={t("personal-todos.section_label")}>
+                          <input
+                            type="text"
+                            maxLength={PERSONAL_TODO_SECTION_MAX}
+                            value={quickSection}
+                            onChange={(e) => setQuickSection(e.target.value)}
+                            placeholder={t("personal-todos.section_placeholder")}
+                            data-testid="personal-todos-section"
+                            className={inputClass}
+                          />
+                        </Field>
+                      </div>
+                      <div className="sm:col-span-2">
+                        <Field label={t("personal-todos.notes_label")}>
+                          <textarea
+                            rows={2}
+                            value={quickNotes}
+                            onChange={(e) => setQuickNotes(e.target.value)}
+                            placeholder={t("personal-todos.notes_placeholder")}
+                            data-testid="personal-todos-notes"
+                            className={textareaClass}
+                          />
+                        </Field>
+                      </div>
                     </div>
+                  )}
+                </form>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Segmented<ListFilter>
+                    compact
+                    label={t("personal-todos.filter_label")}
+                    value={filter}
+                    options={[
+                      { v: "active", label: `${t("personal-todos.filter_active")} (${counts.active})` },
+                      { v: "someday", label: `${t("personal-todos.filter_someday")} (${counts.someday})` },
+                      { v: "done", label: `${t("personal-todos.filter_done")} (${counts.done})` },
+                    ]}
+                    onChange={setFilter}
+                  />
+                </div>
+
+                {error && (
+                  <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-card bg-surface px-4 py-3 text-meta text-red shadow-card">
+                    <span>{t("personal-todos.load_failed", { error })}</span>
+                    <Button size="sm" tone="secondary" icon="retry" onClick={() => void load()}>
+                      {t("personal-todos.retry")}
+                    </Button>
                   </div>
                 )}
-              </form>
 
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <Segmented<ListFilter>
-                  compact
-                  label={t("personal-todos.filter_label")}
-                  value={filter}
-                  options={[
-                    { v: "active", label: `${t("personal-todos.filter_active")} (${counts.active})` },
-                    { v: "someday", label: `${t("personal-todos.filter_someday")} (${counts.someday})` },
-                    { v: "done", label: `${t("personal-todos.filter_done")} (${counts.done})` },
-                  ]}
-                  onChange={setFilter}
-                />
-              </div>
-
-              {error && (
-                <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-card bg-surface px-4 py-3 text-meta text-red shadow-card">
-                  <span>{t("personal-todos.load_failed", { error })}</span>
-                  <Button size="sm" tone="secondary" icon="retry" onClick={() => void load()}>
-                    {t("personal-todos.retry")}
-                  </Button>
-                </div>
-              )}
-
-              {loading && items.length === 0 ? (
-                <div className="flex items-center justify-center rounded-card bg-surface py-12 shadow-card">
-                  <Loading />
-                </div>
-              ) : visibleItems.length === 0 ? (
-                <div className="rounded-card bg-surface shadow-card">
-                  <Empty
-                    icon={filter === "done" ? "check" : filter === "someday" ? "clock" : "checklist"}
-                    title={
-                      filter === "done"
-                        ? t("personal-todos.empty_done_title")
+                {loading && items.length === 0 ? (
+                  <div className="flex items-center justify-center rounded-card bg-surface py-12 shadow-card">
+                    <Loading />
+                  </div>
+                ) : visibleItems.length === 0 ? (
+                  <div className="rounded-card bg-surface shadow-card">
+                    <Empty
+                      icon={filter === "done" ? "check" : filter === "someday" ? "clock" : "checklist"}
+                      title={
+                        filter === "done"
+                          ? t("personal-todos.empty_done_title")
+                          : filter === "someday"
+                            ? t("personal-todos.empty_someday_title")
+                            : t("personal-todos.empty_active_title")
+                      }
+                    >
+                      {filter === "done"
+                        ? t("personal-todos.empty_done_body")
                         : filter === "someday"
-                          ? t("personal-todos.empty_someday_title")
-                          : t("personal-todos.empty_active_title")
-                    }
-                  >
-                    {filter === "done"
-                      ? t("personal-todos.empty_done_body")
-                      : filter === "someday"
-                        ? t("personal-todos.empty_someday_body")
-                        : t("personal-todos.empty_active_body")}
-                  </Empty>
-                </div>
-              ) : (
-                <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card" data-testid="personal-todos-list">
-                  {visibleItems.map((item) => (
-                    <PersonalTodoRow
-                      key={item.id}
-                      item={item}
-                      now={now}
-                      manager={manager}
-                      linkedTaskId={delegations[item.id] ?? (item.schedule_only ? item.id : undefined)}
-                      delegating={delegatingId === item.id}
-                      confirmingDelete={confirmDeleteId === item.id}
-                      deleting={deletingId === item.id}
-                      onToggleDone={() => void handleToggleDone(item)}
-                      onEdit={() => setEditingItem(item)}
-                      onSomedayToggle={() => void handleSomedayToggle(item)}
-                      onRestore={() => void handleRestore(item)}
-                      onDelegate={() => void handleDelegate(item)}
-                      onRequestDelete={() => setConfirmDeleteId(item.id)}
-                      onCancelDelete={() => setConfirmDeleteId(null)}
-                      onConfirmDelete={() => void handleDelete(item)}
-                    />
-                  ))}
-                </div>
-              )}
-            </>
-          )}
+                          ? t("personal-todos.empty_someday_body")
+                          : t("personal-todos.empty_active_body")}
+                    </Empty>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card" data-testid="personal-todos-list">
+                    {visibleItems.map((item) => (
+                      <PersonalTodoRow
+                        key={item.id}
+                        item={item}
+                        now={now}
+                        manager={manager}
+                        selected={selectedItem?.id === item.id}
+                        confirmingDelete={confirmDeleteId === item.id}
+                        deleting={deletingId === item.id}
+                        onToggleDone={() => void handleToggleDone(item)}
+                        onOpenDetails={() => openDrawerFor(item, false)}
+                        onOpenHandOff={() => openDrawerFor(item, true)}
+                        onSomedayToggle={() => void handleSomedayToggle(item)}
+                        onRestore={() => void handleRestore(item)}
+                        onRequestDelete={() => setConfirmDeleteId(item.id)}
+                        onCancelDelete={() => setConfirmDeleteId(null)}
+                        onConfirmDelete={() => void handleDelete(item)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
         </div>
+
+        {selectedItem && (
+          <PersonalTodoDrawer
+            item={selectedItem}
+            now={now}
+            manager={manager}
+            existingSections={existingSections}
+            focusHandoffSeq={focusHandoffSeq}
+            onClose={closeDrawer}
+            onItemChange={(updated, opts) => {
+              if (scopeGen.current !== currentScopeGen) return;
+              upsertItem(updated);
+              if (opts?.refreshCalendar) bumpRefresh();
+            }}
+            onToggleDone={(it) => void handleToggleDone(it)}
+            onDelete={(it) => void handleDelete(it)}
+            deleting={deletingId === selectedItem.id}
+          />
+        )}
       </div>
 
-      {editingItem && (
-        <EditPersonalTodoDialog
-          item={editingItem}
-          manager={manager}
-          onClose={() => setEditingItem(null)}
-          onSaved={(saved) => {
-            upsertItem(saved);
-            setEditingItem(null);
-            bumpRefresh();
-            toast(t("personal-todos.saved_toast"));
-          }}
-        />
-      )}
+      <PersonalTodoHandOffToasts />
 
       {importOpen && (
         <ImportRemindersDialog
@@ -674,15 +713,14 @@ function PersonalTodoRow({
   item,
   now,
   manager,
-  linkedTaskId,
-  delegating,
+  selected,
   confirmingDelete,
   deleting,
   onToggleDone,
-  onEdit,
+  onOpenDetails,
+  onOpenHandOff,
   onSomedayToggle,
   onRestore,
-  onDelegate,
   onRequestDelete,
   onCancelDelete,
   onConfirmDelete,
@@ -690,15 +728,14 @@ function PersonalTodoRow({
   item: PersonalTodo;
   now: number;
   manager: string;
-  linkedTaskId?: string;
-  delegating: boolean;
+  selected: boolean;
   confirmingDelete: boolean;
   deleting: boolean;
   onToggleDone: () => void;
-  onEdit: () => void;
+  onOpenDetails: () => void;
+  onOpenHandOff: () => void;
   onSomedayToggle: () => void;
   onRestore: () => void;
-  onDelegate: () => void;
   onRequestDelete: () => void;
   onCancelDelete: () => void;
   onConfirmDelete: () => void;
@@ -709,10 +746,19 @@ function PersonalTodoRow({
   const overdue = isItemOverdue(item, now);
   const reminding = isItemReminding(item);
   const dueText = formatDueBadge(item);
-  const taskRoute = linkedTaskId ? delegatedTaskRoute(linkedTaskId, manager) : null;
+  const progress = checklistProgress(item.checklist);
+  const linkedTasks = item.linked_tasks ?? [];
+  const handoffs = item.handoffs ?? [];
+  const primaryTask = linkedTasks[0];
+  const primaryTaskRoute = primaryTask ? delegatedTaskRoute(primaryTask.id, manager) : null;
+  // Hub appends new hand-offs at the end (oldest first, newest last).
+  const latestHandoff = handoffs[handoffs.length - 1];
 
   const menuItems: MenuItem[] = [
-    { key: "edit", label: t("personal-todos.edit"), icon: "pencil", onSelect: onEdit },
+    { key: "edit", label: t("personal-todos.edit"), icon: "pencil", onSelect: onOpenDetails },
+    ...(!done && !item.schedule_only
+      ? [{ key: "handoff", label: t("personal-todos.handoff_open"), icon: "spark" as const, onSelect: onOpenHandOff }]
+      : []),
     ...(!done
       ? [
           {
@@ -731,11 +777,31 @@ function PersonalTodoRow({
       : []),
   ];
 
+  const hasMeta = Boolean(
+    item.section ||
+      progress ||
+      dueText ||
+      item.remind_at ||
+      item.reminded_at ||
+      someday ||
+      (item.restored_at && !done && !someday) ||
+      primaryTask ||
+      latestHandoff,
+  );
+
   return (
     <div
       data-testid="personal-todo-row"
       data-item-id={item.id}
-      className="flex flex-col gap-2 px-4 py-3 transition-colors hover:bg-hover/40"
+      data-selected={selected || undefined}
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest("button, a, input, textarea, select")) return;
+        onOpenDetails();
+      }}
+      className={cx(
+        "flex cursor-pointer flex-col gap-2 px-4 py-3 transition-colors",
+        selected ? "personal-todo-row-selected" : "personal-todo-row-idle",
+      )}
     >
       <div className="flex items-start gap-3">
         <button
@@ -762,7 +828,7 @@ function PersonalTodoRow({
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <button
               type="button"
-              onClick={onEdit}
+              onClick={onOpenDetails}
               className={cx(
                 "min-w-0 text-left text-sm font-medium hover:underline",
                 done ? "text-ink-3 line-through" : "text-ink",
@@ -785,8 +851,33 @@ function PersonalTodoRow({
             </p>
           )}
 
-          {(dueText || item.remind_at || someday || item.restored_at) && (
+          {hasMeta && (
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-submeta">
+              {item.section && (
+                <span
+                  data-testid="personal-todo-section-badge"
+                  className="inline-flex items-center gap-1 rounded-chip bg-field px-1.5 py-0.5 font-medium text-ink-2"
+                >
+                  <Icon name="tag" size={10} className="shrink-0 text-ink-3" />
+                  <span className="max-w-32 truncate">{item.section}</span>
+                </span>
+              )}
+              {progress && (
+                <span
+                  data-testid="personal-todo-checklist-badge"
+                  className={cx(
+                    "inline-flex items-center gap-1 rounded-chip px-1.5 py-0.5 font-medium tabular-nums",
+                    progress.done === progress.total
+                      ? "bg-green-tint text-green"
+                      : "bg-field text-ink-2",
+                  )}
+                >
+                  <Icon name="check" size={10} stroke={2.6} className="shrink-0" />
+                  <span>
+                    {progress.done}/{progress.total}
+                  </span>
+                </span>
+              )}
               {dueText && (
                 <span className={cx("inline-flex items-center gap-1 rounded-chip px-1.5 py-0.5 tabular-nums", overdue ? "bg-inset text-red" : "bg-field text-ink-2")}>
                   <Icon name="calendar" size={11} />
@@ -808,22 +899,66 @@ function PersonalTodoRow({
               )}
               {someday && <Pill>{t("personal-todos.badge_someday")}</Pill>}
               {item.restored_at && !done && !someday && <Pill tone="green">{t("personal-todos.badge_restored")}</Pill>}
+
+              {primaryTask && primaryTaskRoute && (
+                <a
+                  href={href(primaryTaskRoute)}
+                  data-testid="personal-todo-linked-task"
+                  data-task-id={primaryTask.id}
+                  onClick={(e) => onLinkClick(e, primaryTaskRoute)}
+                  className="personal-todo-chip-cap inline-flex items-center gap-1.5 rounded-chip bg-inset px-2 py-0.5 font-medium text-ink shadow-hairline transition-colors hover:bg-hover-2"
+                >
+                  <span
+                    className="personal-todo-phase-dot"
+                    data-tone={linkedTaskPhaseTone(primaryTask.phase)}
+                    aria-hidden
+                  />
+                  <span className="min-w-0 truncate">{primaryTask.title}</span>
+                  {linkedTasks.length > 1 && (
+                    <span className="shrink-0 text-ink-3">
+                      {t("personal-todos.linked_tasks_more", { count: linkedTasks.length - 1 })}
+                    </span>
+                  )}
+                  <Icon name="arrowUpRight" size={10} className="shrink-0 text-ink-3" />
+                </a>
+              )}
+
+              {latestHandoff && (
+                <button
+                  type="button"
+                  data-testid="personal-todo-handoff-badge"
+                  title={handoffs.length > 1 ? t("personal-todos.handoff_badge_other", { count: handoffs.length }) : undefined}
+                  onClick={onOpenDetails}
+                  className="personal-todo-chip-cap inline-flex items-center gap-1 rounded-chip bg-ai-tint px-1.5 py-0.5 font-medium text-ai transition-opacity hover:opacity-85"
+                >
+                  <Icon name="spark" size={10} className="shrink-0" />
+                  <span className="min-w-0 truncate">
+                    {t("personal-todos.handoff_badge_one", { target: handoffRecordLabel(latestHandoff) })}
+                  </span>
+                  {handoffs.length > 1 && (
+                    <span className="shrink-0 opacity-75">
+                      {t("personal-todos.linked_tasks_more", { count: handoffs.length - 1 })}
+                    </span>
+                  )}
+                </button>
+              )}
             </div>
           )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {!done && !linkedTaskId && (
-            <Button
-              tone="secondary"
-              size="sm"
-              icon="spark"
-              busy={delegating}
-              testId="personal-todo-delegate"
-              onClick={onDelegate}
+          {!done && !item.schedule_only && (
+            <button
+              type="button"
+              data-testid="personal-todo-open-handoff"
+              aria-label={t("personal-todos.handoff_open_label", { title: item.title })}
+              title={t("personal-todos.handoff_open")}
+              onClick={onOpenHandOff}
+              className="touch-hit inline-flex h-7 items-center gap-1 rounded-control px-2 text-label font-medium whitespace-nowrap text-ink-2 transition-colors hover:bg-hover hover:text-ai"
             >
-              {delegating ? t("personal-todos.delegating") : t("personal-todos.delegate")}
-            </Button>
+              <Icon name="spark" size={12} className="shrink-0" />
+              <span className="max-sm:hidden">{t("personal-todos.handoff_open")}</span>
+            </button>
           )}
           <IconButton
             icon="more"
@@ -853,253 +988,7 @@ function PersonalTodoRow({
           </div>
         </div>
       )}
-
-      {taskRoute && linkedTaskId && (
-        <div
-          data-testid="personal-todo-linked-task"
-          data-task-id={linkedTaskId}
-          className="ml-8 flex flex-wrap items-center justify-between gap-2 rounded-control bg-inset px-3 py-2 shadow-hairline"
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-chip bg-ai-tint text-ai">
-              <Icon name="spark" size={12} />
-            </span>
-            <div className="min-w-0">
-              <div className="truncate text-meta font-medium text-ink">
-                {t("personal-todos.linked_task_label")}
-              </div>
-              <div className="truncate text-submeta text-ink-3">
-                {t("personal-todos.linked_task_hint")} · <span className="font-mono">{linkedTaskId}</span>
-              </div>
-            </div>
-          </div>
-          <a
-            href={href(taskRoute)}
-            data-testid="personal-todo-open-task"
-            onClick={(e) => onLinkClick(e, taskRoute)}
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control bg-surface px-2.5 py-1 text-xs font-medium text-accent-ink shadow-btn hover:bg-hover"
-          >
-            {t("personal-todos.open_task")}
-            <Icon name="arrowUpRight" size={12} />
-          </a>
-        </div>
-      )}
     </div>
-  );
-}
-
-function EditPersonalTodoDialog({
-  item,
-  manager,
-  onClose,
-  onSaved,
-}: {
-  item: PersonalTodo;
-  manager: string;
-  onClose: () => void;
-  onSaved: (item: PersonalTodo) => void;
-}) {
-  const initialDue = splitDueFields(item);
-  const [title, setTitle] = useState(item.title);
-  const [notes, setNotes] = useState(item.notes ?? "");
-  const [dueDate, setDueDate] = useState(initialDue.date);
-  const [dueTime, setDueTime] = useState(initialDue.time);
-  const [remindAt, setRemindAt] = useState(() => toDateTimeLocalValue(item.remind_at));
-  const [priority, setPriority] = useState<PersonalTodoPriority>((item.priority as PersonalTodoPriority) || "");
-  const [saving, setSaving] = useState(false);
-  const [err, setErr] = useState("");
-  const formId = useId();
-  const hadDue = Boolean(item.due_at || item.due_date);
-  const hadReminder = Boolean(item.remind_at);
-  const taskRoute = item.schedule_only ? delegatedTaskRoute(item.id, manager) : null;
-
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (saving) return;
-    if (!item.schedule_only && !title.trim()) return;
-    setSaving(true);
-    setErr("");
-    try {
-      const patch: EditPersonalTodoInput = {};
-      if (!item.schedule_only) {
-        patch.title = title.trim();
-        patch.notes = notes;
-      }
-      if (dueDate.trim()) {
-        Object.assign(patch, buildDueFields(dueDate, dueTime));
-      } else if (hadDue) {
-        patch.due_date = null;
-      }
-      if (remindAt.trim()) {
-        patch.remind_at = new Date(remindAt).toISOString();
-      } else if (hadReminder) {
-        patch.remind_at = null;
-      }
-      patch.priority = priority;
-      const saved = await editPersonalTodo(item.id, patch);
-      if (!mounted.current) return;
-      onSaved(saved);
-    } catch (e2) {
-      if (mounted.current) setErr(errorText(e2));
-    } finally {
-      if (mounted.current) setSaving(false);
-    }
-  };
-
-  return (
-    <Dialog
-      open
-      onClose={onClose}
-      title={t("personal-todos.edit_title")}
-      width={500}
-      footer={
-        <div className="flex justify-end gap-2">
-          <Button tone="quiet" disabled={saving} onClick={onClose}>
-            {t("personal-todos.cancel")}
-          </Button>
-          <Button
-            tone="primary"
-            type="submit"
-            busy={saving}
-            disabled={!item.schedule_only && !title.trim()}
-            testId="personal-todo-edit-save"
-            onClick={() => {
-              document.getElementById(formId)?.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
-            }}
-          >
-            {t("personal-todos.save")}
-          </Button>
-        </div>
-      }
-    >
-      <form id={formId} onSubmit={submit} className="flex flex-col gap-3">
-        {item.schedule_only && taskRoute && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-control bg-inset px-3 py-2 text-xs text-ink-2 shadow-hairline">
-            <span className="min-w-0 flex-1">{t("personal-todos.schedule_only_hint")}</span>
-            <a
-              href={href(taskRoute)}
-              onClick={(e) => {
-                onClose();
-                onLinkClick(e, taskRoute);
-              }}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-accent-ink hover:underline"
-            >
-              {t("personal-todos.open_task")}
-              <Icon name="arrowUpRight" size={12} />
-            </a>
-          </div>
-        )}
-
-        <Field label={t("personal-todos.title_label")}>
-          <input
-            type="text"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            disabled={item.schedule_only || saving}
-            data-testid="personal-todo-edit-title"
-            className={inputClass}
-          />
-        </Field>
-
-        <Field label={t("personal-todos.notes_label")}>
-          <textarea
-            rows={3}
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            disabled={item.schedule_only || saving}
-            placeholder={t("personal-todos.notes_placeholder")}
-            data-testid="personal-todo-edit-notes"
-            className={textareaClass}
-          />
-        </Field>
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label={t("personal-todos.due_date_label")}>
-            <input
-              type="date"
-              value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
-              disabled={saving}
-              data-testid="personal-todo-edit-due-date"
-              className={inputClass}
-            />
-          </Field>
-          <Field label={t("personal-todos.due_time_label")}>
-            <input
-              type="time"
-              value={dueTime}
-              onChange={(e) => setDueTime(e.target.value)}
-              disabled={!dueDate || saving}
-              data-testid="personal-todo-edit-due-time"
-              className={inputClass}
-            />
-          </Field>
-        </div>
-
-        {dueDate && (
-          <div className="flex justify-end">
-            <Button
-              size="sm"
-              tone="quiet"
-              onClick={() => {
-                setDueDate("");
-                setDueTime("");
-              }}
-            >
-              {t("personal-todos.clear_due")}
-            </Button>
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label={t("personal-todos.remind_at_label")}>
-            <input
-              type="datetime-local"
-              value={remindAt}
-              onChange={(e) => setRemindAt(e.target.value)}
-              disabled={saving}
-              data-testid="personal-todo-edit-remind-at"
-              className={inputClass}
-            />
-          </Field>
-          <Field label={t("personal-todos.priority_label")}>
-            <select
-              value={priority}
-              onChange={(e) => setPriority(e.target.value as PersonalTodoPriority)}
-              disabled={saving}
-              data-testid="personal-todo-edit-priority"
-              className={cx(fieldClass, "w-full")}
-            >
-              <option value="">{t("personal-todos.priority_normal")}</option>
-              <option value="high">{t("personal-todos.priority_high")}</option>
-              <option value="low">{t("personal-todos.priority_low")}</option>
-            </select>
-          </Field>
-        </div>
-
-        {remindAt && (
-          <div className="flex justify-end">
-            <Button size="sm" tone="quiet" onClick={() => setRemindAt("")}>
-              {t("personal-todos.clear_reminder")}
-            </Button>
-          </div>
-        )}
-
-        {err && (
-          <p role="alert" className="text-meta text-red">
-            {err}
-          </p>
-        )}
-      </form>
-    </Dialog>
   );
 }
 
