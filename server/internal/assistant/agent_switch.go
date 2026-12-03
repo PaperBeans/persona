@@ -55,7 +55,7 @@ func (s *Service) toolAgentSwitch(ctx context.Context, machine, self string, arg
 	if refused, why := sessionSafetyRefusal(c); refused {
 		return "", fmt.Errorf("%s is blocked by a provider safety refusal (%s): a safety refusal remains a recorded blocker and cannot trigger a provider switch or replay. Nothing was done", label, why)
 	}
-	if s.sessionUnresolvedApproval(c) {
+	if s.switchAwaitsOwner(c) {
 		return "", fmt.Errorf("%s has an unresolved approval or question waiting for the owner: resolve it directly first; switching never grants or dismisses approvals. Nothing was done", label)
 	}
 	if err := switchUnsupported(c, t.Launcher); err != nil {
@@ -68,7 +68,7 @@ func (s *Service) toolAgentSwitch(ctx context.Context, machine, self string, arg
 	text := strings.TrimSpace(a.Text)
 	var source *proto.MessageSource
 	if text == "" {
-		if c.TurnErrorKind != proto.TurnErrorUsageLimit {
+		if c.TurnErrorKind != proto.TurnErrorUsageLimit && !s.limitQuestionOnly(c) {
 			return "", fmt.Errorf("text is required: what %s should do on the new launcher (only an agent stopped on a usage limit "+
 				"goes on without it). Nothing was done", label)
 		}

@@ -421,7 +421,11 @@ running Agent to another provider".
   and herdr reports the agent blocked. A launcher switch about to be carried out (a message with `apply_switch` or
   `switch_now`, or `session.switch`) answers it with the first choice when that one is selected, waits up to 10 s for the
   question to go and the agent to be idle, and goes on; it never picks the credits or the wait in the terminal. Any other
-  dialog, or the question with another choice selected, still makes the switch wait (`switch_busy`).
+  dialog, or the question with another choice selected, still makes the switch wait (`switch_busy`). The assistant
+  makes a screen card of the question; its approval guard on `agent_switch` and `agents_switch` (queued switches
+  included) lets the switch through to the node only when that card, with stop and wait selected, is all the agent
+  waits on, and it is then switched with `agents/limit_continue` (#21797). Any other card, alone or beside it, still
+  refuses the switch. Node and assistant read the screen with the same matcher (`screen.LimitQuestionStopSelected`).
 - **Many at once** (`agents_switch`, #6008): when the user asks, the assistant moves a list of agents, or every running
   Claude Code agent on a computer and/or launcher, with one confirmation. One a usage limit stopped is switched with the
   continuation (`switch_now`); an idle one is switched with no message (node `session.switch`, capability

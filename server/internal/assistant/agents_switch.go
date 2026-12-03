@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/screen"
 )
 
 // agents_switch (#6008): the assistant moves many Claude Code agents to another launcher in one call, when the
@@ -192,7 +193,7 @@ func (s *Service) switchPlan(ctx context.Context, m Device, c proto.Session, t s
 	if refused, why := sessionSafetyRefusal(c); refused {
 		return refuse(fmt.Errorf("blocked by a provider safety refusal (%s): a safety refusal remains a recorded blocker and cannot trigger a provider switch or replay", why))
 	}
-	if s.sessionUnresolvedApproval(c) {
+	if s.switchAwaitsOwner(c) {
 		return refuse(fmt.Errorf("has an unresolved approval or question: resolve it directly with the owner first; switching never grants or dismisses approvals"))
 	}
 	stopped := switchStopped(c)
@@ -216,7 +217,7 @@ func (s *Service) switchPlan(ctx context.Context, m Device, c proto.Session, t s
 		return refuse(err)
 	}
 	switch {
-	case limitStopped(c):
+	case s.stoppedOnLimit(c):
 		it.plan = switchContinued
 	case switchWaits(c):
 		it.plan = switchQueued
@@ -234,6 +235,36 @@ func switchStopped(c proto.Session) bool {
 // limitStopped: c's last turn ended on a subscription's usage limit and nothing runs it now.
 func limitStopped(c proto.Session) bool {
 	return c.TurnErrorKind == proto.TurnErrorUsageLimit && c.TurnError != "" && c.Status != proto.StatusWorking && !c.Starting
+}
+
+// stoppedOnLimit: c's last turn ended on its usage limit, as limitStopped, or Claude Code asks what to do about the
+// limit and that question is all c waits on (limitQuestionOnly): its switch goes now, with the continuation.
+func (s *Service) stoppedOnLimit(c proto.Session) bool {
+	return limitStopped(c) || s.limitQuestionOnly(c)
+}
+
+// switchAwaitsOwner is sessionUnresolvedApproval for a launcher switch (agent_switch, agents_switch and its queue):
+// the same, except for an agent whose only pending card is Claude Code's usage-limit question with stop and wait
+// selected. Its switch goes on to the node, which answers the question with that choice (#6242): the switch is what
+// moves the agent off its limit, and it grants or dismisses nothing the owner was asked (#21797).
+func (s *Service) switchAwaitsOwner(c proto.Session) bool {
+	return s.sessionUnresolvedApproval(c) && !s.limitQuestionOnly(c)
+}
+
+// limitQuestionOnly: blocked agent c waits on Claude Code's usage-limit question with "Stop and wait for limit to
+// reset" selected (its screen card, read as the node reads it) and on nothing else. Another choice selected, any
+// other dialog, or another card beside it: false.
+func (s *Service) limitQuestionOnly(c proto.Session) bool {
+	if c.MachineID == "" || c.SessionID == "" || c.Status != proto.StatusBlocked || c.PendingInteractions > 1 {
+		return false
+	}
+	var cards []proto.Interaction
+	for _, ix := range s.pendingInteractions() {
+		if ix.MachineID == c.MachineID && ix.SessionID == c.SessionID {
+			cards = append(cards, ix)
+		}
+	}
+	return len(cards) == 1 && cards[0].Kind == proto.IxScreen && screen.LimitQuestionStopSelected(cards[0].Screen)
 }
 
 // switchWaits: c is busy as the node would refuse a switch now (working, waiting for the user, starting, background
@@ -469,6 +500,7 @@ func (s *Service) runSwitchQueue(ctx context.Context, machine string) {
 	changed := false
 	for _, w := range mine {
 		c, ok := s.decoratedSession(machine, w.Session) // outside the lock: it may read the archives
+		onLimit := ok && s.stoppedOnLimit(c)
 		drop := ""
 		switch {
 		case now.Sub(w.At) > switchQueueMaxAge:
@@ -481,10 +513,10 @@ func (s *Service) runSwitchQueue(ctx context.Context, machine string) {
 			drop = "it moved to another launcher meanwhile"
 		case func() bool { r, _ := sessionSafetyRefusal(c); return r }():
 			drop = "blocked by a provider safety refusal"
-		case s.sessionUnresolvedApproval(c):
+		case s.switchAwaitsOwner(c):
 			drop = "has an unresolved approval or question"
 		case switchStopped(c): // stopped meanwhile: its Resume is pointed there instead
-		case !limitStopped(c) && switchWaits(c):
+		case !onLimit && switchWaits(c):
 			continue
 		}
 		k := switchKey(w.Machine, w.Session)
@@ -538,7 +570,7 @@ func (s *Service) runQueuedSwitch(ctx context.Context, w queuedSwitch, c proto.S
 	if switchStopped(c) {
 		err = s.retargetStopped(ctx, m, c, t)
 	} else {
-		if limitStopped(c) {
+		if s.stoppedOnLimit(c) {
 			text = prompts.RenderAgentLimitContinue(answerLanguage(s.hello(ctx).Locale))
 			source = autoContinueSource()
 		}
