@@ -227,7 +227,11 @@ func TestAdmissionRerouteWithSchedulerBlock(t *testing.T) {
 				task.Workspace = &TaskWorkspace{Mode: workspaceScratch}
 			}
 			if tc.directionFull {
+				// Direction concurrency is unlimited by default, so configure the shared line explicitly.
+				eight := 8
 				s.admission.mu.Lock()
+				s.admission.cached = &AdmissionSettings{Enabled: ptrBool(true), DirectionCap: &eight}
+				s.admission.at = time.Now()
 				s.admission.directionClaims["dir-1"] = 8
 				s.admission.mu.Unlock()
 			}
