@@ -112,11 +112,22 @@ func preflightManagerCutover(ctx context.Context, dir string, from int64, active
 	return plan, backup.CheckControlledSubscriptions(ctx, target)
 }
 
-// PreflightStandalone checks the candidate's selected database and backup prerequisites before the Manager stops.
-func (i *DevelopmentImage) PreflightStandalone(ctx context.Context, dir string, active *db.DB) error {
+// PreflightStandalone checks backup prerequisites and the shared retry deadline before the Manager stops.
+func (i *DevelopmentImage) PreflightStandalone(ctx context.Context, dir string, active *db.DB) (bool, error) {
 	if i.FromGeneration == 0 {
-		return nil
+		return true, nil
 	}
+	if deferred, err := i.retryDeferred(dir, time.Now()); deferred || err != nil {
+		return false, err
+	}
+	err := i.preflightStandalone(ctx, dir, active)
+	if err != nil && ctx.Err() == nil {
+		err = errors.Join(err, i.deferRetry(dir))
+	}
+	return err == nil, err
+}
+
+func (i *DevelopmentImage) preflightStandalone(ctx context.Context, dir string, active *db.DB) error {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	identity, err := active.Identity(ctx)
@@ -185,7 +196,10 @@ func AdmitManagerStartup(ctx context.Context, dir string, build update.Build, ur
 	if err != nil {
 		return false, err
 	}
-	targets := func(part string) (backup.Target, error) { return backup.ControlledTarget(part, url) }
+	database, err := backup.ControlledTarget(db.ManagerMigrationTrack().String(), url)
+	if err != nil {
+		return false, err
+	}
 	_, _, previous := status.Intent().RecoveryMaterial()
 	if len(previous) != 1 {
 		return false, state.ManagerRecoveryError()
@@ -203,7 +217,7 @@ func AdmitManagerStartup(ctx context.Context, dir string, build update.Build, ur
 	// package. Its supervisor can still stop it and claim rollback before it acquires may_commit.
 	ctx, cancel := context.WithTimeout(ctx, controlledStartupWait-upgrade.CutoverStartupReserve)
 	defer cancel()
-	if err := state.ExecuteCutover(ctx, status.AttemptID(), standaloneRegistry(), standaloneCompatibility, targets, archive, programs, nil, nil, nil); err != nil {
+	if err := state.ExecuteCutover(ctx, status.AttemptID(), standaloneRegistry(), standaloneCompatibility, []backup.Target{database}, archive, programs, nil, nil, nil); err != nil {
 		return false, fmt.Errorf("standalone Manager cutover: %w", err)
 	}
 	return true, nil
@@ -310,7 +324,7 @@ func prepareDevelopmentCutover(ctx context.Context, dir string, launcher update.
 	cutover = managerCutover{managerInstallState(dir), id}
 	// run and the old worker have both returned. Their shutdown writes and database close precede this receipt.
 	if err := cutover.state.MarkQuiesced(id); err != nil {
-		return cutover, errors.Join(err, cutover.rollbackUnconfirmed())
+		return cutover, err
 	}
 	return cutover, nil
 }

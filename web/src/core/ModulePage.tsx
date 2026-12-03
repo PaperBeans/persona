@@ -4,12 +4,13 @@
 //
 // Like the built-in pages, an enabled module's page is warmed before it is opened when the pointer, the focus or a
 // finger reaches a link to it (its sidebar entry; lib/lazy-page.ts preloadPages, not with Data Saver on). Never at idle:
-// that would make every browser fetch every module, outside the idle tier's budget. An off or pending module is never
-// warmed: its links route as unknown ones, and loadModule refuses it.
+// that would make every browser fetch every module, outside the idle tier's budget. An off module is never warmed.
 import { createElement } from "react";
 import { lazyPage, preloadOnIntent, type LazyPageComponent } from "../lib/lazy-page";
 import type { Route } from "../lib/router";
-import { loadModule, moduleById, moduleExtensionAt, moduleState, type ModuleDescriptor, type ModuleExtensionPageProps, type ModulePageProps } from "./module-host";
+import { loadModule, moduleById, moduleDisabledForManager, moduleExtensionAt, moduleState, type ModuleDescriptor, type ModuleExtensionPageProps, type ModulePageProps } from "./module-host";
+
+const ModuleUnavailable = lazyPage(() => import("./ModuleUnavailable").then((m) => m.ModuleUnavailable), { listed: false });
 
 // by descriptor: a module registered again (a test) gets a page of its own
 const pages = new WeakMap<ModuleDescriptor, LazyPageComponent<ModulePageProps>>();
@@ -39,11 +40,12 @@ export function preloadModulePage(id: string): Promise<unknown> | undefined {
 
 preloadOnIntent("module", (r) => (r.name === "module" ? preloadModulePage(r.module) : undefined));
 
-/** The page of a module route; nothing while its hub has not said whether it serves the module. */
+/** A module route draws its page or the current assistant's unavailable notice. */
 export function ModulePage({ route, onToggleSidebar }: { route: Extract<Route, { name: "module" }>; onToggleSidebar?: () => void }) {
   const d = moduleById(route.module);
-  if (!d || moduleState(d) !== "on") return null;
-  return createElement(pageOf(d), { path: route.path, onToggleSidebar });
+  if (!d) return null;
+  if (moduleState(d) === "on") return createElement(pageOf(d), { path: route.path, onToggleSidebar });
+  return moduleDisabledForManager(d) ? <ModuleUnavailable title={d.title()} onToggleSidebar={onToggleSidebar} /> : null;
 }
 
 const extensionPages = new WeakMap<ModuleDescriptor, LazyPageComponent<ModuleExtensionPageProps>>();

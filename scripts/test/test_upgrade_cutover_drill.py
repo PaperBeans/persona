@@ -27,7 +27,7 @@ class UpgradeCutoverDrillTest(unittest.TestCase):
                 drill.parse_args([flag, "unused"])
 
     def test_regressions_can_run_individually(self):
-        for scenario in ("fresh-install", "legacy-backup", "plain-packages", "dev-confirm-restart"):
+        for scenario in ("fresh-install", "legacy-backup", "plain-packages", "release-confirm-restart", "dev-confirm-restart"):
             with self.subTest(scenario=scenario):
                 self.assertEqual(drill.parse_args(["--scenario", scenario]).scenario, scenario)
 

@@ -200,6 +200,7 @@ type fakeTasks struct {
 	setup        *modapi.BriefSetup
 	setupTold    int
 	digestMarked bool
+	digest       []modapi.BriefTask
 }
 
 func (f *fakeTasks) BotLang(context.Context) string          { return f.lang }
@@ -235,7 +236,7 @@ func (f *fakeTasks) TaskBriefDigest(_ context.Context, _ time.Time, _ *time.Loca
 	if mark {
 		f.digestMarked = true
 	}
-	return nil, nil
+	return f.digest, nil
 }
 func (f *fakeTasks) SetupFor(context.Context, time.Time, *time.Location, string, string) *modapi.BriefSetup {
 	return f.setup

@@ -57,7 +57,7 @@ func (s CompatibilityStatus) String() string { return s.code }
 
 // Compatibility describes one track in a read snapshot. Writable requires Readable. LatestMigration is the
 // greatest applied ordinary migration number (zero if absent). For a fresh database, Generation is what the
-// build would initialize. An initialized database reports its committed generation.
+// build would initialize. An initialized database reports the generation being evaluated.
 type Compatibility struct {
 	Status             CompatibilityStatus
 	Readable, Writable bool
@@ -319,6 +319,23 @@ func (l *MigrationLedger) normalizeRenumbered() {
 	}
 }
 
+func (l MigrationLedger) normalizedCopy() MigrationLedger {
+	for _, alias := range renumbered {
+		from, _ := migrationVersion(alias.from)
+		if !slices.ContainsFunc(l.records[from], func(row schemaRecord) bool { return row.name == alias.from }) {
+			continue
+		}
+		copy := l
+		copy.records = make(schemaRecords, len(l.records))
+		for version, rows := range l.records {
+			copy.records[version] = slices.Clone(rows)
+		}
+		copy.normalizeRenumbered()
+		return copy
+	}
+	return l
+}
+
 func (l MigrationLedger) latestMigration(track MigrationTrack) int64 {
 	var latest int64
 	for version, rows := range l.records {
@@ -335,10 +352,15 @@ func (l MigrationLedger) latestMigration(track MigrationTrack) int64 {
 	return latest
 }
 
+// Tracks reports whether the database recorded an ordinary migration or a controlled receipt for the track.
+func (l MigrationLedger) Tracks(track MigrationTrack) bool {
+	return l.latestMigration(track) != 0 || l.Generation(track) != BaselineGeneration
+}
+
 // Classify evaluates a snapshot against a build's policy. A higher ordinary migration number stays compatible
 // within the supported generation. Missing history, missing milestones and unsupported generations are separate.
 func (l MigrationLedger) Classify(p CompatibilityPolicy) (Compatibility, error) {
-	result, err := l.classify(p)
+	result, err := l.ClassifyAt(p, l.Generation(p.Track))
 	if err != nil || result.Status.code != "compatible" {
 		return result, err
 	}
@@ -367,7 +389,7 @@ func RequireMigrationCompatibility(ctx context.Context, url string, policy Compa
 	if err != nil {
 		return err
 	}
-	return ledger.requireWritable(policy)
+	return ledger.RequireWritableAt(policy, ledger.Generation(policy.Track))
 }
 
 // RequireExistingManagerCompatibility probes the configured store before a Manager can create or change it.
@@ -388,26 +410,31 @@ func RequireExistingManagerCompatibility(ctx context.Context, url string, shared
 		if err != nil {
 			return err
 		}
-		if shared && ledger.Generation(track) == BaselineGeneration && ledger.latestMigration(track) == 0 {
+		if shared && !ledger.Tracks(track) {
 			hasData, err := hasManagerData(ctx, tx)
 			if err != nil || !hasData {
 				return err
 			}
 		}
-		return ledger.requireWritable(CurrentCompatibility(track))
+		return ledger.RequireWritableAt(CurrentCompatibility(track), ledger.Generation(track))
 	})
 }
 
-func (l MigrationLedger) requireWritable(p CompatibilityPolicy) error {
-	result, err := l.classify(p)
+// RequireWritableAt makes startup or cutover stop before any write if the target cannot open the database.
+func (l MigrationLedger) RequireWritableAt(p CompatibilityPolicy, targetGeneration int64) error {
+	result, err := l.ClassifyAt(p, targetGeneration)
 	if err != nil {
 		return err
 	}
 	if !result.Writable {
-		return fmt.Errorf("database compatibility: %w (%s): %s, generation %d, missing milestones %v",
-			ErrUnsupportedGeneration, p.Track, result.Status, result.Generation, result.MissingMigrations)
+		return incompatibleMigration(p, result)
 	}
 	return nil
+}
+
+func incompatibleMigration(p CompatibilityPolicy, result Compatibility) error {
+	return fmt.Errorf("database compatibility: %w (%s): %s, generation %d, missing milestones %v",
+		ErrUnsupportedGeneration, p.Track, result.Status, result.Generation, result.MissingMigrations)
 }
 
 // Fresh reports whether the database has no migration history or application relations.
@@ -415,25 +442,77 @@ func (l MigrationLedger) Fresh() bool {
 	return !l.hasRelations && len(l.records) == 0 && len(l.receipts) == 0
 }
 
-func (l MigrationLedger) classify(p CompatibilityPolicy) (Compatibility, error) {
+// ClassifyAt projects startup compatibility at targetGeneration while retaining the ledger's actual history.
+// A controlled receipt can advance the generation but cannot supply ordinary migration milestones.
+func (l MigrationLedger) ClassifyAt(p CompatibilityPolicy, targetGeneration int64) (Compatibility, error) {
 	if l.records == nil {
 		return Compatibility{}, errors.New("classify compatibility: migration ledger has not been read")
 	}
+	return l.compatibilityFacts(p.Track).classifyAt(p, targetGeneration, func(name string) bool {
+		return l.HasMigration(p.Track, name)
+	})
+}
+
+// MigrationCompatibilitySnapshot carries the track's startup facts to the verified candidate.
+// It contains ordinary migration filenames and unified migration numbers, with no connection or receipt data.
+type MigrationCompatibilitySnapshot struct {
+	Generation      int64    `json:"generation"`
+	LatestMigration int64    `json:"latest_migration,omitempty"`
+	Fresh           bool     `json:"fresh,omitempty"`
+	Migrations      []string `json:"migrations,omitempty"`
+	UnifiedVersions []int64  `json:"unified_versions,omitempty"`
+}
+
+func (l MigrationLedger) compatibilityFacts(track MigrationTrack) MigrationCompatibilitySnapshot {
+	return MigrationCompatibilitySnapshot{Generation: l.Generation(track), LatestMigration: l.latestMigration(track), Fresh: l.Fresh()}
+}
+
+// CompatibilitySnapshot is the track's startup history for a candidate without database access.
+func (l MigrationLedger) CompatibilitySnapshot(track MigrationTrack) MigrationCompatibilitySnapshot {
+	s := l.compatibilityFacts(track)
+	for version, rows := range l.records {
+		for _, record := range rows {
+			if !record.belongsTo(version, track) {
+				continue
+			}
+			if !record.part.Valid && version <= lastUnified {
+				s.UnifiedVersions = append(s.UnifiedVersions, version)
+			} else if namedVersion, err := migrationVersion(record.name); err == nil && namedVersion == version {
+				s.Migrations = append(s.Migrations, record.name)
+			}
+		}
+	}
+	slices.Sort(s.Migrations)
+	slices.Sort(s.UnifiedVersions)
+	return s
+}
+
+// ClassifyAt applies the ledger's startup rules to the facts received from the running Hub.
+func (s MigrationCompatibilitySnapshot) ClassifyAt(p CompatibilityPolicy, targetGeneration int64) (Compatibility, error) {
+	return s.classifyAt(p, targetGeneration, func(name string) bool {
+		version, err := migrationVersion(name)
+		return err == nil && (slices.Contains(s.Migrations, name) || slices.Contains(s.UnifiedVersions, version))
+	})
+}
+
+func (s MigrationCompatibilitySnapshot) classifyAt(p CompatibilityPolicy, gen int64, hasMigration func(string) bool) (Compatibility, error) {
 	if p.Track.part == "" || !p.Read.valid() || !p.Write.valid() || p.Write.Min < p.Read.Min || p.Write.Max > p.Read.Max {
 		return Compatibility{}, errors.New("classify compatibility: invalid track or generation ranges")
 	}
-	if l.Fresh() {
+	if s.Generation < BaselineGeneration {
+		return Compatibility{}, errors.New("classify compatibility: invalid ledger generation")
+	}
+	if s.Fresh {
 		return Compatibility{Status: CompatibilityStatus{"fresh"}, Generation: p.Write.Min, Readable: true, Writable: true}, nil
 	}
-	gen, latest := l.Generation(p.Track), l.latestMigration(p.Track)
-	result := Compatibility{Generation: gen, LatestMigration: latest}
-	if latest == 0 && gen == BaselineGeneration {
+	result := Compatibility{Generation: gen, LatestMigration: s.LatestMigration}
+	if s.LatestMigration == 0 && s.Generation == BaselineGeneration {
 		result.Status = CompatibilityStatus{"untracked"}
 		return result, nil
 	}
 	if p.Read.includes(gen) {
 		for _, name := range p.RequiredMigrations {
-			if !l.HasMigration(p.Track, name) {
+			if !hasMigration(name) {
 				result.MissingMigrations = append(result.MissingMigrations, name)
 			}
 		}

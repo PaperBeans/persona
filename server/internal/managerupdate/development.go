@@ -80,6 +80,26 @@ type developmentState struct {
 
 func developmentStatePath(dir string) string { return filepath.Join(developmentDir(dir), "state.json") }
 
+const developmentRetryDelay = 20 * time.Second
+
+type developmentRetry struct {
+	SHA256 string    `json:"sha256"`
+	Until  time.Time `json:"until"`
+}
+
+func developmentRetryPath(dir string) string { return filepath.Join(developmentDir(dir), "retry.json") }
+
+func (i *DevelopmentImage) retryDeferred(dir string, now time.Time) (bool, error) {
+	var retry developmentRetry
+	ok, err := update.Load(developmentRetryPath(dir), &retry)
+	return ok && retry.SHA256 == i.SHA256 && now.Before(retry.Until), err
+}
+
+// The serving worker and its supervisor share the deadline. Neither needs to edit the other's program state.
+func (i *DevelopmentImage) deferRetry(dir string) error {
+	return update.Save(developmentRetryPath(dir), developmentRetry{i.SHA256, time.Now().Add(developmentRetryDelay)})
+}
+
 func DevelopmentTried(dir string, t devicewire.DevelopmentTarget) (bool, error) {
 	var s developmentState
 	_, err := update.Load(developmentStatePath(dir), &s)
@@ -221,6 +241,14 @@ func RunDevelopment(ctx context.Context, dir string, build update.Build, log io.
 			if standalone && image.FromGeneration != 0 {
 				cutover, err = prepareDevelopmentCutover(ctx, dir, build, &s, image)
 				if err != nil {
+					if cutover.active() {
+						if fenceErr := cutover.rollbackUnconfirmed(); fenceErr != nil {
+							return errors.Join(err, fenceErr)
+						}
+					}
+					if ctx.Err() == nil {
+						err = errors.Join(err, image.deferRetry(dir))
+					}
 					fmt.Fprintf(log, "manager update: controlled cutover of %s could not start: %v\n", image.Target.Version, err)
 					continue
 				}
@@ -273,6 +301,9 @@ func RunDevelopment(ctx context.Context, dir string, build update.Build, log io.
 			// reached the migration boundary can blacklist a controlled trial.
 			workerFailed = workerFailed && cutover.crossedCommitBoundary()
 			fenceErr = cutover.rollbackUnconfirmed()
+			if fenceErr == nil && ctx.Err() == nil {
+				err = errors.Join(err, image.deferRetry(dir))
+			}
 		}
 		if trial && !promoted && workerFailed && ctx.Err() == nil {
 			s.Tried = image.Target.Version

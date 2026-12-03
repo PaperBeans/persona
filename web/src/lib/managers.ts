@@ -13,6 +13,7 @@ export interface Manager {
   id: string;
   name: string;
   online: boolean;
+  module_features?: string[];
   default?: boolean;
   /** The assistant the hub runs itself. */
   builtin?: boolean;
@@ -305,10 +306,15 @@ export function watchRoster() {
   void loadRoster();
 }
 
-export function subscribeRoster(l: () => void) {
-  watchRoster();
+/** Observes roster updates without starting a read. */
+export function onRoster(l: () => void) {
   rosterListeners.add(l);
   return () => void rosterListeners.delete(l);
+}
+
+export function subscribeRoster(l: () => void) {
+  watchRoster();
+  return onRoster(l);
 }
 
 /** The roster, or null until (and unless) the hub has one. */

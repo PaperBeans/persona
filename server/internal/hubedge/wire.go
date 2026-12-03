@@ -24,6 +24,10 @@ import (
 // every protocol up to its own; an edge older than a binary's Proto is restarted by the deploy instead of switched.
 const Proto = 1
 
+// CutoverProto versions the controlled activation contract independently of ordinary slot handover.
+// Version 2 fences rollback before stopping the candidate and keeps a committed slot serving through timeout.
+const CutoverProto = 2
+
 // ControlledActivateWait includes the stopped PostgreSQL backup and the candidate's startup.
 const ControlledActivateWait = 10 * time.Minute
 
@@ -75,6 +79,7 @@ type Msg struct {
 	Edge         string `json:"edge,omitempty"`          // status: the edge's own version (Version and Build are the serving slot's)
 	RecoveryGate bool   `json:"recovery_gate,omitempty"` // status: the resident Edge enforces the install journal
 	Controlled   bool   `json:"controlled,omitempty"`    // activation includes a stopped database backup
+	CutoverProto int    `json:"cutover_proto,omitempty"` // status: controlled activation contract, zero for older Edges
 	OK           bool   `json:"ok,omitempty"`
 	Reason       string `json:"reason,omitempty"`
 }

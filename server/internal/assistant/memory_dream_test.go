@@ -71,6 +71,7 @@ func TestMemoryDreamIncludesExcerptOfAnOversizedMessage(t *testing.T) {
 
 type dreamTestHub struct {
 	*fakeHub
+	reads  int
 	writes []struct {
 		Cwd     string
 		Content string
@@ -90,6 +91,7 @@ func (h *dreamTestHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMe
 		return nil, err
 	}
 	if op.Op == "dream-read" {
+		h.reads++
 		return json.RawMessage(`{"note":null,"index":""}`), nil
 	}
 	h.writes = append(h.writes, struct {
@@ -129,6 +131,58 @@ func TestMemoryDreamProcessesIdleMainOnce(t *testing.T) {
 	calls := f.judged
 	if calls != 1 || len(h.writes) != 1 || h.writes[0].Content != "Prefers tea." || h.writes[0].Cwd == "" {
 		t.Fatalf("model calls = %d, writes = %+v", calls, h.writes)
+	}
+}
+
+func TestMemoryDreamRecordsNoNewInputWithoutMovingCheckpoint(t *testing.T) {
+	ctx := t.Context()
+	f := newFakeHub().withMachine()
+	f.devices = []Device{{ID: "server", Online: true, Home: "/home/example"}}
+	f.sessions["server"] = []proto.Session{{SessionID: "main", Assistant: true, Status: proto.StatusDone}}
+	f.hello.Assistant.MemoryDreaming = true
+	f.judge = `{"body":""}`
+	h := &dreamTestHub{fakeHub: f}
+	st := &memStore{}
+	skips := 0
+	s := newServiceOnOpts(t, f, st, Options{Hub: h, Logf: func(format string, _ ...any) {
+		if strings.HasPrefix(format, "memory dreaming: skipped") {
+			skips++
+		}
+	}})
+	setSettings(t, s, func(v *Settings) {
+		v.Main, v.MainMachineID, v.MachineID = "main", "server", "server"
+	})
+	before := memoryDreamProgress{
+		Machine: "server", Session: "main", Seq: 10, History: "transcript",
+		CheckedAt: time.Now().UTC().Add(-25 * time.Hour),
+	}
+	if err := st.PutSetting(ctx, memoryDreamKey, before); err != nil {
+		t.Fatal(err)
+	}
+	items := []proto.Item{
+		{Seq: 10, Role: "user", Kind: proto.KindText, Text: "Already processed"},
+		{Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "A reply"},
+		{Seq: 12, Role: "user", Kind: proto.KindText, Text: "An automated wake", Wake: true},
+	}
+	f.answerNode(DeviceSessionItems, func(_ string, _ json.RawMessage) (any, error) {
+		return map[string]any{"history": before.History, "items": items}, nil
+	})
+	s.memoryDream(ctx)
+	s.memoryDream(ctx)
+	var after memoryDreamProgress
+	if _, err := st.Setting(ctx, memoryDreamKey, &after); err != nil {
+		t.Fatal(err)
+	}
+	if h.reads != 0 || f.judged != 0 || len(h.writes) != 0 || after != before || skips != 1 {
+		t.Fatalf("quiet pass: memory reads=%d, model calls=%d, writes=%d, progress=%+v, skip logs=%d", h.reads, f.judged, len(h.writes), after, skips)
+	}
+	items = append(items, proto.Item{Seq: 13, Role: "user", Kind: proto.KindText, Text: "A new preference"})
+	s.memoryDream(ctx)
+	if _, err := st.Setting(ctx, memoryDreamKey, &after); err != nil {
+		t.Fatal(err)
+	}
+	if h.reads != 1 || f.judged != 1 || after.Seq != 13 {
+		t.Fatalf("new input: memory reads=%d, model calls=%d, progress=%+v", h.reads, f.judged, after)
 	}
 }
 

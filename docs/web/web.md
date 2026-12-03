@@ -2630,19 +2630,21 @@ it is logged and that module is left out (absent), so one bad module does not st
 modules are registered before any address is routed. Importing the list loads no module's code and none of its strings.
 
 **When a module is there.** A module is *on* when the hub serves it and this browser has not switched it off. The hub
-flag rule is the same on every client (agreed on #13844; `MODULES_FEATURE` and `moduleFeature` in `module-host.ts` are
-the one place the names live): a module's `feature` is `module.<id>`; a hub that publishes module flags also announces
-the marker `modules`; a module with a `feature` is off only when the hello has `modules` and lacks its flag. Each hub's
-last module flags are remembered per hub (`localStorage` `persona.modules.hub:<origin><base>`, written only when they
+flag rule uses the names agreed on #13844 (`MODULES_FEATURE` and `moduleFeature` in `module-host.ts`). A module's
+`feature` is `module.<id>`. In Web, a marked `module_features` list from the selected online assistant's roster entry
+supplies the module flags. Without a list that includes `modules`, the host uses the hello's flags. A marked list
+without the module's flag turns it off. The browser remembers each hub's hello flags (`localStorage`
+`persona.modules.hub:<origin><base>`, written only when they
 change, removed when a hello lacks `modules` or on sign-out, #14431): on a reload, before the new hello arrives, the host
 uses that remembered answer, so a module the hub switched off is never drawn and its chunk is never fetched while
 waiting for the hello. A hub never seen before, and an older hub whose hello has no `modules`, keep every module on so
 defaults never change and nothing waits on the hello to draw; a later hello that adds or drops a flag turns it on or off
 at once. Otherwise it is *off*. Most off modules are absent:
 
-- no sidebar entry, and no switch it could have left behind (the start page falls back as for a removed page);
-- their addresses route as unknown ones (`not-found`), aliases included;
-- neither their code chunk nor their catalog is requested. `loadModule` refuses an off module, and its page is a
+- The sidebar entry disappears (the start page falls back as for a removed page).
+- A module page whose selected assistant publishes that the feature is off shows an unavailable notice with a Settings
+  action. Other off module addresses route as unknown ones (`not-found`), aliases included.
+- The module's code and catalog stay unloaded. `loadModule` refuses an off module, and its page is a
   `lazyPage(…, { listed: false })`, which `loadPages` never preloads.
 
 The built-in Health space is the default-panel exception required by #13430: with its module off, and in a core-only

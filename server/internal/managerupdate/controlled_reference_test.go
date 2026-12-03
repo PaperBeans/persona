@@ -146,17 +146,25 @@ func runReferenceManager(ctx context.Context, dir, scenario string, candidate bo
 		if found, err := update.Load(offer, &next); err != nil {
 			return err
 		} else if found && !candidate {
-			if err := os.Remove(offer); err != nil {
+			active, err := db.Attach(ctx, cfg.DatabaseURL, db.ManagerSet)
+			if err != nil {
 				return err
 			}
-			// The shutdown write must be in the stopped snapshot, including when the old DB is restored.
-			if _, err := conn.Exec(ctx, `INSERT INTO reference_entries VALUES (2, 'second', 'shutdown') ON CONFLICT DO NOTHING`); err != nil {
+			admitted, err := next.PreflightStandalone(ctx, dir, active)
+			active.Close()
+			if err != nil {
 				return err
 			}
-			if err := conn.QueryRow(ctx, `SELECT system_identifier::text || '/' || current_database() FROM pg_control_system()`).Scan(&next.ActiveDatabase); err != nil {
-				return err
+			if admitted {
+				if err := os.Remove(offer); err != nil {
+					return err
+				}
+				// The shutdown write must be in the stopped snapshot, including when the old DB is restored.
+				if _, err := conn.Exec(ctx, `INSERT INTO reference_entries VALUES (2, 'second', 'shutdown') ON CONFLICT DO NOTHING`); err != nil {
+					return err
+				}
+				return &next
 			}
-			return &next
 		}
 		var data string
 		if err := conn.QueryRow(ctx, sql).Scan(&data); err != nil {
@@ -204,7 +212,7 @@ func TestReferenceStandaloneManagerSplitTableRecovery(t *testing.T) {
 	if err := errors.Join(err, f.Close()); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"complete", "precommit_backup_failure", "candidate_window_refused", "post_commit_startup_failure", "commit_unknown"} {
+	for _, name := range []string{"complete", "precommit_backup_failure", "external_writer", "candidate_window_refused", "post_commit_startup_failure", "commit_unknown"} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(managerDrill, name)
 			t.Setenv("GORACE", "atexit_sleep_ms=0")
@@ -218,6 +226,14 @@ func TestReferenceStandaloneManagerSplitTableRecovery(t *testing.T) {
 			}
 			dir := t.TempDir()
 			url := prepareManagerDrillDB(t, base)
+			var writer *pgx.Conn
+			if name == "external_writer" {
+				writer, err = pgx.Connect(t.Context(), url)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer writer.Close(t.Context())
+			}
 			if err := update.Save(filepath.Join(dir, "manager.json"), map[string]string{"id": "work", "database_url": url}); err != nil {
 				t.Fatal(err)
 			}
@@ -266,7 +282,7 @@ func TestReferenceStandaloneManagerSplitTableRecovery(t *testing.T) {
 				if err := run(t.Context()); !errors.Is(err, upgrade.ErrInstallState) {
 					t.Fatalf("damaged compatible worker restored an incompatible program: %v", err)
 				}
-			case "precommit_backup_failure", "candidate_window_refused":
+			case "precommit_backup_failure", "external_writer", "candidate_window_refused":
 				if err := run(t.Context()); err != nil {
 					t.Fatal(err)
 				}
@@ -280,8 +296,29 @@ func TestReferenceStandaloneManagerSplitTableRecovery(t *testing.T) {
 				if name == "candidate_window_refused" {
 					break // the previous Manager is serving on the original database
 				}
+				var retry developmentRetry
+				if found, err := update.Load(developmentRetryPath(dir), &retry); err != nil || !found ||
+					retry.SHA256 != candidate.SHA256 || !time.Now().Before(retry.Until) {
+					t.Fatalf("post-stop failure did not defer this digest: %+v, %v", retry, err)
+				}
 				t.Setenv("PATH", workingPath)
-				if err := update.Save(filepath.Join(dir, "fixture-offer.json"), candidate); err != nil {
+				if writer != nil {
+					if err := writer.Close(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				offer := filepath.Join(dir, "fixture-offer.json")
+				if err := update.Save(offer, candidate); err != nil {
+					t.Fatal(err)
+				}
+				if err := run(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := os.Stat(offer); err != nil {
+					t.Fatalf("the next poll stopped the previous Manager for the same digest: %v", err)
+				}
+				retry.Until = time.Now().Add(-time.Second)
+				if err := update.Save(developmentRetryPath(dir), retry); err != nil {
 					t.Fatal(err)
 				}
 				verifyReferenceCandidate(t, dir, true, run)

@@ -41,7 +41,7 @@ WEBDEV_HELPER = Path("server/internal/update/webdev.py")
 # The parent of #19911, before personad could fence writes by database generation.
 LEGACY_REVISION = "32c1e23dd28bfcb3558960190800c81f199568cf"
 SCENARIOS = ("normal", "fresh-install", "controlled", "pre-commit-rollback", "post-commit-restore",
-             "legacy-backup", "plain-packages", "dev-confirm-restart")
+             "legacy-backup", "plain-packages", "release-confirm-restart", "dev-confirm-restart")
 DATABASES = {"hub": "hub", "hub_manager": "manager", "external": "manager"}
 COMPANIONS = ("persona-hub", "persona-manager")
 POLICY = {"format": 1, "hub_from_generation": 1, "manager_from_generation": 1,
@@ -474,6 +474,13 @@ class Lab:
     def start_hub(self):
         self.hub_process = self.spawn("hub", [self.hub_bin, "hub", "run"])
 
+    def start_builtin(self):
+        return self.spawn("builtin", [self.hub_bin, "assistant"], dict(self.env, PERSONA_ASSISTANT_DEPLOY="service"))
+
+    def slot_pid(self):
+        log = (self.directory / "hub.log").read_text()
+        return int(re.findall(r"hub edge: slot [ab] started .* pid (\d+)\)", log)[-1])
+
     def start_manager(self):
         self.manager_process = self.spawn("manager", [self.manager_bin, "manager", "run", "--dir", self.manager],
                                           self.manager_env)
@@ -543,12 +550,19 @@ class Lab:
         }
         if self.scenario == "plain-packages":
             self.hub_config["node_packages"] = {"url": self.source + "/package-origin"}
+        if self.scenario == "release-confirm-restart":
+            self.hub_config["assistant"] = {"mode": "service"}
         write_json(self.home / "hub.json", self.hub_config)
         self.spawn("node", [self.node_bin, "node", "--attach", "--supervised"])
         wait("resident Node socket", (self.home / "node-attach.sock").exists)
         self.start_hub()
         starting_build = self.new if fresh else self.old
         wait("initial Hub", lambda: self.hub_ready(starting_build))
+        if self.scenario == "release-confirm-restart":
+            code = self.run("builtin-code", [self.hub_bin, "hub", "manager-code"], capture=True).splitlines()[0]
+            self.run("builtin-join", [self.hub_bin, "manager", "join", "--builtin", self.url],
+                     env=dict(self.env, PERSONA_MANAGER_CODE=code))
+            self.builtin = self.start_builtin()
         self.api(UPDATE + "/settings", {"auto": False}, method="PUT")
         invite = self.api("/api/v1/managers", {"name": "Drill external Manager"})
         self.manager_id = invite["manager"]["id"]
@@ -953,6 +967,39 @@ class Lab:
         for database in ("hub", "hub_manager"):
             self.verify_data(database, migrated=advanced)
 
+    def release_confirm_restart(self):
+        self.check_release()
+        stop_process(self.builtin)
+        self.update()
+
+        def awaiting_manager():
+            health = self.api("/api/v1/health")
+            return health["build"] == self.new["build"] and health["update"]["confirmed"] is False
+
+        wait("release committed and awaiting its Manager", awaiting_manager)
+        pid = self.slot_pid()
+        committed = read_json(self.attempt)
+        pending = read_json(self.pending)
+        dumps = self.dumps.read_bytes()
+        require(committed["phase"] == "committed" and pending["controlled_attempt"] == committed["attempt_id"]
+                and pending["to_build"] == self.new["build"], "release candidate owns the committed attempt")
+        os.killpg(pid, signal.SIGKILL)
+        wait("restarted release still awaiting its Manager", lambda: self.slot_pid() != pid and awaiting_manager())
+        check(read_json(self.attempt) == committed and read_json(self.pending) == pending
+              and self.dumps.read_bytes() == dumps,
+              "release restart retained the confirmation record and fence without taking another snapshot")
+        self.start_builtin()
+        wait("restarted release confirmed after the built-in Manager hello", lambda: self.hub_ready(self.new))
+        wait("release confirmation cleaned up its receipt", lambda: not self.pending.exists() and not self.adopting.exists())
+        history = self.api(UPDATE + "/history")["history"]
+        resolved = read_json(self.attempt)
+        check(resolved["phase"] == "resolved" and resolved["attempt_id"] == committed["attempt_id"]
+              and [(record["source"], record["result"]) for record in history if record["to_build"] == self.new["build"]]
+              == [("release", "updated")],
+              "the restarted release confirmed the original attempt exactly once")
+        for database in ("hub", "hub_manager"):
+            self.verify_data(database, migrated=True)
+
     def dev_confirm_restart(self):
         self.seed_last_rows()
         backup_id = self.save_program_backup("development", self.new)
@@ -960,9 +1007,6 @@ class Lab:
         blocker.mkdir(parents=True)
         (blocker / "drill").touch()
         hub_log = self.directory / "hub.log"
-
-        def slot_pid():
-            return int(re.findall(r"hub edge: slot [ab] started .* pid (\d+)\)", hub_log.read_text())[-1])
 
         def history():
             return [item for item in self.api(UPDATE + "/history")["history"] if item["to_build"] == self.new["build"]]
@@ -980,13 +1024,17 @@ class Lab:
                   and previous_web.is_dir() and digest(self.hub_bin.with_suffix(".prev")) == digest(self.root / "old")
                   and [(item["source"], item["result"]) for item in confirmed] == [("web-dev", "updated")],
                   "Web confirmation resolved the cutover and recorded success before cleanup was interrupted")
-            pid = slot_pid()
+            cli = subprocess.run([self.hub_bin, "upgrade", "check"], env=self.env,
+                                 cwd=self.directory, capture_output=True, text=True, timeout=20)
+            check(cli.returncode == 1 and cli.stdout.startswith("recovery_blocked:"),
+                  "the direct deploy check refused the unresolved Web cleanup receipt")
+            pid = self.slot_pid()
 
         # The finalizer returned after the blocked removal. The Edge now has to
         # restart the candidate with its resolved adoption receipt still present.
         os.killpg(pid, signal.SIGKILL)
         wait("restarted candidate completed Web cleanup",
-             lambda: slot_pid() != pid and not self.adopting.exists() and self.hub_ready(self.new))
+             lambda: self.slot_pid() != pid and not self.adopting.exists() and self.hub_ready(self.new))
         wait("restarted built-in Manager", lambda: self.manager_ready("assistant", self.new))
         for database in ("hub", "hub_manager"):
             self.verify_data(database, migrated=True)
@@ -1119,6 +1167,8 @@ def run_case(root, scenario, variant):
                 lab.postcommit(external_fault=external_fault)
             elif scenario == "legacy-backup":
                 lab.legacy_backup(advanced=variant == "generation-2")
+            elif scenario == "release-confirm-restart":
+                lab.release_confirm_restart()
             else:
                 lab.dev_confirm_restart()
 

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -411,28 +410,26 @@ func (d *DB) migrateFrom(ctx context.Context, fsys fs.FS) error {
 	if err != nil {
 		return err
 	}
+	// Compatibility recognizes historical aliases before the actual ledger is rewritten.
+	candidate := ledger.normalizedCopy()
 	fresh := ledger.Fresh()
 	var initialReceipts []MigrationReceipt
 	for _, part := range parts {
 		track := MigrationTrack{part}
 		policy := CurrentCompatibility(track)
-		if d.compatibility.Track == track {
+		explicitPolicy := d.compatibility.Track == track
+		if explicitPolicy {
 			policy = d.compatibility
-			// Compatibility recognizes historical aliases before they are rewritten below.
-			candidate := ledger
-			if len(policy.RequiredMigrations) != 0 && !fresh {
-				// Keep the original names for the actual renumbering step.
-				candidate.records = make(schemaRecords, len(ledger.records))
-				for version, records := range ledger.records {
-					candidate.records[version] = slices.Clone(records)
-				}
-				candidate.normalizeRenumbered()
-			}
-			if err := candidate.requireWritable(policy); err != nil {
-				return err
-			}
-		} else if gen := ledger.Generation(track); !fresh && !policy.SupportsWritesAt(gen) {
-			return fmt.Errorf("%w: %s generation %d", ErrUnsupportedGeneration, track, gen)
+		}
+		result, err := candidate.ClassifyAt(policy, candidate.Generation(track))
+		if err != nil {
+			return err
+		}
+		// Implicit baseline Open is also used to initialize a new track in an existing database.
+		initializeTrack := !explicitPolicy && result.Status.code == "untracked" &&
+			policy.Write.Min == BaselineGeneration && len(policy.RequiredMigrations) == 0
+		if !result.Writable && !initializeTrack {
+			return incompatibleMigration(policy, result)
 		}
 		if fresh && policy.Write.Min > BaselineGeneration {
 			initialReceipts = append(initialReceipts, MigrationReceipt{track, freshInstallReceiptID, policy.Write.Min})

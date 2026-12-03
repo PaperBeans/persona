@@ -160,6 +160,13 @@ type ScheduleFactsRunner interface {
 	TaskRunCount() int
 }
 
+// ScheduleFactsPreflight is the optional briefing capability for a scheduled run that may be quiet. It calls
+// skip only after gathering the run's facts and finding no reportable signal. A true result from skip means
+// the scheduler recorded the skip. In that case no briefing or digest checkpoint is retained.
+type ScheduleFactsPreflight interface {
+	StartUnlessQuiet(ctx context.Context, task BriefTaskInfo, now time.Time, skip func() bool) (text string, skipped bool)
+}
+
 // ---- Neutral briefing prompt types (aliased by internal/prompts/assistant.go) ----
 
 // BriefFacts are the facts of a morning or evening routine's run, as the model is given them (assistant/routine_facts):
@@ -380,6 +387,7 @@ type BriefNorthStar struct {
 	Attempts               int      `json:"attempts"`
 	OK                     int      `json:"ok"`
 	HasStore               bool     `json:"-"`
+	Attention              bool     `json:"-"` // unreadable metrics or meaningful annotations outside the headline counts
 }
 
 // BriefConfirmationCount matches db.ConfirmationCount on the wire.

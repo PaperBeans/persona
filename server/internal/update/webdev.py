@@ -57,7 +57,7 @@ class RuntimePathSpec(NamedTuple):
     scope: str = "runtime"
 
 
-BACKUP_POLICY_VERSION = 2
+BACKUP_POLICY_VERSION = 3
 PREVIOUS_WEB = "web.prev/"
 # The Hub generates Manager IDs with six hex digits after m-.
 MANAGER_ID_SUFFIX = "-m-" + "[0-9a-f]" * 6 + "/"
@@ -107,6 +107,7 @@ RUNTIME_PATH_SPECS = (
     RuntimePathSpec("managers/*/.manager-updates/", "excluded", False, True, "manager_update_transactions", "Independent Manager update transactions and their retained preimages."),
     RuntimePathSpec("managers/*/controlled-upgrade/", "excluded", False, True, "manager_controlled_upgrade", "The Manager's local controlled-upgrade journal and recovery checklist."),
     RuntimePathSpec("managers/*/update/development-manager/run.lock", "excluded", False, False, "manager_worker_lock", "Supervisor process lock for the Manager's development worker."),
+    RuntimePathSpec("managers/*/update/development-manager/retry.json", "excluded", False, False, "manager_worker_retry", "Temporary deadline shared by the Manager supervisor and its worker."),
     RuntimePathSpec("managers/*/update/development-manager/worker-*", "excluded", False, False, "manager_workers", "Per-process Manager worker coordination and staging."),
     RuntimePathSpec("managers/*/extensions/cache/", "excluded", False, False, "manager_extension_cache", "Download cache for a local Manager's extensions."),
     RuntimePathSpec("managers/*/extensions/run/", "excluded", False, False, "manager_extension_run", "Local Manager's transient extension process directories."),

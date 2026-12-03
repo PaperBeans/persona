@@ -12,9 +12,99 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/upgrade"
 )
+
+func TestCandidatePreflightChecksProjectedMilestones(t *testing.T) {
+	const snapshot = `"build":10,"protocol":1,"database_generations":{"hub":2,"manager":1}`
+	const ledgers = `,"database_ledgers":{
+		"hub":{"generation":1,"latest_migration":419,"unified_versions":[419]},
+		"manager":{"generation":1,"latest_migration":419,"unified_versions":[419]}}`
+	compatibility := func(track db.MigrationTrack) db.CompatibilityPolicy {
+		p := db.CurrentCompatibility(track)
+		if track == db.HubMigrationTrack() {
+			p.Read, p.Write = db.GenerationRange{Min: 2, Max: 2}, db.GenerationRange{Min: 2, Max: 2}
+			p.RequiredMigrations = []string{"0428_manager_moved.sql"}
+		} else {
+			p.RequiredMigrations = []string{"0045_manager_settings.sql"}
+		}
+		return p
+	}
+	for _, tc := range []struct {
+		name, facts string
+		want        []proto.HubUpgradeAffected
+	}{
+		{"missing on both tracks", ledgers, []proto.HubUpgradeAffected{
+			proto.HubUpgradeAffectedHubDatabase, proto.HubUpgradeAffectedManagerDatabase,
+		}},
+		{"Hub milestone present", strings.Replace(ledgers, `"hub":{"generation":1,`, `"hub":{"generation":1,"migrations":["0428_manager_moved.sql"],`, 1),
+			[]proto.HubUpgradeAffected{proto.HubUpgradeAffectedManagerDatabase}},
+		{"legacy generation-only caller", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := `{"format":1,"policy":{"format":1},"snapshot":{` + snapshot + tc.facts + `}}`
+			var out bytes.Buffer
+			err := upgrade.ServeHubPreflightWithRegistry(t.Context(), strings.NewReader(request), &out, 10, upgrade.Registry{}, compatibility)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var reply struct {
+				Checks []proto.HubUpgradeCheck `json:"checks"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &reply); err != nil || len(reply.Checks) != len(tc.want) {
+				t.Fatalf("reply %s, want blocking checks for %v: %v", &out, tc.want, err)
+			}
+			for i, check := range reply.Checks {
+				if check.Code != proto.HubUpgradeCodeDatabaseIncompatible || check.Severity != proto.HubUpgradeSeverityBlocking ||
+					len(check.Affected) != 1 || check.Affected[0] != tc.want[i] {
+					t.Errorf("check %+v, want database incompatibility for %s", check, tc.want[i])
+				}
+			}
+		})
+	}
+}
+
+func TestCandidatePreflightNegotiatesLegacyLedgerRequest(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell candidate fixture")
+	}
+	policy := hubPolicy(t, `{"format":1}`)
+	snapshot := policy.NewSnapshot(10, 1)
+	snapshot.RequireDatabaseStartup(db.HubMigrationTrack(), 2,
+		db.MigrationCompatibilitySnapshot{Generation: 1, LatestMigration: 419})
+	for _, tc := range []struct {
+		name, ledgerExit string
+		accepted         bool
+	}{
+		{"old CLI", "2", true},
+		{"ledger evaluation failed", "1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := filepath.Join(t.TempDir(), "candidate")
+			script := `#!/bin/sh
+if [ "$#" -eq 3 ] && [ "$3" = "--database-ledger" ]; then
+	exit ` + tc.ledgerExit + `
+fi
+read -r request || :
+case "$request" in
+	*'"database_ledgers"'*) exit 1 ;;
+	*'"database_generations":{"hub":2}'*) ;;
+	*) exit 1 ;;
+esac
+printf '%s\n' '{"format":1,"checks":[],"checked_database_writes":true}'
+`
+			if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			_, err := upgrade.RunHubPreflight(t.Context(), bin, policy, snapshot)
+			if (err == nil) != tc.accepted {
+				t.Fatalf("candidate accepted=%t, want %t: %v", err == nil, tc.accepted, err)
+			}
+		})
+	}
+}
 
 func hubPolicy(t *testing.T, declaration string) upgrade.HubPolicy {
 	t.Helper()
@@ -198,7 +288,8 @@ func TestCandidatePreflightChecksActiveDatabaseWrites(t *testing.T) {
 	}
 	policy := hubPolicy(t, `{"format":1}`)
 	snapshot := policy.NewSnapshot(10, 1)
-	snapshot.RequireDatabaseWrites(1, 2)
+	snapshot.RequireDatabaseStartup(db.HubMigrationTrack(), 1, db.MigrationCompatibilitySnapshot{Generation: 1})
+	snapshot.RequireDatabaseStartup(db.ManagerMigrationTrack(), 2, db.MigrationCompatibilitySnapshot{Generation: 2})
 	for _, tc := range []struct {
 		name, reply string
 		accepted    bool

@@ -14,7 +14,7 @@ import { useStore } from "../../lib/store";
 import { t } from "../../i18n";
 import { Button, cx, EASE, IconButton, Loading, Spinner } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
-import { Empty } from "../session/files/empty";
+import { Empty } from "../../ui/Empty";
 import { lazyPage } from "../../lib/lazy-page";
 import { ROW_ICON } from "./icon-map";
 import { NavPageIcon } from "./NavPageIcon";

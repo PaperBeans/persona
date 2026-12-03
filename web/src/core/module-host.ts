@@ -5,9 +5,9 @@
 // sidebar entries, its titles), never a module's code.
 //
 // A module is present only while it is enabled: the hub serves it (the hub flag rule below) and this browser has not
-// switched it off (Settings › General › Optional features, core/module-switch.ts). A module that is not enabled
-// is absent: no sidebar entry, its addresses resolve as unknown ones, and neither its code chunk nor its strings are
-// requested. Its code and its strings load on first use (loadModule), never at start.
+// switched it off (Settings › General › Optional features, core/module-switch.ts). An off module has no sidebar
+// entry and does not load its code or strings. Its page can show a Settings link when the current assistant has it off.
+// Its code and strings load on first use (loadModule), never at start.
 // General owns the permanent browser switches. Labs admits only reversible trials with a stable default and a tracked exit.
 //
 // Field names follow the module contract of #13430 section 4 (`id`, `api`, `needs`, `wants`, `feature`, `shell_places`,
@@ -30,8 +30,8 @@
 // The other contract fields (hub_routes, mcp_tools, prompt_sections, background_jobs, …) belong to the server.
 //
 // The hub flag rule (agreed for every client on #13844): a module's `feature` is `module.<id>` (moduleFeature). A hub
-// that publishes module flags also announces the marker MODULES_FEATURE. A module with a `feature` is off only when the
-// hello has the marker and lacks the module's flag: an older hub (no marker) or a hub never heard from leaves it on, so
+// that publishes module flags also announces the marker MODULES_FEATURE. The current online assistant's list takes
+// precedence over the hello. A marked list without the module's flag turns it off. With no marker the host leaves it on, so
 // defaults never change and nothing waits on the hello to draw. Each hub's last module flags are remembered per hub
 // (origin and reverse-proxy subpath, #14431) and used on reload until the new hello arrives, so an off module is neither
 // drawn nor fetched while waiting for the hello.
@@ -510,24 +510,40 @@ export type ModuleState = "on" | "off";
  *  connects the store (connectModuleHub, App.tsx); the router imports this file, so it does not import the store itself.
  *  Until a hello arrives, any remembered module flags for this hub apply; an unseen hub has every module on. */
 type HubState = Pick<State, "features" | "loaded"> & Partial<Pick<State, "conn">>;
+type ManagerModules = {
+  read: () => readonly string[] | undefined;
+  subscribe: (l: () => void) => () => void;
+};
 const NO_HUB: HubState = { features: [], loaded: false };
 let hubState: () => HubState = () => NO_HUB;
+let managerFeatures: readonly string[] | undefined;
 let offHubConn: (() => void) | undefined;
 
 const hasLiveHello = (s: Pick<State, "features"> & Partial<Pick<State, "loaded" | "conn">>) =>
   Boolean(s.features.length || s.loaded || s.conn === "online");
 
-export function connectModuleHub(get: () => HubState, subscribe: (l: () => void) => () => void): void {
+export function connectModuleHub(get: () => HubState, subscribe: (l: () => void) => () => void, manager?: ManagerModules): void {
   offHubConn?.();
   hubState = get;
+  const readManager = () => {
+    const features = manager?.read();
+    managerFeatures = features?.includes(MODULES_FEATURE) ? features : undefined;
+  };
+  const refresh = () => { if (enabledKey() !== lastEnabled) changed(); };
+  readManager();
   // Both hello and reset() replace state.features with a new array reference, so watching reference changes persists
   // every hello's module flags and forgets them on reset() even before a hello has flushed.
   let lastFeatures: readonly string[] = get().features;
-  offHubConn = subscribe(() => {
+  const offHello = subscribe(() => {
     const s = get();
     if (s.features !== lastFeatures) rememberHubModules((lastFeatures = s.features));
-    if (enabledKey() !== lastEnabled) changed();
+    refresh();
   });
+  const offManager = manager?.subscribe(() => {
+    readManager();
+    refresh();
+  });
+  offHubConn = () => { offHello(); offManager?.(); };
   changed();
 }
 
@@ -658,16 +674,23 @@ export function moduleById(id: string): ModuleDescriptor | undefined {
   return registry.get(id);
 }
 
-/** Whether the hub serves a module with this `feature` (the hub flag rule): it names none, the live hello (or before it,
- *  this hub's remembered answer) publishes no module flags, or it includes `feature`. */
+const managerServes = (feature: string | undefined) =>
+  managerFeatures && feature?.startsWith("module.") ? managerFeatures.includes(feature) : undefined;
+
+/** Whether the selected assistant explicitly advertises a module list that leaves this module off. */
+export const moduleDisabledForManager = (d: ModuleDescriptor) => managerServes(d.feature) === false;
+
+/** Module flags follow the selected assistant's publication, with the live or remembered hello as fallback. */
 export function hubServes(feature: string | undefined, s: Pick<State, "features"> & Partial<Pick<State, "loaded" | "conn">> = hubState()): boolean {
   if (!feature) return true;
+  const offered = managerServes(feature);
+  if (offered !== undefined) return offered;
   if (hasLiveHello(s)) return !s.features.includes(MODULES_FEATURE) || s.features.includes(feature);
   const kept = readHubModules();
   return !kept || kept.includes(feature);
 }
 
-/** Whether `d` is there given the hub's hello features (or remembered flags before hello) and this browser's switch. */
+/** Whether `d` is offered and its switch is on in this browser. */
 export function moduleState(d: ModuleDescriptor, s: HubState = hubState()): ModuleState {
   if (moduleSwitchedOff(d.id)) return "off";
   return hubServes(d.feature, s) ? "on" : "off";
@@ -683,14 +706,13 @@ export function enabledModules(s?: HubState): ModuleDescriptor[] {
   return [...registry.values()].filter((d) => moduleState(d, s) === "on");
 }
 
-/** The route a path's segments open when they are an enabled module's page; "absent" when they are the
- *  address of a module that is not there (the router answers it as an unknown address); null when no module has it. */
+/** A module page or its assistant-specific unavailable notice, "absent" for other disabled pages, null when unclaimed. */
 export function moduleRouteAt(segments: readonly string[]): Extract<Route, { name: "module" }> | "absent" | null {
   for (const d of registry.values()) {
     for (const r of d.routes ?? []) {
       const prefix = routePaths(r).find((p) => p.length <= segments.length && p.every((x, i) => segments[i] === x));
       if (!prefix) continue;
-      if (moduleState(d) === "off") return "absent";
+      if (moduleState(d) === "off" && !moduleDisabledForManager(d)) return "absent";
       return { name: "module", module: d.id, base: r.base, path: segments.slice(prefix.length) };
     }
   }
@@ -778,7 +800,9 @@ export function subscribeModules(l: () => void): () => void {
 }
 
 const shownKey = (d: ModuleDescriptor) => (d.navItems ?? []).map((n) => (n.shown && !n.shown.get() ? "-" : "+")).join("");
-const enabledKey = () => [...registry.values()].map((d) => `${d.id}:${moduleState(d)}${shownKey(d)}`).join(",");
+const enabledKey = () => [...registry.values()]
+  .map((d) => `${d.id}:${moduleDisabledForManager(d) ? "unavailable" : moduleState(d)}${shownKey(d)}`)
+  .join(",");
 const snapshot = () => `${revision}|${enabledKey()}`;
 
 /** Re-renders the caller when the enabled modules change; returns a key of their states. */

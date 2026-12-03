@@ -261,10 +261,13 @@ func DetachDevelopmentWeb(dir, web string, p *Pending) error {
 	return nil
 }
 
-// ClaimDevelopmentConfirmation atomically retires pending and records confirmation in the existing
-// adoption journal. A watchdog that already claimed pending keeps the right to restore the old programs.
-func ClaimDevelopmentConfirmation(dir string) error {
+// ClaimConfirmation moves pending into the existing adoption journal before resolving a controlled attempt
+// or finalizing a Web adoption. A claimed record keeps confirmation recoverable across a restart.
+func ClaimConfirmation(dir string) error {
 	adoption := DevelopmentAdoptionPath(dir)
+	if err := os.MkdirAll(filepath.Dir(adoption), 0700); err != nil {
+		return err
+	}
 	if err := os.Rename(PendingPath(dir), adoption); err != nil {
 		return err
 	}
@@ -275,13 +278,26 @@ func ClearDevelopmentAdoption(dir string, p Pending) {
 	if p.Development == nil {
 		return
 	}
+	ClearAdoption(dir, p)
+}
+
+// ClearAdoption retires only the matching installation's adoption or confirmation record.
+func ClearAdoption(dir string, p Pending) {
 	var fence Pending
 	path := DevelopmentAdoptionPath(dir)
-	if ok, err := Load(path, &fence); err == nil && ok && fence.Development != nil && fence.ToBuild == p.ToBuild &&
-		fence.Development.Commit == p.Development.Commit && (fence.ControlledAttempt == "" || fence.ControlledAttempt == p.ControlledAttempt) {
-		_ = os.Remove(path)
-		syncDir(filepath.Dir(path))
+	if ok, err := Load(path, &fence); err != nil || !ok || fence.ToBuild != p.ToBuild {
+		return
 	}
+	if p.Development != nil {
+		if fence.Development == nil || fence.Development.Commit != p.Development.Commit ||
+			fence.ControlledAttempt != "" && fence.ControlledAttempt != p.ControlledAttempt {
+			return
+		}
+	} else if p.ControlledAttempt == "" || !fence.InstallComplete || fence.Development != nil || fence.ControlledAttempt != p.ControlledAttempt {
+		return
+	}
+	_ = os.Remove(path)
+	syncDir(filepath.Dir(path))
 }
 
 //go:embed webdev.py

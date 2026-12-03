@@ -119,6 +119,10 @@ func (p briefTaskPort) NorthStar(ctx context.Context, now time.Time, loc *time.L
 	lines := ns.lines(i18n.Lang(lang))
 	b := ns.body(lines)
 	_, hasStore := p.s.store().(northStarStore)
+	today := ns.Today
+	attention := ns.Unknown || !ns.yesterdayOK || today.Interruptions.Total != 0 || ns.Yesterday.Interruptions.Total != 0 ||
+		today.Interruptions.RepeatedItems != 0 || today.Interruptions.PendingAuthorization.Count != 0 ||
+		len(today.Availability.Failures) != 0 || today.ProactiveSync != nil && today.ProactiveSync.Directions > 0
 	return modapi.BriefNorthStar{
 		Lines:                  b.Lines,
 		Interruptions:          b.Interruptions,
@@ -129,6 +133,7 @@ func (p briefTaskPort) NorthStar(ctx context.Context, now time.Time, loc *time.L
 		Attempts:               b.Attempts,
 		OK:                     b.OK,
 		HasStore:               hasStore,
+		Attention:              attention,
 	}
 }
 

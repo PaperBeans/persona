@@ -1,6 +1,5 @@
-// The empty state the files / Git panels and the app shell share. Its own file, so the shell's first screen does not
-// carry the rest of the panel parts in parts.tsx (#17321).
-import { Icon, type IconName } from "../../../ui/icons";
+// The empty state shared by the app shell, module pages, and the files and Git panels.
+import { Icon, type IconName } from "./icons";
 
 export function Empty({ icon, title, detail, action }: { icon: IconName; title: string; detail?: React.ReactNode; action?: React.ReactNode }) {
   return (

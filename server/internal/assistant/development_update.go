@@ -28,8 +28,6 @@ func followDevelopment(ctx context.Context, dir, hostDataDir string, build updat
 	defer tick.Stop()
 	var lastError string
 	var ready bool
-	var blockedDigest string
-	var retryAt time.Time
 	// Report readiness immediately. Give a restarted worker one interval before it checks packages.
 	for checkPackages := false; ; checkPackages = true {
 		t, _ := d.ManagerBuild()
@@ -57,14 +55,7 @@ func followDevelopment(ctx context.Context, dir, hostDataDir string, build updat
 				if image.FromGeneration == 0 || active == nil {
 					return true, nil
 				}
-				if image.SHA256 == blockedDigest && time.Now().Before(retryAt) {
-					return false, nil
-				}
-				if err := image.PreflightStandalone(ctx, dir, active); err != nil {
-					blockedDigest, retryAt = image.SHA256, time.Now().Add(2*managerPackagePoll)
-					return false, err
-				}
-				return true, nil
+				return image.PreflightStandalone(ctx, dir, active)
 			}
 			image, err := prepareDevelopmentManager(ctx, dir, *t, d, idle, eligible, check)
 			if err != nil && err.Error() != lastError {

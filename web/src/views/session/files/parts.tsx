@@ -8,7 +8,7 @@ import { SegmentedTrack } from "../../../ui/Segmented";
 
 // Empty and FileGlyph live in their own files, so the app shell (Empty) and the palette (FileGlyph) do not carry the
 // rest of these parts on the first screen and the idle tier (#17321).
-export { Empty } from "./empty";
+export { Empty } from "../../../ui/Empty";
 export { FileGlyph } from "./file-glyph";
 
 /** A panel header whose leading square is a back button (sub-views); PanelHeader's look otherwise. */

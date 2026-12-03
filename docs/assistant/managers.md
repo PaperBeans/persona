@@ -444,8 +444,9 @@ The release's `manager_from_generation` declaration opts matching standalone dat
 Use the Manager migration registry and write range described in [Hub updates](../operations/hub-update.md#stopped-database-backup-and-recovery).
 Package follow uses the verified private image even when the installed launcher belongs to the Hub. The Hub
 confirms its own update before independent Managers follow the package. While the Manager is still serving,
-it checks the PostgreSQL tools, restore permissions, backup space, and logical subscriptions. A failed check
-delays another check of that executable's SHA-256 for 20 seconds and keeps the same package eligible for retry.
+it checks the PostgreSQL tools, restore permissions, backup space, and logical subscriptions. A failed online
+check or a failure after stopping writers and before commit keeps the package eligible and defers another
+attempt for the same executable's SHA-256 for 20 seconds.
 The external Manager's supervisor waits for its previous worker to exit and records that its database writers
 stopped. The formal Darwin guardian also checks the prerequisites before it
 unloads the original launchd job and waits for that same durable acknowledgement before installing the candidate.

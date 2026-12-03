@@ -2,6 +2,7 @@
   "page_title": "Page not found",
   "page_detail": "The address may be mistyped, or this page no longer exists.",
   "page_back": "Go to Overview",
+  "module_unavailable": "This feature is turned off for the current assistant.",
   "agent_title": "Conversation not found",
   "agent_detail": "It may have been deleted, or the link is incomplete.",
   "agent_back": "Back to personal agents",

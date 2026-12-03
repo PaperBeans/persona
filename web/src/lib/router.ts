@@ -34,8 +34,7 @@ export type Route =
   | { name: "persona"; sid?: string; mid?: string; manager?: string; at?: string }
   // "All chats"; `origin` filters it (lib/conversation-origins.ts): the sidebar's "Automatic" rows open it so
   | { name: "history"; origin?: string }
-  // a feature module's page (core/module-host.ts, docs/web/web.md "Modules"): `/<base>/<path…>`, only while the module is
-  // enabled; the module reads `path` itself
+  // A feature module's page or its unavailable notice (core/module-host.ts). The enabled module reads `path` itself.
   | { name: "module"; module: string; base: string; path: string[] }
   // a domain space (docs/web/web.md "Domain spaces", #13500): `/tracks/<slug>` opens its latest conversation, `/tracks/<slug>/new`
   // its home (its conversations, SPACE.md, a box to start one), `/tracks/<slug>/<id>` one of them. A space a module

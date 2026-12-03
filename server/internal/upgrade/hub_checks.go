@@ -22,6 +22,7 @@ type hubSnapshotWire struct {
 	References          []bool               `json:"references,omitempty"`
 	Config              []bool               `json:"config,omitempty"`
 	DatabaseGenerations *databaseGenerations `json:"database_generations,omitempty"`
+	DatabaseLedgers     *databaseLedgers     `json:"database_ledgers,omitempty"`
 }
 
 type databaseGenerations struct {
@@ -29,10 +30,23 @@ type databaseGenerations struct {
 	Manager int64 `json:"manager,omitempty"`
 }
 
-// RequireDatabaseWrites records the expected startup generation for each active database track.
-// A zero Manager generation means that this installation has no built-in Manager.
-func (s *HubSnapshot) RequireDatabaseWrites(hub, manager int64) {
-	s.data.DatabaseGenerations = &databaseGenerations{Hub: hub, Manager: manager}
+type databaseLedgers struct {
+	Hub     *db.MigrationCompatibilitySnapshot `json:"hub,omitempty"`
+	Manager *db.MigrationCompatibilitySnapshot `json:"manager,omitempty"`
+}
+
+// RequireDatabaseStartup records the expected generation and ledger facts of an active track.
+func (s *HubSnapshot) RequireDatabaseStartup(track db.MigrationTrack, generation int64, ledger db.MigrationCompatibilitySnapshot) {
+	if s.data.DatabaseGenerations == nil {
+		s.data.DatabaseGenerations = &databaseGenerations{}
+		s.data.DatabaseLedgers = &databaseLedgers{}
+	}
+	switch track {
+	case db.HubMigrationTrack():
+		s.data.DatabaseGenerations.Hub, s.data.DatabaseLedgers.Hub = generation, &ledger
+	case db.ManagerMigrationTrack():
+		s.data.DatabaseGenerations.Manager, s.data.DatabaseLedgers.Manager = generation, &ledger
+	}
 }
 
 // BaselineDatabaseWriteChecks evaluates an artifact that has no candidate-side preflight declaration.

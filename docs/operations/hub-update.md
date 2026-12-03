@@ -1234,8 +1234,9 @@ Run the candidate's `personad upgrade check` on the Hub machine with the same `P
 direct start or initial database provisioning. A refusal exits 1 and prints the reason alongside `requires_controlled_update`,
 `incompatible`, `recovery_blocked`, or `unknown`. An unavailable configured database produces `unknown`.
 
-The command reads configuration, the installation journal and PostgreSQL's migration history. It creates no files and
-changes no database or configuration. `hub switch` uses the candidate's verdict before starting a standby.
+The command reads configuration, the installation journal and PostgreSQL's migration history without changing them.
+It shares the direct switch recovery check with `hub switch`. An active attempt or a retained adoption receipt
+blocks a direct switch while the same installation still has recovery or confirmation work to finish.
 `deploy.sh` runs the staged candidate in a temporary directory on the target Hub before running `db.sh` or replacing
 the rollback files. Use the Hub update flow for a candidate that requires a cutover.
 
@@ -1264,12 +1265,13 @@ show a declaration and representative input for each check. A Web development pr
 already known to the running Hub. A newly resolved candidate supplies its declaration with its pinned build
 and must pass preflight before the switch. Applying a retained program backup checks its saved declaration
 against the live installation.
-The updater selects any cutover using the active databases, then checks the candidate's read and write windows at
-their expected startup generations. A selected track uses its predecessor plus one. Other active tracks use their
-current generations, including generation one. An undeclared release uses the generation-one compatibility contract.
+The updater checks each active track's read and write windows and required ordinary migration milestones at
+its expected startup generation. A selected track uses its predecessor plus one. Other active tracks use their
+current generations, including generation one. Generation-only callers retain the window check. An undeclared release
+uses the generation-one compatibility contract.
 
 A transition can declare `hub_from_generation` or `manager_from_generation`. When the active database matches,
-the Hub refuses a legacy shared database, an Edge without controlled cutover support, a local Node sharing the Hub's
+the Hub refuses a legacy shared database, an Edge below the required controlled cutover protocol version, a local Node sharing the Hub's
 program, missing PostgreSQL client tools, or unverified backup space or restore permissions. The existing
 [built-in manager database move](../server/server.md#the-default-managers-own-database) is the way to split the
 legacy database. The installer reads the active database identities and, for a moved built-in Manager, the
@@ -1291,12 +1293,16 @@ Managers can then obtain the confirmed package and act on their local install jo
 See [Standalone Manager controlled updates](../assistant/managers.md#standalone-manager-controlled-updates).
 
 The Edge gives both a hot handoff and a cold controlled start the maintenance window. After the backup, the candidate
-checks the remaining time and verifies its read and write support for each selected target generation before acquiring
-`may_commit`, while program rollback is still available. A standalone Manager uses the same commit gate.
+checks the remaining time and applies the same ledger compatibility rules as database startup to every active track
+before acquiring `may_commit`. A standalone Manager uses the same commit gate.
 The Watchdog reads the journal before claiming the pending record. When activation times out, the Edge checks and
 claims rollback before stopping a candidate. If the commit fence denies rollback, the Edge waits for readiness or exit.
 If the confirmation timer expires and the journal refuses rollback, the Edge keeps a healthy committed slot serving
 while confirmation finishes.
+If the serving candidate restarts while the attempt is `committed`, the build bound to the attempt resumes confirmation
+without rerunning the controlled migrations. Release and Web development installs retain a confirmation receipt in
+`update/development/adopting.json` when claiming the pending record. The attempt is resolved after readiness succeeds
+and the receipt can finish package publication and history recording after another restart.
 
 The private `controlled-upgrade/backups/` directory retains the three newest complete cutover backups. Each
 snapshot has one custom-format PostgreSQL archive per affected database, the predecessor executables, the local
@@ -1330,6 +1336,7 @@ exercises the full Hub, built-in Manager, standalone Manager and Node topology w
 `legacy-backup` scenario needs the pre-#19911 revision in local Git history. It exercises the same historical
 program backup through **Apply backup** against generation 1 and a resolved generation 2. The `plain-packages`
 scenario follows the Hub's rebuilt package index through a standalone Manager's cutover. The
+`release-confirm-restart` scenario restarts a release slot before its built-in Manager confirms the committed attempt. The
 `dev-confirm-restart` scenario kills the candidate after resolution and verifies completion on restart.
 
 ## 12. API (draft)

@@ -13,9 +13,9 @@ import (
 
 // prepareRoutineFacts runs only as part of dispatch. No provider sees private routine
 // settings, the prompt, the session, or any of the built-in facts.
-func (s *Service) prepareRoutineFacts(ctx context.Context, task *Task, at time.Time) {
+func (s *Service) prepareRoutineFacts(ctx context.Context, task *Task, at time.Time, skip func() bool) bool {
 	if !task.Facts && !task.Report {
-		return
+		return false
 	}
 	var lang string
 	if source, ok := s.ext.(modapi.RoutineContributionSource); ok {
@@ -23,12 +23,26 @@ func (s *Service) prepareRoutineFacts(ctx context.Context, task *Task, at time.T
 		lang = string(s.botLang(ctx))
 		task.routineContributions = source.RoutineContributions(ctx, day, lang)
 	}
-	base := s.runFacts(ctx, *task, at)
-	task.factsText = prompts.RenderRoutineContributions(base, lang, task.routineContributions)
-	if task.Facts && task.Repeat == repeatDaily && s.briefingOn() {
+	includeAgedDecisions := task.Facts && task.Repeat == repeatDaily && s.briefingOn()
+	if includeAgedDecisions {
 		task.agedDecisions = s.agedDecisionBrief(ctx, at)
+	}
+	var base string
+	runner, _ := s.briefingRunner()
+	if preflight, ok := runner.(modapi.ScheduleFactsPreflight); ok && skip != nil && task.agedDecisions == "" {
+		var skipped bool
+		base, skipped = preflight.StartUnlessQuiet(ctx, s.briefTaskInfo(ctx, *task), at, skip)
+		if skipped {
+			return true
+		}
+	} else {
+		base = s.runFacts(ctx, *task, at)
+	}
+	task.factsText = prompts.RenderRoutineContributions(base, lang, task.routineContributions)
+	if includeAgedDecisions {
 		task.factsText = strings.TrimSpace(task.factsText + "\n\n" + task.agedDecisions)
 	}
+	return false
 }
 
 const routineContributionNoticePrefix = "feed_routine_contributions_"

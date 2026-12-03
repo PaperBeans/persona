@@ -67,6 +67,7 @@ type runner struct {
 }
 
 var _ modapi.ScheduleFactsRunner = (*runner)(nil)
+var _ modapi.ScheduleFactsPreflight = (*runner)(nil)
 
 func newRunner(h modapi.Host) *runner {
 	r := &runner{
@@ -275,6 +276,11 @@ func (r *runner) progress(ctx context.Context, skip map[string]bool) ([]modapi.B
 
 // Start works out the facts for the run of task that is starting, and returns them as the model is given them.
 func (r *runner) Start(ctx context.Context, task modapi.BriefTaskInfo, now time.Time) string {
+	text, _ := r.StartUnlessQuiet(ctx, task, now, nil)
+	return text
+}
+
+func (r *runner) StartUnlessQuiet(ctx context.Context, task modapi.BriefTaskInfo, now time.Time, skip func() bool) (string, bool) {
 	if r.tasks != nil {
 		for i := 0; i < FleetWait && !r.tasks.FleetReady(); i++ { // just after a restart the cards waiting are not read yet
 			select {
@@ -285,15 +291,22 @@ func (r *runner) Start(ctx context.Context, task modapi.BriefTaskInfo, now time.
 		}
 	}
 	run := &modapi.BriefRun{Facts: r.FactsAt(ctx, now, task.ID), Label: task.Label, FallbackLabel: task.FallbackLabel}
-	run.Facts.Contributions = task.Contributions
+	f := run.Facts
+	f.Contributions = task.Contributions
 	if r.tasks != nil {
+		// The week's block is marked told when the run ends normally (Reached).
+		f.Setup = r.tasks.SetupFor(ctx, now, f.Loc, f.Lang, f.Web)
+		if skip != nil && !hasReportableFacts(f) && ctx.Err() == nil {
+			open, done := r.tasks.TaskBriefDigest(ctx, now, f.Loc, false)
+			if len(open) == 0 && len(done) == 0 && ctx.Err() == nil && skip() {
+				return "", true
+			}
+		}
 		// What the briefs say since the last briefing, told once: only a real run moves the mark, not a look at the facts.
-		run.Facts.Briefs, run.Facts.BriefsDone = r.tasks.TaskBriefDigest(ctx, now, run.Facts.Loc, true)
-		// The week's block, on its first briefing; it is marked told when the run ends normally (Reached).
-		run.Facts.Setup = r.tasks.SetupFor(ctx, now, run.Facts.Loc, run.Facts.Lang, run.Facts.Web)
+		f.Briefs, f.BriefsDone = r.tasks.TaskBriefDigest(ctx, now, f.Loc, true)
 	}
 	r.SetTaskRun(task.ID, run)
-	return r.ModelText(run.Facts)
+	return r.ModelText(f), false
 }
 
 // Sent: the run of task id went into conversation session; its facts are said when that conversation's turn ends, and

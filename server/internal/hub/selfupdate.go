@@ -309,14 +309,19 @@ func (u *updater) boot() (bool, error) {
 		return false, err
 	}
 	phase := status.Phase()
-	adoption, adopting := loadDevelopmentAdoption(u.dir)
+	if phase == installupgrade.Committed() {
+		if p, ok := committedHubCandidate(u.dir, status); ok && p.ToBuild == u.h.build.Number {
+			u.confirmed = false
+			return true, nil // the committed candidate resumes at confirmation
+		}
+		return false, installupgrade.ErrInstallState
+	}
+	adoption, adopting := loadAdoption(u.dir)
 	if adopting && adoption.InstallComplete && adoption.ToBuild == u.h.build.Number {
 		id, _ := installupgrade.ParseAttemptID(adoption.ControlledAttempt)
 		switch {
 		case status.Resolved(id), adoption.ControlledAttempt == "" && phase == installupgrade.NoAttempt():
 			return false, nil
-		case matchesAttempt(status, adoption) && phase == installupgrade.Committed():
-			return false, store.Resolve(status.AttemptID())
 		default:
 			return false, installupgrade.ErrInstallState
 		}
@@ -332,7 +337,7 @@ func (u *updater) boot() (bool, error) {
 	var p update.Pending
 	ok, err := update.Load(update.PendingPath(u.dir), &p)
 	if !status.Intent().Cutover().Empty() {
-		if err != nil || !ok || !matchesAttempt(status, p) || !status.Intent().IsCutoverBuild(p.ToBuild) {
+		if err != nil || !ok || !matchesCutoverCandidate(status, p) {
 			return false, installupgrade.ErrInstallState
 		}
 		if u.h.build.Number == p.FromBuild {
@@ -441,9 +446,15 @@ func (u *updater) recoverInterruptedInstall(p update.Pending) (bool, error) {
 func (u *updater) start(ctx context.Context) {
 	u.load(ctx)
 	u.recordRolledBack(ctx)
-	p, ok := loadDevelopmentAdoption(u.dir)
+	p, ok := loadAdoption(u.dir)
 	finish := u.finishConfirmation
-	if !ok || !p.InstallComplete {
+	if status, err := installState(u.dir).Inspect(); err == nil && status.Phase() == installupgrade.Committed() {
+		p, ok = committedHubCandidate(u.dir, status)
+		finish = u.confirm
+		if ok && p.ToBuild == u.h.build.Number && u.controlledBoot == nil {
+			u.controlledProgress(status.CandidateID(), status.AttemptID(), proto.HubUpgradePhaseConfirming, nil)
+		}
+	} else if !ok || !p.InstallComplete {
 		p = update.Pending{}
 		ok, _ = update.Load(update.PendingPath(u.dir), &p)
 		finish = u.confirm
@@ -626,8 +637,11 @@ func (u *updater) confirm(ctx context.Context, p update.Pending) {
 		u.h.logf("update: controlled confirmation requires local recovery: %v", err)
 		return
 	}
-	if p.Development != nil {
-		err = update.ClaimDevelopmentConfirmation(u.dir)
+	if controlled || p.Development != nil {
+		receipt, claimed := loadAdoption(u.dir)
+		if !claimed || !receipt.InstallComplete || receipt.ToBuild != p.ToBuild || receipt.ControlledAttempt != p.ControlledAttempt {
+			err = update.ClaimConfirmation(u.dir)
+		}
 	} else {
 		err = os.Remove(update.PendingPath(u.dir))
 	}
@@ -680,7 +694,7 @@ func (u *updater) finishConfirmation(ctx context.Context, p update.Pending) {
 	}
 	err := u.record(ctx, updateRecord{FromVersion: p.FromVersion, ToVersion: p.ToVersion, ToBuild: p.ToBuild, Started: p.Started,
 		Ended: time.Now(), Result: "updated", Reason: why, Auto: p.Auto, Source: pendingSource(p), Commit: pendingCommit(p), Backup: p.Backup})
-	if err != nil && p.Development != nil {
+	if err != nil && (p.Development != nil || p.ControlledAttempt != "") {
 		u.h.logf("update: confirmation cleanup retained: %v", err)
 		return
 	}
@@ -690,7 +704,7 @@ func (u *updater) finishConfirmation(ctx context.Context, p update.Pending) {
 			return
 		}
 	}
-	update.ClearDevelopmentAdoption(u.dir, p)
+	update.ClearAdoption(u.dir, p)
 	u.set("updated", "", why)
 	u.h.logf("update: %s -> %s confirmed", p.FromVersion, p.ToVersion)
 	if p.Auto { // one the user started is watched in the app

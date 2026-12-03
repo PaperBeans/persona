@@ -20,7 +20,8 @@ class HubDeployAdmissionTest(unittest.TestCase):
         )[0]
         for verdict, code, marker in (("direct_start", 0, ""), ("requires_controlled_update", 1, ""),
                                       ("unknown", 1, ""), ("direct_start", 0, "pending.json"),
-                                      ("direct_start", 0, "pending.json.watch")):
+                                      ("direct_start", 0, "pending.json.watch"),
+                                      ("direct_start", 0, "development/adopting.json")):
             with self.subTest(verdict=verdict, marker=marker), tempfile.TemporaryDirectory() as temporary:
                 directory = Path(temporary)
                 state = directory / "state with spaces"
@@ -30,8 +31,9 @@ class HubDeployAdmissionTest(unittest.TestCase):
                 installed.write_text("old binary without upgrade check\n")
                 previous.write_text("saved preimage\n")
                 if marker:
-                    (state / "update").mkdir()
-                    (state / "update" / marker).write_text("{}\n")
+                    recovery = state / "update" / marker
+                    recovery.parent.mkdir(parents=True)
+                    recovery.write_text("{}\n")
                 (directory / "bin").mkdir()
                 (directory / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
                 work = directory / "server"

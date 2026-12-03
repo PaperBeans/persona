@@ -365,9 +365,9 @@ type ScheduleRun struct {
 	// Ended: the task reached its end time and was turned off. Not a missed run: it does not count toward the
 	// streak of runs that did not go through, and it ends that streak (schedule_streak.go).
 	Ended bool `json:"ended,omitempty"`
-	// Quiet: the run ended as nothing to report (schedule_quiet.go, #20495): its status stays ok, Summary is its one
-	// line, and it was neither pushed nor left its conversation unread. QuietRev and QuietAt are that conversation's
-	// revision and time at the run's end: while it is still there, it does not read unread (applyQuietRunUnread).
+	// Quiet means nothing to report. After a turn (#20495), the status stays ok and Summary describes the result.
+	// QuietRev and QuietAt keep that conversation from reading unread at that turn. A quiet preflight (#21932)
+	// has status skipped and its reason in Error, with no conversation or turn.
 	Quiet    bool      `json:"quiet,omitempty"`
 	Summary  string    `json:"summary,omitempty"`
 	QuietRev int64     `json:"quiet_rev,omitempty"`
@@ -708,9 +708,8 @@ func (s *Service) saveLocked(sc *schedule, tasks []Task) error {
 	return s.saveScheduleLocked(sc, tasks, nil)
 }
 
-// A consumed owner skip has both a new task cursor and a history entry. Publish the two only
-// after they were saved together, so a restart cannot execute the skipped occurrence or lose its receipt.
-func (s *Service) saveScheduleLocked(sc *schedule, tasks []Task, ownerSkips []ScheduleRun) error {
+// An intentional skip saves the task cursor and run history together before publishing either.
+func (s *Service) saveScheduleLocked(sc *schedule, tasks []Task, addedRuns []ScheduleRun) error {
 	if !sc.loaded {
 		return errScheduleUnavailable
 	}
@@ -720,14 +719,14 @@ func (s *Service) saveScheduleLocked(sc *schedule, tasks []Task, ownerSkips []Sc
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	dropEditedTaskGrants(sc.tasks, tasks)
-	if len(ownerSkips) > 0 {
-		runs := trimRuns(append(slices.Clone(sc.runs), ownerSkips...), tasks)
+	if len(addedRuns) > 0 {
+		runs := trimRuns(append(slices.Clone(sc.runs), addedRuns...), tasks)
 		st, ok := s.store().(scheduleSkipStore)
 		if !ok {
 			return errScheduleSave
 		}
 		if err := st.PutSettings(ctx, map[string]any{tasksKey: tasks, runsKey: runs}); err != nil {
-			s.logf("save tasks and owner skips: %v", err)
+			s.logf("save tasks and intentional skips: %v", err)
 			return errScheduleSave
 		}
 		sc.runs = runs
@@ -2815,7 +2814,7 @@ func (s *Service) runTaskTracked(t Task, due, now time.Time, manual, retried boo
 	if err != nil {
 		// Task/model admission precedes normal fact preparation; its failure still needs this run's fixed facts.
 		if t.Facts || t.Report {
-			s.prepareRoutineFacts(ctx, &t, time.Now())
+			s.prepareRoutineFacts(ctx, &t, time.Now(), nil)
 		}
 		return s.failTaskRun(ctx, t, run, err, false)
 	}
@@ -2834,7 +2833,8 @@ func (s *Service) runTaskTracked(t Task, due, now time.Time, manual, retried boo
 		t.pageHeader = header
 	}
 	// A retry continues a run that was already admitted. A one-off follow-up must never be condition-skipped.
-	if !manual && !retried && t.Repeat != repeatOnce && t.RunIf != nil {
+	hasRunIf := !manual && !retried && t.Repeat != repeatOnce && t.RunIf != nil
+	if hasRunIf {
 		checkTask := t
 		if checkTask.startsFresh() || (checkTask.SessionID != "" && !checkTask.pushesOnlyAsked() && s.quietConversation(ctx, checkTask.SessionID)) {
 			checkTask.SessionID = ""
@@ -2851,7 +2851,7 @@ func (s *Service) runTaskTracked(t Task, due, now time.Time, manual, retried boo
 		refreshed, refreshedModel, err := s.taskRunSnapshot(ctx, t)
 		if err != nil {
 			if t.Facts || t.Report {
-				s.prepareRoutineFacts(ctx, &t, time.Now())
+				s.prepareRoutineFacts(ctx, &t, time.Now(), nil)
 			}
 			return s.failTaskRun(ctx, t, run, err, false)
 		}
@@ -2887,6 +2887,13 @@ func (s *Service) runTaskTracked(t Task, due, now time.Time, manual, retried boo
 			return proto.Session{}, s.skipRun(run, err)
 		}
 	}
+	var skipQuiet func() bool
+	if !hasRunIf {
+		skipQuiet = s.quietBriefingPreflight(ctx, t, run, loc)
+	}
+	if s.prepareRoutineFacts(ctx, &t, time.Now(), skipQuiet) {
+		return proto.Session{}, nil
+	}
 	if t.TodoID != "" && t.Repeat != repeatOnce {
 		before, _ := s.scheduledTodoSnapshot(ctx, t, run)
 		t.todoBefore = &before
@@ -2915,8 +2922,7 @@ func (s *Service) runTaskTracked(t Task, due, now time.Time, manual, retried boo
 	if kb {
 		t.kbDir = s.kb.dir // the hint names where the knowledge base is, not the default
 	}
-	s.prepareRoutineFacts(ctx, &t, time.Now()) // the run's facts, worked out once (north_star.go)
-	t.wakeText = s.taskWakeText(ctx, t)        // what answered in the chat it waited on (schedule_wake_on.go)
+	t.wakeText = s.taskWakeText(ctx, t) // what answered in the chat it waited on (schedule_wake_on.go)
 	t, trainingDay := s.workoutPromptNow(ctx, t)
 	if trainingDay != "" {
 		if ref, ok := s.trainingChat(ctx, trainingDay); ok {
@@ -4505,6 +4511,12 @@ func (s *Service) scheduleRoutes() {
 			}
 		}
 		sc.mu.Unlock()
+		lang := s.requestLang(r)
+		for i := range runs {
+			if runs[i].quietBriefingSkip() {
+				runs[i].Error = quietBriefingReason(lang)
+			}
+		}
 		apierr.WriteJSON(w, map[string]any{"runs": runs})
 	})
 

@@ -128,7 +128,7 @@ func TestConfirmedDevelopmentAdoptionResumesAfterRestart(t *testing.T) {
 			p := update.Pending{FromBuild: 1, ToBuild: 2,
 				Target: filepath.Join(t.TempDir(), "personad")}
 			if point != "ordinary confirmation" {
-				store, p = prepareControlledAttempt(t, u.dir)
+				store, p = prepareControlledAttemptTo(t, u.dir, 202611021700)
 				var err error
 				id, err = installupgrade.ParseAttemptID(p.ControlledAttempt)
 				if err != nil {
@@ -183,8 +183,13 @@ func TestConfirmedDevelopmentAdoptionResumesAfterRestart(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if updating, err := u.boot(); updating || err != nil {
+			if updating, err := u.boot(); updating != (point == "pending claimed") || err != nil {
 				t.Fatalf("confirmed build did not resume startup: updating=%t, %v", updating, err)
+			}
+			if point == "pending claimed" {
+				h.bus.mu.Lock()
+				h.bus.current = map[string]*busConn{busAssistant: {presence: busPresence{Version: p.ToVersion}}}
+				h.bus.mu.Unlock()
 			}
 			u.start(t.Context())
 			waitForUpdate(t, u, "confirmation cleanup", func() bool { return !u.adoptionUnresolved() && u.view().State == "updated" })

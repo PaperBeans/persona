@@ -52,9 +52,14 @@ func TestEdgeAdmitsOnlyDirectStartCandidates(t *testing.T) {
 
 func prepareControlledAttempt(t *testing.T, dir string) (installupgrade.InstallState, update.Pending) {
 	t.Helper()
+	return prepareControlledAttemptTo(t, dir, 2)
+}
+
+func prepareControlledAttemptTo(t *testing.T, dir string, build int64) (installupgrade.InstallState, update.Pending) {
+	t.Helper()
 	root := filepath.Dir(dir)
 	store := installState(dir)
-	p := update.Pending{FromBuild: 1, ToBuild: 2, Target: filepath.Join(root, "program"), Prev: filepath.Join(root, "previous")}
+	p := update.Pending{FromBuild: 1, ToBuild: build, Target: filepath.Join(root, "program"), Prev: filepath.Join(root, "previous")}
 	intent, err := installupgrade.NewSwitchIntent(installupgrade.NewCandidateID(), filepath.Join(root, "backup"), []string{"hub"}, []string{p.Prev})
 	if err != nil {
 		t.Fatal(err)

@@ -261,6 +261,9 @@ func TestClassifyMigrationLedger(t *testing.T) {
 			{CurrentCompatibility(hub), "fresh", 1, 0, true, true, nil},
 			{CompatibilityPolicy{Track: hub, Read: GenerationRange{2, 2}, Write: GenerationRange{2, 2}}, "fresh", 2, 0, true, true, nil},
 		}},
+		{"nonempty without migration history", MigrationLedger{records: schemaRecords{}, hasRelations: true}, []migrationLedgerCheck{
+			{CurrentCompatibility(hub), "untracked", 1, 0, false, false, nil},
+		}},
 		{"NULL at and after the split", MigrationLedger{records: schemaRecords{
 			419: {{name: "0419_managers.sql"}},
 			421: {{name: "0421_machine_usage.sql"}},
@@ -312,6 +315,21 @@ func TestClassifyMigrationLedger(t *testing.T) {
 			tc.ledger.normalizeRenumbered()
 			for _, want := range tc.checks {
 				assertLedgerCompatibility(t, tc.ledger, want)
+				p := want.policy
+				p.Read, p.Write = GenerationRange{2, 2}, GenerationRange{2, 2}
+				live, err := tc.ledger.ClassifyAt(p, 2)
+				if err != nil {
+					t.Fatal(err)
+				}
+				fromSnapshot, err := tc.ledger.CompatibilitySnapshot(p.Track).ClassifyAt(p, 2)
+				if err != nil || fromSnapshot.Status != live.Status || fromSnapshot.Writable != live.Writable ||
+					fromSnapshot.Readable != live.Readable || fromSnapshot.LatestMigration != live.LatestMigration ||
+					fromSnapshot.Generation != live.Generation || !slices.Equal(fromSnapshot.MissingMigrations, live.MissingMigrations) {
+					t.Fatalf("candidate projection %+v, %v differs from the live projection %+v", fromSnapshot, err, live)
+				}
+				if want.status == "untracked" && live.Writable {
+					t.Fatal("a projected receipt hid the absence of migration history")
+				}
 			}
 		})
 	}

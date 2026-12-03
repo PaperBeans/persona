@@ -9,6 +9,7 @@
   "task_label": "定时任务",
   "morning": "早报",
   "evening": "晚间回顾",
+  "briefing_no_updates": "无新动态，已跳过。",
   "unavailable": "暂时读不到定时任务（数据库没有响应），过一会儿再试",
   "save_failed": "无法保存定时任务，更改未生效，请重试。",
   "task_state_changed": "任务状态笔记已更新。请重新打开编辑器后再试。",

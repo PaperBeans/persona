@@ -133,7 +133,9 @@ func (u *updater) preflightCandidate(ctx context.Context, r *update.Published, b
 		if reason := u.breakingTopology(ctx, plan, databases.split); reason != "" {
 			return []proto.HubUpgradeCheck{topologyFinding(reason)}, reason, plan
 		}
-		snapshot.RequireDatabaseWrites(databases.startupGenerations())
+		for _, active := range databases.startupTracks() {
+			snapshot.RequireDatabaseStartup(active.track, active.generation, active.ledger.CompatibilitySnapshot(active.track))
+		}
 		// Undeclared releases retain the baseline contract. A candidate declaring preflight must attest
 		// to its write windows even on a generation-one installation.
 		if !policy.Declared() {

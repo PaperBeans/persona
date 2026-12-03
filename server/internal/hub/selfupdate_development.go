@@ -199,7 +199,11 @@ func (u *updater) developmentRequestConfig() *update.DevelopmentConfig {
 func (u *updater) developmentLocked() bool { return u.settings.Source == "web-dev" }
 
 func (u *updater) adoptionUnresolved() bool {
-	_, err := os.Lstat(update.DevelopmentAdoptionPath(u.dir))
+	return adoptionUnresolved(u.dir)
+}
+
+func adoptionUnresolved(dir string) bool {
+	_, err := os.Lstat(update.DevelopmentAdoptionPath(dir))
 	return !errors.Is(err, os.ErrNotExist)
 }
 

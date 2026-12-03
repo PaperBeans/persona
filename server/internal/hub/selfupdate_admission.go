@@ -64,10 +64,36 @@ func matchesAttempt(status installupgrade.InstallStatus, p update.Pending) bool 
 	return p.ControlledAttempt != "" && p.ControlledAttempt == status.AttemptID().String()
 }
 
-func loadDevelopmentAdoption(dir string) (update.Pending, bool) {
+func loadAdoption(dir string) (update.Pending, bool) {
 	var p update.Pending
 	ok, err := update.Load(update.DevelopmentAdoptionPath(dir), &p)
-	return p, err == nil && ok && p.Development != nil
+	return p, err == nil && ok && (p.Development != nil || p.ControlledAttempt != "" && p.InstallComplete)
+}
+
+func committedHubCandidate(dir string, status installupgrade.InstallStatus) (update.Pending, bool) {
+	var p update.Pending
+	if ok, err := update.Load(update.PendingPath(dir), &p); err == nil && ok && matchesCutoverCandidate(status, p) {
+		return p, true
+	}
+	p, ok := loadAdoption(dir)
+	return p, ok && p.InstallComplete && matchesCutoverCandidate(status, p)
+}
+
+func matchesCutoverCandidate(status installupgrade.InstallStatus, p update.Pending) bool {
+	return matchesAttempt(status, p) && status.Intent().IsCutoverBuild(p.ToBuild)
+}
+
+// unfinishedInstall reads the same admission fence for direct switch and deploy. A retained adoption receipt
+// owns its preimages and staged files until confirmation cleanup completes.
+func unfinishedInstall(dir string) string {
+	store := installState(dir)
+	if status, err := store.Inspect(); err != nil || status.Phase() != installupgrade.NoAttempt() {
+		return store.DiagnosticPath()
+	}
+	if adoptionUnresolved(dir) {
+		return update.DevelopmentAdoptionPath(dir)
+	}
+	return ""
 }
 
 // The only program allowed to start from a prepared attempt is the staged switch's bound candidate.
@@ -81,8 +107,7 @@ func admitEdgeStart(dir, binary string, build int64) (controlled bool, err error
 	case installupgrade.NoAttempt():
 		return false, nil
 	case installupgrade.Committed():
-		if p, ok := loadDevelopmentAdoption(dir); ok && p.InstallComplete && matchesAttempt(status, p) && p.RunPath() == binary &&
-			(build == 0 || build == p.ToBuild) && status.Intent().IsCutoverBuild(p.ToBuild) {
+		if p, ok := committedHubCandidate(dir, status); ok && p.RunPath() == binary && (build == 0 || build == p.ToBuild) {
 			return false, nil
 		}
 	case installupgrade.Prepared(), installupgrade.Quiesced(), installupgrade.RollingBack():
@@ -101,15 +126,15 @@ func admitEdgeSwitch(ctx context.Context, dir string, m hubedge.Msg) error {
 		_, err := admitEdgeStart(dir, m.Binary, m.Expect)
 		return err
 	}
+	if m.Kind == hubedge.KindDeploy {
+		return admitDirectSwitch(ctx, filepath.Dir(dir), m.Binary)
+	}
 	status, err := installState(dir).Inspect()
 	if err != nil {
 		return err
 	}
 	if status.Phase() != installupgrade.NoAttempt() {
 		return installupgrade.ErrInstallState
-	}
-	if m.Kind == hubedge.KindDeploy {
-		return admitDirectSwitch(ctx, filepath.Dir(dir), m.Binary)
 	}
 	return nil
 }
@@ -141,6 +166,9 @@ func AdmitDirectSwitch(ctx context.Context, binary string) error {
 }
 
 func admitDirectSwitch(ctx context.Context, home, binary string) error {
+	if path := unfinishedInstall(filepath.Join(home, "update")); path != "" {
+		return fmt.Errorf("%s: %s", blockedRecovery.code, i18n.T(i18n.Terminal(), "upgrade-recovery.check_journal", i18n.Args{"path": path}))
+	}
 	ctx, cancel := context.WithTimeout(ctx, upgradeCheckLimit+time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "upgrade", "check")
@@ -169,7 +197,7 @@ func (u *updater) confirmControlled(p update.Pending) (func() error, error) {
 	if p.ControlledAttempt == "" && status.Phase() == installupgrade.NoAttempt() {
 		return nil, nil
 	}
-	if !matchesAttempt(status, p) || status.Phase() != installupgrade.Committed() {
+	if status.Phase() != installupgrade.Committed() || !matchesCutoverCandidate(status, p) || p.ToBuild != u.h.build.Number {
 		return nil, installupgrade.ErrInstallState
 	}
 	return func() error { return store.Resolve(status.AttemptID()) }, nil

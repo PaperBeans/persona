@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
+	"github.com/nwverse/persona/server/internal/hubedge"
 	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/update"
@@ -37,6 +38,7 @@ func TestUpgradeCheckUsesExpectedStartupGenerations(t *testing.T) {
 	if err := os.WriteFile(path, config, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	var requiredTrack db.MigrationTrack
 	before, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +53,11 @@ func TestUpgradeCheckUsesExpectedStartupGenerations(t *testing.T) {
 				generation = manager
 			}
 			window := db.GenerationRange{Min: generation, Max: generation}
-			return db.CompatibilityPolicy{Track: track, Read: window, Write: window}
+			policy := db.CompatibilityPolicy{Track: track, Read: window, Write: window}
+			if track == requiredTrack {
+				policy.RequiredMigrations = []string{"9999_required_startup_milestone.sql"}
+			}
+			return policy
 		}
 		got, err := inspectUpgrade(t.Context(), home, rules, compatibility)
 		if got != want || (err == nil) != (want == directStart) {
@@ -65,6 +71,11 @@ func TestUpgradeCheckUsesExpectedStartupGenerations(t *testing.T) {
 	check(managerCutover, 1, 1, incompatibleStart) // supports the live Manager generation but misses the target
 	check(managerCutover, 2, 2, incompatibleStart) // selected Manager fits, unselected Hub does not
 	check(`{"format":1,"hub_from_generation":1,"manager_from_generation":1}`, 2, 2, controlledUpdate)
+	requiredTrack = db.ManagerMigrationTrack()
+	check(managerCutover, 1, 2, incompatibleStart)
+	requiredTrack = db.HubMigrationTrack()
+	check(managerCutover, 1, 2, incompatibleStart)
+	requiredTrack = db.MigrationTrack{}
 
 	manager, err := db.Attach(t.Context(), managerURL, db.ManagerSet)
 	if err != nil {
@@ -93,6 +104,45 @@ func TestUpgradeCheckUsesExpectedStartupGenerations(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(managerCutover, 1, 2, unknownStart)
+}
+
+func TestUpgradeCheckAndDirectSwitchShareUnfinishedAdoptionFence(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PERSONA_HOME", home)
+	t.Setenv("PERSONA_DATABASE_URL", "")
+	dir := filepath.Join(home, "update")
+	adoption := update.DevelopmentAdoptionPath(dir)
+	var out bytes.Buffer
+	ok, err := UpgradeCheck(t.Context(), &out)
+	if err != nil || !ok || strings.TrimSpace(out.String()) != directStart.code {
+		t.Fatalf("empty installation check = %q, %t, %v", &out, ok, err)
+	}
+	receipt := update.Pending{ToBuild: 2, InstallComplete: true, Development: &update.DevelopmentCandidate{}}
+	if err := update.Save(adoption, receipt); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(adoption)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	ok, err = UpgradeCheck(t.Context(), &out)
+	if err != nil || ok || !strings.HasPrefix(out.String(), blockedRecovery.code) || !strings.Contains(out.String(), adoption) {
+		t.Fatalf("deploy candidate check = %q, %t, %v", &out, ok, err)
+	}
+	binary := filepath.Join(home, "candidate")
+	for _, err := range []error{
+		AdmitDirectSwitch(t.Context(), binary),
+		admitEdgeSwitch(t.Context(), dir, hubedge.Msg{Kind: hubedge.KindDeploy, Binary: binary}),
+	} {
+		if err == nil || !strings.HasPrefix(err.Error(), blockedRecovery.code) || !strings.Contains(err.Error(), adoption) {
+			t.Fatalf("switch attempted to run a candidate while adoption was unfinished: %v", err)
+		}
+	}
+	after, err := os.ReadFile(adoption)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("admission changed the adoption receipt: %v", err)
+	}
 }
 
 func TestUpgradeCheckLeavesFreshDatabaseEmpty(t *testing.T) {
@@ -133,11 +183,12 @@ func TestUpgradeCheckLeavesFreshDatabaseEmpty(t *testing.T) {
 func TestOptInBaselineReleaseMustAttestDatabaseWindows(t *testing.T) {
 	h := newTestHub(t)
 	releaseAdmissionDatabases(t, h, db.MigrationTrack{})
+	h.cfg.Assistant.External = true
 	path := filepath.Join(t.TempDir(), "candidate")
 	// The response is valid except for the missing write-window attestation.
 	const script = `#!/bin/sh
 read -r request || :
-case "$request" in *'"database_generations":{"hub":1,"manager":1}'*) ;; *) exit 2 ;; esac
+case "$request" in *'"database_generations":{"hub":1}'*) ;; *) exit 2 ;; esac
 printf '%s\n' '{"format":1,"checks":[]}'
 `
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {

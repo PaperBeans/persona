@@ -96,12 +96,15 @@ func TestCutoverAllowsOnlyOneCandidateToCommit(t *testing.T) {
 	if !state.DrainBuiltin() || state.AdmitBuiltin(1) == nil || state.AdmitBuiltin(2) == nil {
 		t.Fatal("a built-in Manager could start while the cutover still needs stopped writers")
 	}
-	target := func(part string) (backup.Target, error) { return backup.ControlledTarget(part, url) }
+	target, err := backup.ControlledTarget(track.String(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
 	archive := backup.NewControlledBackup(home, "v1", "v2", nil, i18n.En)
 	errs := make(chan error, 2)
 	for range 2 {
 		go func() {
-			errs <- state.ExecuteCutover(ctx, id, registry, generationTwo, target, archive, programs, nil, nil, t.Logf)
+			errs <- state.ExecuteCutover(ctx, id, registry, generationTwo, []backup.Target{target}, archive, programs, nil, nil, t.Logf)
 		}()
 	}
 	first, second := <-errs, <-errs
@@ -195,11 +198,15 @@ func TestTwoDatabaseCutoverFailures(t *testing.T) {
 		dumpFail    bool
 		shortBudget bool
 		badWindow   bool
+		milestone   bool
+		hubOnly     bool
 	}{
 		{name: "manager assertion after hub commit"},
 		{name: "second dump before commit permission", dumpFail: true},
 		{name: "completed backup with insufficient commit time", shortBudget: true},
 		{name: "candidate cannot write one target generation", badWindow: true},
+		{name: "Manager target generation missing a startup milestone", milestone: true},
+		{name: "unchanged Manager missing a startup milestone", milestone: true, hubOnly: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if !tc.dumpFail {
@@ -231,7 +238,9 @@ func TestTwoDatabaseCutoverFailures(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				err = selectTransition(ctx, &plan, d, spec.track)
+				if !tc.hubOnly || spec.track == hub {
+					err = selectTransition(ctx, &plan, d, spec.track)
+				}
 				d.Close()
 				if err != nil {
 					t.Fatal(err)
@@ -296,7 +305,7 @@ func TestTwoDatabaseCutoverFailures(t *testing.T) {
 
 			var completedDumps []int
 			var backupBeforeCommit map[string][]byte
-			target := func(part string) (backup.Target, error) { return targets[part], nil }
+			active := []backup.Target{targets[hub.String()], targets[manager.String()]}
 			archive := backup.NewControlledBackup(home, "v1", "v2", nil, i18n.En)
 			cutoverCtx := ctx
 			if tc.shortBudget {
@@ -305,12 +314,18 @@ func TestTwoDatabaseCutoverFailures(t *testing.T) {
 				defer cancelCutover()
 			}
 			compatibility := func(track db.MigrationTrack) db.CompatibilityPolicy {
-				if tc.badWindow && track == manager {
-					return db.CurrentCompatibility(track)
+				p := generationTwo(track)
+				if track == manager {
+					if tc.badWindow || tc.hubOnly {
+						p = db.CurrentCompatibility(track)
+					}
+					if tc.milestone {
+						p.RequiredMigrations = []string{"9999_required_startup_milestone.sql"}
+					}
 				}
-				return generationTwo(track)
+				return p
 			}
-			executeErr := state.ExecuteCutover(cutoverCtx, id, registry, compatibility, target, archive, []update.Swapped{program}, func(percent int) {
+			executeErr := state.ExecuteCutover(cutoverCtx, id, registry, compatibility, active, archive, []update.Swapped{program}, func(percent int) {
 				completedDumps = append(completedDumps, percent)
 			}, func() { backupBeforeCommit = readCutoverBackup(t, destination) }, t.Logf)
 
@@ -320,9 +335,12 @@ func TestTwoDatabaseCutoverFailures(t *testing.T) {
 			}
 			hubGeneration := int64(db.BaselineGeneration)
 			switch {
-			case tc.badWindow:
+			case tc.badWindow || tc.milestone:
 				if !errors.Is(executeErr, db.ErrUnsupportedGeneration) || status.Phase() != upgrade.Quiesced() || backupBeforeCommit != nil {
 					t.Fatalf("incompatible candidate reached commit: %v, phase %s", executeErr, status.Phase())
+				}
+				if tc.milestone && !strings.Contains(executeErr.Error(), "9999_required_startup_milestone.sql") {
+					t.Fatalf("missing milestone was not diagnosed: %v", executeErr)
 				}
 			case tc.shortBudget:
 				if !errors.Is(executeErr, context.DeadlineExceeded) || cutoverCtx.Err() != nil || status.Phase() != upgrade.Quiesced() {

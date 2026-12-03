@@ -2575,6 +2575,12 @@ install journal lock and persist either the rollback claim or `may_commit` befor
 can resume the winning transition by attempt ID. Record the local recovery instructions in the same atomic write
 as the rollback fence. Inspection can then report the last durable phase without touching the journal.
 
+## Preserve the confirmation record across resolution (#21947)
+
+A controlled Hub restart can come between the database commit and the built-in Manager's ready handshake.
+Keep the matching candidate's pending record while it waits. Claim it by renaming it to the adoption receipt
+before resolving the attempt, so a restart during finalization can still publish the packages and record history.
+
 ## Notification choices must bind to complete, current options (#5113)
 
 - Display text is not answer data: an alert may clip labels that a runtime would silently accept as a custom answer. Carry complete labels separately, submit indexes with a revision, and map them to the current card's labels before forwarding through resolve. Hash an unambiguous encoding such as JSON; NUL-separated labels collide structurally when a label contains NUL.

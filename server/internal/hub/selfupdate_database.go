@@ -18,7 +18,6 @@ type hubUpgradeDatabases struct {
 	plan          installupgrade.CutoverPlan
 	hub, manager  db.MigrationLedger
 	managerActive bool
-	managerShared bool
 	split         bool
 }
 
@@ -39,9 +38,20 @@ func inspectHubDatabases(ctx context.Context, cfg *Config, hub *db.DB, policy in
 	if err != nil {
 		return state, fmt.Errorf("%w: %w", errReadManagerDatabase, err)
 	}
-	state.managerActive, state.managerShared = manager != nil, manager == hub
+	if manager == hub && !state.hub.Tracks(managerTrack) {
+		// Startup provisions a new Manager database when the Hub has no shared Manager data.
+		hasData, err := hub.HasManagerData(ctx)
+		if err != nil {
+			return state, fmt.Errorf("%w: %w", errReadManagerDatabase, err)
+		}
+		if !hasData {
+			manager = nil
+		}
+	}
+	state.managerActive = manager != nil
+	shared := manager == hub
 	switch {
-	case state.managerShared:
+	case shared:
 		state.manager = state.hub
 	case state.managerActive:
 		defer manager.Close()
@@ -51,14 +61,14 @@ func inspectHubDatabases(ctx context.Context, cfg *Config, hub *db.DB, policy in
 		}
 	}
 	// A plan for a shared database is refused by topology admission before it can run.
-	if state.managerActive && (!state.managerShared || state.plan.Empty()) {
+	if state.managerActive && (!shared || state.plan.Empty()) {
 		if err := state.plan.Select(ctx, manager, state.manager, managerTrack, managerFrom); err != nil {
 			return state, fmt.Errorf("%w: %w", errReadManagerDatabase, err)
 		}
 	}
 	if !state.plan.Empty() {
 		switch {
-		case state.managerActive && !state.managerShared:
+		case state.managerActive && !shared:
 			state.split = installupgrade.VerifySplitManager(ctx, hub, manager) == nil
 		case cfg.Assistant.External:
 			// An externally managed Hub can retain obsolete tables from a completed move.
@@ -73,12 +83,19 @@ func inspectHubDatabases(ctx context.Context, cfg *Config, hub *db.DB, policy in
 	return state, nil
 }
 
-func (s hubUpgradeDatabases) startupGenerations() (hub, manager int64) {
+type hubStartupTrack struct {
+	track      db.MigrationTrack
+	ledger     db.MigrationLedger
+	generation int64
+}
+
+func (s hubUpgradeDatabases) startupTracks() []hubStartupTrack {
 	hubTrack, managerTrack := db.HubMigrationTrack(), db.ManagerMigrationTrack()
+	tracks := []hubStartupTrack{{hubTrack, s.hub, s.plan.StartupGeneration(hubTrack, s.hub.Generation(hubTrack))}}
 	if s.managerActive {
-		manager = s.plan.StartupGeneration(managerTrack, s.manager.Generation(managerTrack))
+		tracks = append(tracks, hubStartupTrack{managerTrack, s.manager, s.plan.StartupGeneration(managerTrack, s.manager.Generation(managerTrack))})
 	}
-	return s.plan.StartupGeneration(hubTrack, s.hub.Generation(hubTrack)), manager
+	return tracks
 }
 
 func attachActiveManager(ctx context.Context, cfg *Config, hub *db.DB) (*db.DB, error) {

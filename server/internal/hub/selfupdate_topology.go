@@ -20,6 +20,8 @@ import (
 	installupgrade "github.com/nwverse/persona/server/internal/upgrade"
 )
 
+const requiredCutoverProto = 2
+
 type topologyProbes struct {
 	split     func() bool
 	edge      func() bool
@@ -75,7 +77,7 @@ func (u *updater) breakingTopology(ctx context.Context, plan installupgrade.Cuto
 				return true
 			}
 			status, err := hubedge.Status(ControlPath())
-			return err == nil && status.RecoveryGate && status.Controlled
+			return err == nil && status.CutoverProto >= requiredCutoverProto
 		},
 		exclusive: func() bool {
 			binary, err := u.target()

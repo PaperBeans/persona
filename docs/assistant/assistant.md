@@ -3114,6 +3114,9 @@ It reads eligible messages from oldest to newest, up to 12,000 bytes of user tex
 marked excerpts of up to 3,000 bytes. A message that does not fit in the remaining batch waits for the next pass
 while it is within the latest eight turns.
 
+When there is no new eligible text, the manager skips the model and leaves the message checkpoint and daily attempt
+time alone. The manager log records the first such skip in a quiet stretch.
+
 The model consolidates durable preferences and explicit corrections into `dreaming.md` in the existing assistant memory,
 visible and editable in the app. It may return no change. The node updates the dedicated note and its index link only if
 the note and index still match the version reviewed by the model. The assistant stores the last attempt time and checkpoints processed messages so they survive a restart. If the transcript is replaced, the new history starts a fresh checkpoint.

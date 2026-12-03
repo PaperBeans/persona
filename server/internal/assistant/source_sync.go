@@ -20,16 +20,18 @@ type sourceSyncReader interface {
 // sourceSyncFacts reads live state outside the cached conversation snapshot.
 // A source that recovered should never be present in the next turn's context.
 func (s *Service) sourceSyncFacts(ctx context.Context, now time.Time, lang i18n.Lang, brief bool) []string {
+	lines, _ := s.readSourceSyncFacts(ctx, now, lang, brief)
+	return lines
+}
+
+func (s *Service) readSourceSyncFacts(ctx context.Context, now time.Time, lang i18n.Lang, brief bool) ([]string, error) {
 	source, ok := s.ext.(sourceSyncReader)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
 	incidents, err := source.SourceSyncIncidents(ctx)
-	if err != nil && len(incidents) == 0 {
-		return nil
-	}
 	var lines []string
 	for _, incident := range incidents {
 		if !incident.Health.AlertableAt(now) || brief && incident.Health.State != connectorwire.SyncReconnect && !incident.SustainedFor(now, time.Hour) {
@@ -38,7 +40,7 @@ func (s *Service) sourceSyncFacts(ctx context.Context, now time.Time, lang i18n.
 		lines = append(lines, sourceSyncCopy(lang, incident))
 	}
 	slices.Sort(lines)
-	return slices.Compact(lines)
+	return slices.Compact(lines), err
 }
 
 func (s *Service) addSourceSyncToSnapshot(ctx context.Context, snapshot *prompts.Snapshot) {

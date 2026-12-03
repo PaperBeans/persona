@@ -95,7 +95,7 @@ func Hub(ctx context.Context, build update.Build, args []string) error {
 		}
 		return hub.RunSlot(ctx, build)
 	case "preflight": // verified candidate used by the Hub updater
-		if len(rest) != 0 {
+		if len(rest) != 0 && (len(rest) != 1 || rest[0] != upgrade.PreflightDatabaseLedgerArg) {
 			return noArguments(sub)
 		}
 		return upgrade.ServeHubPreflight(ctx, os.Stdin, os.Stdout, build.Number)

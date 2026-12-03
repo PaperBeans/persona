@@ -134,7 +134,7 @@ remote_state() {
   ssh -o ConnectTimeout=10 "$host" "$(state_prefix "$role")
 $command"
 }
-hub_program_recovery_guard='for marker in "$PERSONA_HOME/update/pending.json" "$PERSONA_HOME/update/pending.json.watch"; do
+hub_program_recovery_guard='for marker in "$PERSONA_HOME/update/pending.json" "$PERSONA_HOME/update/pending.json.watch" "$PERSONA_HOME/update/development/adopting.json"; do
   if [ -e "$marker" ] || [ -L "$marker" ]; then
     echo "deploy: a Hub update is still pending. Finish its recovery before replacing programs." >&2
     exit 1

@@ -112,6 +112,16 @@ afterEach(() => {
 });
 
 describe("PersonalTodosPage", () => {
+  it("shows a Settings action when a direct visit reaches an assistant without the collection route", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("404 page not found", { status: 404 }));
+    await act(async () => root.render(<PersonalTodosPage path={[]} />));
+    await settle();
+
+    expect(host.textContent).toContain("This feature is turned off for the current assistant.");
+    expect([...host.querySelectorAll("button")].some((button) => button.textContent === "Settings")).toBe(true);
+    expect(host.textContent).not.toContain("HTTP 404");
+  });
+
   it("supports quick-add, slide-out drawer in-place auto-save, quick date capsules, inline checklist, Someday/Restore, and delete", async () => {
     const store: PersonalTodo[] = [
       makeItem({

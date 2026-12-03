@@ -123,8 +123,14 @@ func (s *Service) memoryDream(ctx context.Context) {
 	}
 	messages, seq := memoryDreamMessages(page.Items, progress.Seq)
 	if len(messages) == 0 {
+		// Only trace a transcript the node actually returned. Leave the daily attempt time and checkpoint alone
+		// so new input on the next poll is eligible right away.
+		if (page.Items != nil || page.History != "") && ctx.Err() == nil && !s.memoryDreamQuiet.Swap(true) {
+			s.logf("memory dreaming: skipped (no new user text in the recent conversation window)")
+		}
 		return
 	}
+	s.memoryDreamQuiet.Store(false)
 
 	var snapshot struct {
 		Note  *string `json:"note"`

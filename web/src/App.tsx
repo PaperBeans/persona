@@ -35,13 +35,13 @@ import { ConnectionPill } from "./views/ConnectionPill";
 import { NARROW, useKeyboardFrame, useMedia } from "./lib/viewport";
 import { usePhoneNavMode } from "./lib/phone-nav";
 import { connect, disconnect, getState, reset, subscribe, type State, useHubUnreachable, useStore } from "./lib/store";
-import { watchRoster } from "./lib/managers";
-import { useChosenManager } from "./lib/manager-choice";
+import { currentRoster, managerOf, onRoster, watchRoster } from "./lib/managers";
+import { onManagerChoice, shownManager, useChosenManager } from "./lib/manager-choice";
 import { startOutboxRechecks } from "./lib/outbox";
 import { formatDate, t } from "./i18n";
 import { Button, Collapse, cx, EASE, IconButton, Loading, Spinner, Toasts } from "./ui/atoms";
 import { focusables, trapTabIn } from "./ui/overlay";
-import { Empty } from "./views/session/files/empty";
+import { Empty } from "./ui/Empty";
 import { AgentsPage } from "./views/AgentsPage";
 import { ChatView } from "./views/chat/ChatView";
 import { preloadCloseout } from "./views/chat/closeout-chunks";
@@ -82,8 +82,17 @@ import { healthModuleOff, healthReadOnly } from "./lib/health-archive";
 import { connectModuleHub, moduleExtensionAt, moduleTitle, useModuleStates } from "./core/module-host";
 import { ModuleExtensionPage, ModulePage } from "./core/ModulePage";
 
-// The feature modules follow the hub's hello (its features say which it serves): docs/web/web.md "Modules".
-connectModuleHub(getState, subscribe);
+connectModuleHub(getState, subscribe, {
+  read: () => {
+    const manager = managerOf(currentRoster(), shownManager());
+    return manager?.online ? manager.module_features : undefined;
+  },
+  subscribe: (listener) => {
+    const offRoster = onRoster(listener);
+    const offChoice = onManagerChoice(listener);
+    return () => { offRoster(); offChoice(); };
+  },
+});
 
 // The pages a first screen doesn't need load when they are opened (#1996), or as a link to their route is reached
 // (lib/lazy-page.ts); "Chat", Persona and "Overview" stay in the main bundle (the extensions' page too: the sidebar already has

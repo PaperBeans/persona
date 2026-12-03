@@ -2,9 +2,10 @@
 // Apple Reminders import, right-hand slide-out detail drawer with auto-save, inline checklist,
 // and Inbox-style Hand-off bar backed by server-recorded hand-offs and linked Core Tasks.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ModuleUnavailable } from "../../core/ModuleUnavailable";
 import type { ModulePageProps } from "../../core/module-host";
 import { formatDate, t } from "../../i18n";
-import { errorText } from "../../lib/api";
+import { ApiError, errorText } from "../../lib/api";
 import { stripBase } from "../../lib/base";
 import { useShownManager } from "../../lib/manager-choice";
 import { href, navigate, onLinkClick } from "../../lib/router";
@@ -94,6 +95,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
   const [savedSections, setSavedSections] = useState<string[]>(() => readSavedSections(manager));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [unavailable, setUnavailable] = useState(false);
   const [refreshSeq, setRefreshSeq] = useState(0);
 
   // Quick-add composer state
@@ -164,13 +166,16 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     const seq = ++loadSeq.current;
     setLoading(true);
     setError("");
+    setUnavailable(false);
     try {
       const list = await listPersonalTodos(controller.signal);
       if (seq !== loadSeq.current || controller.signal.aborted) return;
       setItems(list);
     } catch (e) {
       if (seq !== loadSeq.current || controller.signal.aborted) return;
-      setError(errorText(e));
+      // A direct visit can reach the collection before the roster arrives.
+      if (e instanceof ApiError && e.status === 404 && !e.isJson) setUnavailable(true);
+      else setError(errorText(e));
     } finally {
       if (seq === loadSeq.current && !controller.signal.aborted) setLoading(false);
     }
@@ -625,6 +630,8 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     },
     [items, updateSavedSections],
   );
+
+  if (unavailable) return <ModuleUnavailable title={t("personal-todos.title")} onToggleSidebar={onToggleSidebar} />;
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-page" data-testid="personal-todos-page">

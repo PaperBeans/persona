@@ -96,13 +96,13 @@ func TestRoutineContributionWithoutBriefing(t *testing.T) {
 	s.SetExtensions(ext)
 	at := time.Date(2026, 11, 27, 22, 0, 0, 0, time.UTC)
 	ordinary := Task{ID: "ordinary", Prompt: "Private prompt"}
-	s.prepareRoutineFacts(ctx, &ordinary, at)
+	s.prepareRoutineFacts(ctx, &ordinary, at, nil)
 	if len(ext.days) != 0 || ordinary.factsText != "" {
 		t.Fatal("provider invoked for a routine without facts or report")
 	}
 
 	task := Task{ID: "daily", Title: "Daily report", Report: true}
-	s.prepareRoutineFacts(ctx, &task, at)
+	s.prepareRoutineFacts(ctx, &task, at, nil)
 	if !reflect.DeepEqual(ext.days, []string{"2026-11-28"}) || !reflect.DeepEqual(ext.languages, []string{"en"}) {
 		t.Fatalf("provider inputs: dates=%v languages=%v", ext.days, ext.languages)
 	}
