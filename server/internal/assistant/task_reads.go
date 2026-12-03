@@ -73,8 +73,10 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 	counts := assistantwire.TaskListCounts{}
 	for _, row := range rows {
 		summary := s.taskSummary(row)
-		tasks = append(tasks, summary)
-		taskview.Count(&counts, summary.Phase, *row.View, row.Quiet)
+		taskview.Count(&counts, summary.Phase)
+		if page.Matches(summary.Phase) {
+			tasks = append(tasks, summary)
+		}
 	}
 	tasks, next := page.Slice(tasks, false)
 	routes.List(w, r, assistantwire.TaskList{Tasks: tasks, Counts: counts, NextCursor: next}, revision)
@@ -122,14 +124,14 @@ func (s *Service) readTaskGateWaits(ctx context.Context, p todoProjection) map[s
 }
 
 // The revision shares the write counter and the existing live and clock-driven
-// view checks. Each row contributes a digest of the actual Core summary and
-// count inputs so a wait can change without changing the legacy view class.
+// view checks. Each row contributes a digest of its Core summary and its
+// contribution to the list counts.
 func (s *Service) taskFingerprint(p todoProjection, i int) [32]byte {
 	f, v := p.facts[i], p.views[i]
 	task := taskview.Summary(s.taskManagerID(), assistantwire.TaskID(f.ID), assistantwire.TaskTitle(f.Title),
 		f.UpdatedAt, v, p.sections[i], p.waits[i], p.primaryWaits[i] != nil && p.primaryWaits[i].BlockerID != "", p.taskGateWaits[f.ID])
 	var counts assistantwire.TaskListCounts
-	taskview.Count(&counts, task.Phase, v, f.Quiet)
+	taskview.Count(&counts, task.Phase)
 	raw, _ := json.Marshal(struct {
 		assistantwire.TaskSummary
 		assistantwire.TaskListCounts

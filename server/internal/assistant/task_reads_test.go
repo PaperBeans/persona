@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -100,6 +101,118 @@ func TestCoreTaskReadsShareTheTodoLedger(t *testing.T) {
 		}
 		if w := e.do(http.MethodGet, "/api/v1/tasks/missing", ""); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"code":"task_not_found"`) {
 			t.Fatalf("missing task: %d %s", w.Code, w.Body)
+		}
+	})
+}
+
+func TestCoreTaskReadsFilterBeforePagination(t *testing.T) {
+	todoStores(t, func(t *testing.T, e *todoEnv, database *db.DB) {
+		enableCoreTaskReads(t, e.s)
+		idle := e.create("Next task")
+		deferred := e.create("Decision that can wait")
+		quiet := e.create("Quiet decision")
+		e.must(http.MethodPut, "/api/v1/tasks/"+quiet.ID+"/quiet", `{"quiet":true}`)
+		finished := e.create("Finished task")
+		e.must(http.MethodPatch, "/api/v1/todos/"+finished.ID, `{"done":true}`)
+		recent := e.create("Recently finished task")
+		e.must(http.MethodPatch, "/api/v1/todos/"+recent.ID, `{"done":true}`)
+
+		now := e.s.todoViewNow()
+		asks := map[string]*acceptAsk{
+			deferred.ID: {Conclusion: true, Outcome: outcomeDecide, AskedAt: now, Reason: "Choose a color", ForBriefing: true},
+			quiet.ID:    {Conclusion: true, Outcome: outcomeDecide, AskedAt: now, Reason: "Review the draft"},
+		}
+		for id, ask := range asks {
+			if _, _, err := e.s.updateSupervision(t.Context(), id, func(v *Supervision) bool {
+				v.State = reviewNeedsUser
+				return true
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if database != nil {
+				storeTodoViewState(t, database, id, db.TodoStateRecord{
+					Lifecycle: "open", ExecutionState: "waiting_owner", AskID: projection.DecisionAskID(now), CanWait: &ask.ForBriefing,
+				})
+			}
+		}
+		e.s.accept.mu.Lock()
+		e.s.accept.loaded = true
+		e.s.accept.asks = asks
+		e.s.accept.mu.Unlock()
+
+		legacy := decodeTaskReply[todosList](t, e.must(http.MethodGet, "/api/v1/todos", ""))
+		i := slices.IndexFunc(legacy.Todos, func(todo listedTodo) bool { return todo.ID == deferred.ID })
+		if i < 0 || legacy.Todos[i].View == nil || legacy.Todos[i].View.Section != assistantwire.TodoListSectionCanWait {
+			t.Fatal("the deferred decision fixture did not project to the legacy Can wait section")
+		}
+
+		const listPath = "/api/v1/tasks?limit=1"
+		unfiltered := e.must(http.MethodGet, listPath, "")
+		explicitAll := e.must(http.MethodGet, listPath+"&filter=", "")
+		if !bytes.Equal(unfiltered.Body.Bytes(), explicitAll.Body.Bytes()) ||
+			unfiltered.Header().Get("ETag") != explicitAll.Header().Get("ETag") {
+			t.Fatal("an explicit empty filter changed the default page")
+		}
+		revision := unfiltered.Header().Get(assistantwire.TaskRevisionHeader)
+		if revision == "" {
+			t.Fatal("the full list did not carry a revision")
+		}
+		wantCounts := assistantwire.TaskListCounts{Open: 3, NeedsYou: 2, Closed: 2}
+		phases := map[string]assistantwire.CoreTaskPhase{
+			idle.ID: assistantwire.CoreTaskPhaseIdle, deferred.ID: assistantwire.CoreTaskPhaseNeedsYou,
+			quiet.ID: assistantwire.CoreTaskPhaseNeedsYou, finished.ID: assistantwire.CoreTaskPhaseDone, recent.ID: assistantwire.CoreTaskPhaseDone,
+		}
+		for _, tc := range []struct {
+			filter string
+			ids    []string
+		}{
+			{"", []string{recent.ID, finished.ID, quiet.ID, deferred.ID, idle.ID}},
+			{"active", []string{quiet.ID, deferred.ID, idle.ID}},
+			{"needs_you", []string{quiet.ID, deferred.ID}},
+			{"closed", []string{recent.ID, finished.ID}},
+		} {
+			path := listPath + "&filter=" + tc.filter
+			var cursor assistantwire.TaskPageCursor
+			for i, id := range tc.ids {
+				pagePath := path
+				if cursor != "" {
+					pagePath += "&cursor=" + url.QueryEscape(cursor.String())
+				}
+				w := e.must(http.MethodGet, pagePath, "")
+				list := decodeTaskReply[assistantwire.TaskList](t, w)
+				if len(list.Tasks) != 1 || list.Tasks[0].ID.String() != id || list.Tasks[0].Phase != phases[id] {
+					t.Errorf("filter %q page %d = %+v, want task %s in phase %q", tc.filter, i, list.Tasks, id, phases[id])
+				}
+				if list.Counts != wantCounts {
+					t.Errorf("filter %q page %d counts = %+v, want %+v", tc.filter, i, list.Counts, wantCounts)
+				}
+				if w.Header().Get(assistantwire.TaskRevisionHeader) != revision {
+					t.Errorf("filter %q page %d changed the list revision", tc.filter, i)
+				}
+				cursor = list.NextCursor
+				if (cursor != "") != (i < len(tc.ids)-1) {
+					t.Errorf("filter %q page %d cursor = %q", tc.filter, i, cursor)
+					break
+				}
+			}
+		}
+
+		closedTag := e.must(http.MethodGet, listPath+"&filter=closed", "").Header().Get("ETag")
+		if closedTag == "" {
+			t.Fatal("the closed page did not carry an ETag")
+		}
+		r := httptest.NewRequest(http.MethodGet, listPath+"&filter=active", nil)
+		r.Header.Set("If-None-Match", closedTag)
+		w := httptest.NewRecorder()
+		e.s.ServeHTTP(w, r)
+		if tag := w.Header().Get("ETag"); w.Code != http.StatusOK || tag == "" || tag == closedTag {
+			t.Errorf("closed ETag %q matched the active page: %d, ETag %q", closedTag, w.Code, tag)
+		}
+
+		w = e.do(http.MethodGet, listPath+"&filter=working", "")
+		failure := decodeTaskReply[struct{ Code string }](t, w)
+		if w.Code != http.StatusBadRequest || failure.Code != "invalid_task_filter" {
+			t.Errorf("invalid filter = %d %s", w.Code, w.Body)
 		}
 	})
 }

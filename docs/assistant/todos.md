@@ -286,19 +286,40 @@ Core reads report saved execution gates even when `todos_v2` is disabled.
 | `GET /api/v1/tasks/{id}/timeline` | Retained lifecycle facts in chronological order. An event can carry a `cause_ref` when its source is recorded. |
 | `GET /api/v1/tasks/{id}/images/{image}` | Private image bytes for full and answer devices. |
 
-Counts describe all visible matches before pagination. `open` counts each
-nonterminal task, including deferred tasks. `closed` counts each done or
-cancelled task. `needs_you` counts open tasks in Needs you, excluding quiet
-tasks and decisions that can wait.
+Use the optional `filter` to select which tasks can appear on a page.
+
+- `active` includes all nonterminal tasks.
+- `needs_you` includes tasks whose Core phase is `needs_you`.
+- `closed` includes tasks whose Core phase is `done` or `cancelled`.
+
+Omit `filter` or leave it empty to page through all visible tasks together.
+Keep the same filter when following a cursor. An unsupported value returns
+`400 invalid_task_filter`.
+
+Every page includes totals across the full visible list. `open` counts the
+active tasks and `closed` counts done and cancelled tasks. The flat Core list
+uses `TaskListCounts.needs_you` for the `needs_you` filter total. It counts
+every task in that phase, including decisions that can wait and quiet tasks
+when they have that phase. Navigation badges and `/api/v1/todos` use
+`TodoCounts.needs_you` (`todos_needs_you`) for immediate attention, excluding
+quiet tasks and decisions that can wait.
 
 Use `X-Persona-Manager` or `?manager=` to choose one Manager. A detail, timeline
 or image read without a selector uses the default Manager. Unqualified device
-list and revision reads aggregate the participating Managers. If any
-participant lacks the contract, the Hub returns `409 tasks_contracts_unavailable`.
-A failed participant prevents the Hub from issuing a cursor for an incomplete
-page. A missing or hidden task returns `404 task_not_found`.
+list and revision reads aggregate the online Managers that offer the read
+contract. Managers with filter support apply it before paging. The Hub takes
+a merged page window in the shared order and derives `next_cursor` from its
+last row if more rows remain. It then keeps the rows that match the filter.
+During a rolling upgrade, older Managers can return unfiltered rows, so a
+merged page can be short or empty. Follow `next_cursor` whenever it is present,
+even if `tasks` is empty. The Hub sums each Manager's full visible totals.
+Older Managers report `needs_you` under their previous counting rule. A
+direct read uses the selected Manager's filter behavior. A failed participant
+prevents the Hub from issuing a cursor for an incomplete page. A missing or
+hidden task returns `404 task_not_found`.
 
-The list's `ETag` identifies one page. `X-Persona-Tasks-Revision`, when present,
+The list's `ETag` identifies the returned page, including its filtered rows.
+`X-Persona-Tasks-Revision`, when present,
 identifies the full snapshot and can be reused in `If-None-Match` on the revision
 route. The Hub includes the participant identities in the merged revision. An
 extension granted `todos.read` can list and read visible tasks and timeline

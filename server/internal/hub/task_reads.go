@@ -118,6 +118,7 @@ func (h *Hub) mergeTaskList(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, http.StatusBadRequest, assistantwire.TaskPageErrorCode(err), err)
 		return
 	}
+	// Forward the original query for Manager-side paging and full visible totals.
 	answers, merged := h.taskReadAnswers(w, r)
 	if !merged {
 		return
@@ -146,7 +147,7 @@ func (h *Hub) mergeTaskList(w http.ResponseWriter, r *http.Request) {
 		result.Counts.NeedsYou += list.Counts.NeedsYou
 		more = more || list.NextCursor != ""
 	}
-	result.Tasks, result.NextCursor = page.Slice(result.Tasks, more)
+	result.Tasks, result.NextCursor = page.SliceFiltered(result.Tasks, more)
 	raw, err := json.Marshal(result)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
