@@ -225,7 +225,7 @@ func (b *builder) overviewNode(p overviewPlan, vol proto.StorageUsageVolume) pro
 		if len(kids) == 0 {
 			return
 		}
-		groups = append(groups, group(key, proto.UsageKindGroup, category, limitNodes(kids, listMost, "group:"+key, category, 0, 0, 0)))
+		groups = append(groups, group(key, proto.UsageKindGroup, category, limitNodes(kids, listMost, proto.StorageNodeID("group:"+key), category, 0, 0, 0)))
 	}
 	add(proto.UsageKeyApps, proto.UsageCategoryApps, appNodes)
 	add(proto.UsageKeyHome, proto.UsageCategoryPersonal, homeKids)
@@ -309,7 +309,7 @@ func (b *builder) apps(bundles []item, lib string) []proto.StorageUsageNode {
 		name := strings.TrimSuffix(bundle.name, filepath.Ext(bundle.name))
 		n := b.pathNode(bundle)
 		n.Kind, n.Category, n.Name = proto.UsageKindApp, proto.UsageCategoryApps, name
-		parts := []proto.StorageUsageNode{{ID: "group:bundle:" + bundle.path, Key: proto.UsageKeyBundle, Kind: proto.UsageKindGroup,
+		parts := []proto.StorageUsageNode{{ID: proto.StorageNodeID("group:bundle:" + bundle.path), Key: proto.UsageKeyBundle, Kind: proto.UsageKindGroup,
 			Category: proto.UsageCategoryApps, Bytes: bundle.bytes, UsedAt: bundle.usedAt, Partial: bundle.partial}}
 		if info.bundleID != "" {
 			if c, ok := claim(caches, info.bundleID); ok {

@@ -1293,23 +1293,29 @@ See [Standalone Manager controlled updates](../assistant/managers.md#standalone-
 The Edge gives both a hot handoff and a cold controlled start the maintenance window. After the backup, the candidate
 checks the remaining time and verifies its read and write support for each selected target generation before acquiring
 `may_commit`, while program rollback is still available. A standalone Manager uses the same commit gate.
+The Watchdog reads the journal before claiming the pending record. When activation times out, the Edge checks and
+claims rollback before stopping a candidate. If the commit fence denies rollback, the Edge waits for readiness or exit.
 If the confirmation timer expires and the journal refuses rollback, the Edge keeps a healthy committed slot serving
 while confirmation finishes.
 
 The private `controlled-upgrade/backups/` directory retains the three newest complete cutover backups. Each
-snapshot has one custom-format PostgreSQL archive per affected database, the local configuration and key files
-available at the cutover, restricted restore connection files, and a `manifest.json` with versions, database
+snapshot has one custom-format PostgreSQL archive per affected database, the predecessor executables, the local
+configuration and key files, and restricted restore connection files. The `manifest.json` lists versions, database
 identities, generations, and SHA-256 checksums. A controlled snapshot stops if an affected database has enabled
 PostgreSQL logical subscriptions or active apply workers. Pause those subscriptions and wait for their workers to
 exit before retrying. Under the backup lock, the next attempt removes abandoned `.partial-*` staging directories
-before checking free space. The journal points to the current snapshot and to the saved previous programs.
-A later update can replace those program preimages, so verify their version before recovery.
+before checking free space. The pending record and its Watchdog claim protect the short-term `.prev` files until
+the update confirms or fully restores the previous program set. Later updates may reuse those files. Each retained
+snapshot has its own copies for offline recovery.
 
 Before `may_commit`, a failed attempt can restore the previous programs automatically. After `may_commit`, stop
 the Hub, its built-in Manager, and their supervisors and open the local recovery checklist. Verify the selected
 manifest and use its commands on the original PostgreSQL cluster. The first command renames the current database
 so it remains available for inspection. The `pg_restore` command then recreates the original database name from
-the archive. Restore the matching configuration, keys, and previous programs. Follow the manifest to verify the
+the archive. Restore the files under `runtime` to the installation home and clear paths listed under `absent_runtime`.
+Restore each `programs` entry's archive member to its `target` with executable permissions. An entry without a
+`path` records an absent program, so remove it from the target if present. For an older snapshot without `programs`,
+verify the preimages listed in `previous_programs` against the saved release version. Follow the manifest to verify the
 predecessor generations, preserve the journal and supervisor markers outside their live paths, and restart.
 
 Release contributors register a `MigrationUnit` in `HubMigrationRegistry`, declare its predecessor in

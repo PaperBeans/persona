@@ -38,7 +38,7 @@ beforeEach(async () => {
     manager: "assistant", notes: "", agent_tasks: false,
     main_supervises_own_tasks: false, auto_supervision_mode: "all", auto_supervision_messages: true,
     supervision_triage: false, delivery_gate: "merged", orchestration_policy: "guided", claude_interactive: false,
-    cache_keepalive: true, cache_keepalive_minutes: 55, cache_keepalive_max: 24, work_guide: true,
+    cache_keepalive: false, cache_keepalive_minutes: 55, cache_keepalive_max: 24, work_guide: true,
   };
   writes = [];
   writeStatus = 200;
@@ -160,7 +160,7 @@ describe("Settings › Assistant › Advanced automation", () => {
   });
 
   it.each([
-    { patch: { cache_keepalive: false }, anchor: "cache-keepalive" },
+    { patch: { cache_keepalive: true }, anchor: "cache-keepalive" },
     { patch: { cache_keepalive_minutes: 30 }, anchor: "cache-keepalive" },
     { patch: { cache_keepalive_max: 12 }, anchor: "cache-keepalive" },
     { patch: { work_guide: false }, anchor: "work-guide" },
@@ -194,13 +194,13 @@ describe("Settings › Assistant › Advanced automation", () => {
     expect(disclosure()?.textContent).toContain(t("settings-assistantsettings.advanced_automation_customized"));
 
     await click(restoreButton("cache-keepalive")!);
-    expect(writes.at(-1)).toEqual({ cache_keepalive: true, cache_keepalive_minutes: 55, cache_keepalive_max: 24 });
+    expect(writes.at(-1)).toEqual({ cache_keepalive: false, cache_keepalive_minutes: 55, cache_keepalive_max: 24 });
     expect(row("cache-keepalive")).toBeNull();
     expect(disclosure()?.textContent).not.toContain(t("settings-assistantsettings.advanced_automation_customized"));
   });
 
   it("opens legacy restore rows for search anchors and direct deep links", async () => {
-    stored = { ...stored, cache_keepalive: false, work_guide: false };
+    stored = { ...stored, cache_keepalive: true, work_guide: false };
     await render("cache-keepalive");
     expect(location.hash).toBe("");
     expect(disclosure()?.getAttribute("aria-expanded")).toBe("true");

@@ -525,7 +525,9 @@ func (s *Service) ruleCount(ctx context.Context, now time.Time) (map[string]*rul
 		if err := s.ensureTodosLoaded(ctx); err != nil {
 			return nil, err
 		}
-		seen := map[string]*TaskPlan{}
+		// Read the decisions' plans in one batch before the run, so this 30-second recompute makes no per-to-do plan
+		// query. ruleTodoScope still loads on its own when a plan is missing or a caller did not pre-warm its map.
+		seen := s.rulePlansForDecisions(ctx, decisions)
 		runs, recommended := ruleDecisionRuns(decisions, ruleEscalations(events), ruleOwnerDecisions(events), func(todo string) (string, string, bool) {
 			t, found := s.todoNow(todo)
 			if !found {
@@ -573,9 +575,61 @@ func (s *Service) ruleCount(ctx context.Context, now time.Time) (map[string]*rul
 	return out, nil
 }
 
+// rulePlansForDecisions reads in one batch the plans the decisions' to-dos name, so ruleDecisionRuns' scope callback
+// finds each plan already in its map instead of loading one per to-do. Every named id is present, nil for a plan that
+// does not exist; a read failure logs and answers the empty map, and ruleTodoScope then falls back as it always has,
+// since rule suggestions must not fail on a plan read.
+func (s *Service) rulePlansForDecisions(ctx context.Context, decisions []db.TodoDecisionRow) map[string]*TaskPlan {
+	seen := map[string]*TaskPlan{}
+	ids := make([]string, 0)
+	known := map[string]bool{}
+	for _, d := range decisions {
+		t, found := s.todoNow(d.TodoID)
+		if !found || t.PlanID == "" || known[t.PlanID] {
+			continue
+		}
+		known[t.PlanID] = true
+		ids = append(ids, t.PlanID)
+	}
+	if len(ids) == 0 {
+		return seen
+	}
+	st := s.store()
+	if st == nil {
+		for _, id := range ids {
+			if p, err := s.loadPlan(ctx, id); err == nil {
+				seen[id] = p
+			}
+		}
+		s.markMissingRulePlans(ids, seen)
+		return seen
+	}
+	rows, err := st.TaskPlansByID(ctx, ids)
+	if err != nil {
+		s.logf("rule suggestions: read %d plans: %v", len(ids), err)
+		return seen
+	}
+	for _, row := range rows {
+		seen[row.ID] = planFromRow(row)
+	}
+	s.markMissingRulePlans(ids, seen)
+	return seen
+}
+
+// markMissingRulePlans records an explicit nil for each id the read did not return, so ruleTodoScope treats the plan
+// as absent instead of loading it again per to-do.
+func (s *Service) markMissingRulePlans(ids []string, seen map[string]*TaskPlan) {
+	for _, id := range ids {
+		if _, ok := seen[id]; !ok {
+			seen[id] = nil
+		}
+	}
+}
+
 // ruleTodoScope is where task t works, as a standing authorization names it: the computer and the directory its plan
 // gave it (the repository, whatever checkout its agent got), else its agent's. None for a directory no grant may name,
-// and for a space that confirms what leaves it.
+// and for a space that confirms what leaves it. The plans map is pre-warmed in batches by the rule count's callers; an
+// id it never held still loads here, so callers that pass a fresh map keep working.
 func (s *Service) ruleTodoScope(ctx context.Context, t Todo, plans map[string]*TaskPlan) (machineID, directory string, ok bool) {
 	if t.PlanID != "" {
 		p, seen := plans[t.PlanID]

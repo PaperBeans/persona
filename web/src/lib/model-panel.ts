@@ -2,13 +2,14 @@
 // the providers a chat can run on and their models, the setup that runs now, and what the panel keeps in this browser
 // (favorites, recent setups, per-model customizations). The panel (ui/model-panel/ModelPanel.tsx) draws them; each chat
 // kind builds them from its own sources (an Agent: its computer's launchers; a Persona chat: the assistant's list).
-import { t } from "../i18n";
+import { formatNumber, t } from "../i18n";
 import { formatTokens } from "./tokens";
 import { effortVariantBase, LAUNCHER_DEFAULT_MODEL_ID, matches } from "./launcher-models";
 import { cleanModelId, validModelId } from "./model-id";
 import { localizeModelDescription } from "./model-copy";
 import { isCurrentModel } from "./model-switch";
 import { familyBlocks, type PanelBlock } from "./model-families";
+import type { ModelGroupRule } from "./model-group-rules";
 import type { SpeedOption } from "./session-speed";
 import { defaultVariant, groupVariants, variantName } from "./model-variant-groups";
 
@@ -54,7 +55,7 @@ export interface PanelModel {
   speeds?: readonly SpeedOption[];
   /** Context window in tokens, when known. */
   context?: number;
-  /** Exact catalog reference price, when known. */
+  /** Exact catalog reference price, when known: a row says input / output, the details the whole breakdown. */
   price?: PanelPrice;
   /** A model ID typed before for this provider (#1644): listed after the provider's own models, can be forgotten. */
   custom?: boolean;
@@ -482,6 +483,8 @@ export interface SectionsInput {
   fold?: boolean;
   /** Flat launcher search keeps the real session setup without a Recommended projection. */
   promote?: boolean;
+  /** The user's own model groups (lib/model-group-rules.ts), tried before the series recognized by themselves. */
+  groupRules?: readonly ModelGroupRule[];
 }
 
 /** A saved copy's model among the providers: undefined when its provider is gone, or its list is read and lacks it
@@ -508,7 +511,7 @@ function resolveCopy(providers: PanelProvider[], copy: PanelConfig): { provider:
  * the older versions folded unless unfolded (`openFamilies`), searched for or in use (lib/model-families.ts); the
  * ALL_GROUP_MAX cut counts the rows shown.
  */
-export function panelSections({ providers, state, view: chosen, query, favorites, recent, overrides, presets, openFamilies, fold = true, promote = true }: SectionsInput): PanelSection[] {
+export function panelSections({ providers, state, view: chosen, query, favorites, recent, overrides, presets, openFamilies, fold = true, promote = true, groupRules }: SectionsInput): PanelSection[] {
   const q = query.trim();
   const open = openFamilies ?? NONE_OPEN;
   // an older version the user is using never folds away: the one that runs or waits, a favorite's, a recent setup's,
@@ -568,7 +571,7 @@ export function panelSections({ providers, state, view: chosen, query, favorites
     for (const p of shown) if (state.recommended.includes(p.id)) for (const r of groups.get(p.id) ?? []) if (r !== now) promoted.push(r);
     if (promoted.length) {
       // the model that runs stays first; the rest keep their families together
-      const blocks = familyBlocks(now ? promoted.slice(1) : promoted, { fold: fold && !q, keep, open, scope: "recommended", listed });
+      const blocks = familyBlocks(now ? promoted.slice(1) : promoted, { fold: fold && !q, keep, open, scope: "recommended", listed, rules: groupRules });
       if (blocks && now) blocks.unshift({ key: "recommended\nnow", rows: [now], older: 0 });
       out.push({ key: "recommended", kind: "recommended", rows: blocks ? blocks.flatMap((b) => b.rows) : promoted, ...(blocks ? { blocks } : {}) });
       const moved = new Set(promoted);
@@ -598,7 +601,7 @@ export function panelSections({ providers, state, view: chosen, query, favorites
     if (!rows.length) continue;
     // families together, older versions folded (not under a search)
     const key = `provider:${p.id}`;
-    const blocks = familyBlocks(rows, { fold: fold && !q, keep, open, scope: key, listed });
+    const blocks = familyBlocks(rows, { fold: fold && !q, keep, open, scope: key, listed, rules: groupRules });
     const shownRows = blocks ? blocks.flatMap((b) => b.rows) : rows;
     // the model that runs now stays, wherever it is in the list
     const cut = capped && shownRows.length > ALL_GROUP_MAX ? shownRows.filter((r, i) => i < ALL_GROUP_MAX || r.current) : shownRows;
@@ -711,18 +714,52 @@ export function effortColorAt(stops: string[], position: number): string {
   return `color-mix(in srgb, ${effortColor(stops[hi])} ${share}%, ${effortColor(stops[lo])})`;
 }
 
-/** One to three dollar marks from the standard output price; malformed values mean unknown, never a guessed tier. */
-export function priceTier(price: PanelPrice | undefined): 1 | 2 | 3 | undefined {
-  if (!price || ![price.input, price.output].every((v) => Number.isFinite(v) && v >= 0)) return undefined;
-  if (price.cache_read !== undefined && (!Number.isFinite(price.cache_read) || price.cache_read < 0)) return undefined;
-  if (price.output <= 3) return 1;
-  if (price.output <= 15) return 2;
-  return 3;
+const priceOk = (v: number | undefined) => v === undefined || (Number.isFinite(v) && v >= 0);
+
+/** The reference price when the panel can show it: input and output are numbers not below zero, and so is every cache
+ *  price it gives. Anything malformed is unknown (undefined), never a guessed figure. */
+export function knownPrice(price: PanelPrice | undefined): PanelPrice | undefined {
+  if (!price || typeof price.input !== "number" || typeof price.output !== "number") return undefined;
+  return [price.input, price.output, price.cache_read, price.cache_write, price.cache_write_1h].every(priceOk) ? price : undefined;
 }
 
-/** A USD amount per million tokens, retaining the small cache-read prices. */
+/** A USD amount per million tokens in the page's number format, short: "$4", "$0.15", at most two decimals; under a
+ *  cent two significant digits ("$0.0036", "$0.00004"), so a small cache price never reads "$0". */
 export function priceAmount(value: number): string {
-  return new Intl.NumberFormat("en-US", { maximumFractionDigits: value > 0 && value < 0.01 ? 4 : 2, useGrouping: false }).format(value);
+  const digits: Intl.NumberFormatOptions = value > 0 && value < 0.01 ? { maximumSignificantDigits: 2 } : { minimumFractionDigits: 0, maximumFractionDigits: 2 };
+  return formatNumber(value, { style: "currency", currency: "USD", currencyDisplay: "narrowSymbol", useGrouping: false, ...digits });
+}
+
+/** A row's short form of a known price: input / output per one million tokens ("$4 / $20"). */
+export function priceShort(price: PanelPrice): string {
+  return `${priceAmount(price.input)} / ${priceAmount(price.output)}`;
+}
+
+/** One line of a price's breakdown. Cache writes are one `cache_write` line where a 1-hour write costs what a 5-minute
+ *  one does (a missing 1-hour price is the 5-minute one's, docs/integrations/launchers.md); else a `cache_write`
+ *  heading without an amount over a line for each duration the price states. */
+export type PriceLineKind = "input" | "output" | "cache_read" | "cache_write" | "cache_write_5m" | "cache_write_1h";
+
+export interface PriceLine {
+  kind: PriceLineKind;
+  /** "$4"; absent: a heading for the lines under it. */
+  amount?: string;
+}
+
+/** The breakdown of a known price, as the panel's details list it: input, output, then the cache prices it states. */
+export function priceLines(price: PanelPrice): PriceLine[] {
+  const line = (kind: PriceLineKind, usd: number): PriceLine => ({ kind, amount: priceAmount(usd) });
+  const out = [line("input", price.input), line("output", price.output)];
+  if (price.cache_read !== undefined) out.push(line("cache_read", price.cache_read));
+  const write = price.cache_write;
+  const hour = price.cache_write_1h;
+  if (write !== undefined && (hour === undefined || hour === write)) out.push(line("cache_write", write));
+  else if (hour !== undefined) {
+    out.push({ kind: "cache_write" });
+    if (write !== undefined) out.push(line("cache_write_5m", write));
+    out.push(line("cache_write_1h", hour));
+  }
+  return out;
 }
 
 /** A context window as the flyout writes it: 200K, 1M (formatTokens, docs/design/DESIGN_SYSTEM.md "Token counts"). */

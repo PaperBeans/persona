@@ -14,6 +14,7 @@
 // (#5193), ① also offers "Paste a configuration" (ProviderPaste: a draft fills in this form, or opens a stored provider
 // on the same address with its models or key) and lists the rc-file aliases found on the computers, each opening the
 // import for itself. Opened from a provider import link (#5420), Add starts on that paste view with the link in it.
+import { ClaudeAPIWarning, useClaudeAPIWarning } from "./ClaudeAPIWarning";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, enc, errorText } from "../../lib/api";
 import {
@@ -282,6 +283,7 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
   const works = claudeWorks(readiness);
   const assign = assignSet ?? assignByDefault(works, keyTest && !keyTest.running ? keyTest.result : null);
   const preset = presets?.find((p) => p.id === choice);
+  const apiRisk = useClaudeAPIWarning(existing !== null ? { name: old?.name, base_url: step === "key" ? preset?.base_url : f.base_url, model: step === "key" ? pf.model || preset?.model : probeModel || f.model, preset: step === "key" ? preset?.id : undefined } : null);
   // a hub with built-in presets names a provider itself and takes assign; an older one needs the name and knows no assign
   const hubNames = useStore((s) => hubHas(s.features, BUILTIN_PRESETS_FEATURE, true));
   // a hub that makes up a gateway's startup ID too: the ID waits under "More options"; an older one needs it typed
@@ -368,13 +370,13 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
   useEffect(() => {
     const seq = ++testSeq.current;
     // a reference is checked by the save, never sent to a test (lib/providers.ts referencePending)
-    if (step !== "key" || !preset || !presetTestable(preset) || pf.key_by_reference || !testableKey(pf.api_key)) {
+    if (!apiRisk.ready || step !== "key" || !preset || !presetTestable(preset) || pf.key_by_reference || !testableKey(pf.api_key)) {
       setKeyTest(null);
       return;
     }
     const timer = setTimeout(() => void runKeyTest(seq), AUTO_TEST_MS);
     return () => clearTimeout(timer);
-  }, [step, preset?.id, pf.api_key, pf.key_by_reference, pf.model]);
+  }, [step, preset?.id, pf.api_key, pf.key_by_reference, pf.model, apiRisk.ready]);
 
   const runKeyTest = async (seq = ++testSeq.current) => {
     // here as well as at its callers: a reference sent as the key would hand its value to the preset's address
@@ -496,7 +498,7 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
   // A gateway's address and key are checked by themselves once they stop changing, once per connection (#4881):
   // the models are fetched, then the connection is tested.
   const autoReady = existing !== null && step === "connect" && !checked && !hasLegacyChat && autoCheckable(f, old);
-  const autoCheck = autoReady && !urlTyping;
+  const autoCheck = autoReady && !urlTyping && apiRisk.ready;
   useEffect(() => {
     if (!autoCheck) return;
     const timer = setTimeout(() => void runDiscover(true), AUTO_TEST_MS);
@@ -705,6 +707,7 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
           else if (step === "connect") next();
         }}
       >
+        <ClaudeAPIWarning warning={apiRisk.warning} />
         <ol aria-label={t("settings-providerwizard.steps")} className="flex items-center gap-2">
           {steps.map((s, i) => (
             <li key={s} className="flex min-w-0 items-center gap-2">

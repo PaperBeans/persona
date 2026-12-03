@@ -92,6 +92,7 @@ type ModelPurpose struct {
 	EffectivePermission  *ResolvedPermission `json:"effective_permission,omitempty"`
 	Revision             int64               `json:"revision"`
 	InheritedFrom        string              `json:"inherited_from,omitempty"`
+	APIWarning           string              `json:"api_warning,omitempty"`
 	Status               string              `json:"status,omitempty"`
 	ProviderIncompatible bool                `json:"provider_incompatible,omitempty"`
 	Limit                *ai.Pause           `json:"limit,omitempty"` // the connection is held: quota used up or busy (ai/limit.go)

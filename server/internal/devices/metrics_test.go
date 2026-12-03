@@ -250,7 +250,7 @@ func TestUsageAndMetricsForgetARemovedMachine(t *testing.T) {
 	ids := func() []string {
 		var out []string
 		for _, m := range d.Usage().Machines {
-			out = append(out, m.ID)
+			out = append(out, string(m.ID))
 		}
 		return out
 	}
@@ -320,7 +320,7 @@ func newCancelledOnCleanup(t *testing.T) *Devices {
 func usageIDs(d *Devices) []string {
 	var out []string
 	for _, m := range d.Usage().Machines {
-		out = append(out, m.ID)
+		out = append(out, string(m.ID))
 	}
 	return out
 }

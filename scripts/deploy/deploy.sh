@@ -134,12 +134,19 @@ remote_state() {
   ssh -o ConnectTimeout=10 "$host" "$(state_prefix "$role")
 $command"
 }
+hub_program_recovery_guard='for marker in "$PERSONA_HOME/update/pending.json" "$PERSONA_HOME/update/pending.json.watch"; do
+  if [ -e "$marker" ] || [ -L "$marker" ]; then
+    echo "deploy: a Hub update is still pending. Finish its recovery before replacing programs." >&2
+    exit 1
+  fi
+done'
 # Run the candidate on the Hub machine before the database or rollback files can change.
 check_hub_upgrade() {
   local id=$1 bin=$2 prefix result=0
   prefix=$(python3 ../scripts/persona_identity.py --service hub --prefix -) || return 1
   ssh -o ConnectTimeout=10 "$PERSONA_HUB_SSH" "$prefix
 set -e
+$hub_program_recovery_guard
 staging=\$(mktemp -d)
 trap 'rm -rf \"\$staging\"' EXIT
 cat > \"\$staging/personad\"
@@ -345,6 +352,7 @@ install_bin() {
       local previous
       previous=$(python3 ../scripts/persona_identity.py --service hub --shell) || return 1
       eval "$previous"
+      PERSONA_HOME="$root" sh -c "$hub_program_recovery_guard" || return 1
       [ ! -f "$_PERSONA_HUB_BIN" ] || cp -p "$_PERSONA_HUB_BIN" "$root/bin/personad.prev" || return 1
     fi
     { cp "$bin" "$root/bin/personad.new"; } || return 1
@@ -358,7 +366,7 @@ install_bin() {
     if [ "$role" != hub ]; then PERSONA_HOME="$root" restart_resident; fi
   else
     keep=
-    [ "$role" = hub ] && keep='{ [ ! -f "$_PERSONA_HUB_BIN" ] || cp -p "$_PERSONA_HUB_BIN" "$PERSONA_HOME/bin/personad.prev"; } && '
+    [ "$role" = hub ] && keep="$hub_program_recovery_guard"$'\n''{ [ ! -f "$_PERSONA_HUB_BIN" ] || cp -p "$_PERSONA_HUB_BIN" "$PERSONA_HOME/bin/personad.prev"; } && '
     command=$keep'mkdir -p "$PERSONA_HOME/bin" && cat > "$PERSONA_HOME/bin/personad.new" && chmod 755 "$PERSONA_HOME/bin/personad.new" && if "$PERSONA_HOME/bin/personad.new" version >/dev/null; then mv "$PERSONA_HOME/bin/personad.new" "$PERSONA_HOME/bin/personad" && persona_alias_binaries "$PERSONA_HOME/bin"; else result=$?; rm -f "$PERSONA_HOME/bin/personad.new"; exit "$result"; fi'
     if [ -n "$via" ]; then
       local vh quoted
@@ -393,7 +401,7 @@ install_program() {
     GOOS=${plat%-*} GOARCH=${plat#*-} CGO_ENABLED=0 go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "$bin" "./cmd/$name" || return 1
   fi
   case $name in persona-hub | persona-manager)
-    keep="{ if [ -f \"\$PERSONA_HOME/bin/$name\" ]; then cp -p \"\$PERSONA_HOME/bin/$name\" \"\$PERSONA_HOME/bin/$name.prev\"; else rm -f \"\$PERSONA_HOME/bin/$name.prev\"; fi; } && " ;;
+    keep="$hub_program_recovery_guard"$'\n'"{ if [ -f \"\$PERSONA_HOME/bin/$name\" ]; then cp -p \"\$PERSONA_HOME/bin/$name\" \"\$PERSONA_HOME/bin/$name.prev\"; else rm -f \"\$PERSONA_HOME/bin/$name.prev\"; fi; } && " ;;
   esac
   if is_here "$id"; then
     local root

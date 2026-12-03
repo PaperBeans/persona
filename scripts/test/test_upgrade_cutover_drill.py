@@ -27,9 +27,20 @@ class UpgradeCutoverDrillTest(unittest.TestCase):
                 drill.parse_args([flag, "unused"])
 
     def test_regressions_can_run_individually(self):
-        for scenario in ("legacy-backup", "plain-packages", "dev-confirm-restart"):
+        for scenario in ("fresh-install", "legacy-backup", "plain-packages", "dev-confirm-restart"):
             with self.subTest(scenario=scenario):
                 self.assertEqual(drill.parse_args(["--scenario", scenario]).scenario, scenario)
+
+    def test_package_origin_counts_requests_separately_from_the_hub_feed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "latest.json").write_text("{}")
+            with drill.publish(directory) as (url, server):
+                for suffix, count in (("/latest.json", 0), ("/package-origin/latest.json", 0),
+                                      ("/standalone-manager-origin/latest.json", 1)):
+                    with drill.HTTP.open(url + suffix, timeout=3) as response:
+                        self.assertEqual(json.load(response), {})
+                    with server.origin_lock:
+                        self.assertEqual(server.origin_requests, count)
 
     def test_web_cleanup_blocker_releases_detached_directory_after_failure(self):
         with tempfile.TemporaryDirectory() as directory:

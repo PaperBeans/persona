@@ -183,5 +183,6 @@
   "perm_source_global_default": "Global default permission",
   "perm_source_implicit_bypass": "Implicit fallback (no Global default set)",
   "perm_source_launcher_default": "Launcher default",
-  "err_permission_mode_meeting_room": "In-meeting conversations run as a restricted guest and do not use permission mode"
+  "err_permission_mode_meeting_room": "In-meeting conversations run as a restricted guest and do not use permission mode",
+  "claude_api_warning": "Claude API account risk: Persona sends these API requests outside Claude Code. A gateway API key or Bearer token may hide Claude subscription OAuth upstream. Using subscription credentials this way may violate Anthropic terms and lead to account suspension or a ban. Access from unsupported regions, including mainland China, remains restricted even through a proxy. Use an official API key, Bedrock or Vertex where supported, or another provider available in your region. A successful connection test does not establish permitted use."
 }

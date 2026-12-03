@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -295,6 +296,17 @@ func (s *Service) commitCardlessClaim(ctx context.Context, g superviseSignal, st
 // marker write leaves the outbox able to finish the claim; an old completed stamp without an outbox entry is never
 // reconstructed.
 func (s *Service) signalCardlessWait(ctx context.Context, t Todo, agents []proto.Session, lists machineSessions, now time.Time) {
+	// A structured owner wait is authoritative even if the stopped-turn judge never recorded OwnerWait.
+	// Reuse its durable supervisor handoff and cardless outbox; never invent an owner question or consent.
+	if t.Supervision != nil && t.Supervision.Waits == nil && t.DoneAt == nil &&
+		t.Phase == assistantwire.TaskPhaseWaiting && t.WaitState != nil && t.WaitState.WaitingOn == assistantwire.WaitUser &&
+		!t.runtimeAt.IsZero() && now.Sub(t.runtimeAt) >= cardlessSettle &&
+		(t.Supervision.state(t) == "" || t.Supervision.state(t) == reviewRework) {
+		if stale, retry := s.cardlessConditions(t, agents, lists, true); !stale && !retry {
+			s.noteOwnerWait(ctx, t, t.runtimeAt, t.WaitState.Reason)
+		}
+		return
+	}
 	g, ok := cardlessSignal(t, now)
 	if ctx.Err() != nil || !ok {
 		return

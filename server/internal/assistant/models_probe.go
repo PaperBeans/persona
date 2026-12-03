@@ -587,6 +587,9 @@ func (s *Service) providerTest(ctx context.Context, in probeInput) map[string]an
 		out["error"] = i18n.Localize(err, i18n.From(ctx))
 		return out
 	}
+	if warning := claudeAPIWarning(i18n.From(ctx), t.base, t.model); warning != "" {
+		out["api_warning"] = warning
+	}
 	if t.chatAlias != nil && t.api == "chat" {
 		model, err := resolveAPITierAlias(*t.chatAlias, t.model)
 		if err != nil {
@@ -1050,6 +1053,7 @@ func parseModelsList(raw []byte) (models []proto.ProviderModel, guessed map[stri
 }
 
 func (s *Service) providerProbeRoutes() {
+	s.handle("POST /api/v1/launchers/api-risk", s.apiRiskRoute())
 	s.handle("POST /api/v1/launchers/test", s.probeRoute(s.providerTest))
 	s.handle("POST /api/v1/launchers/discover", s.probeRoute(s.providerDiscover))
 }

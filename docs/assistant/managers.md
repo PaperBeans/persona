@@ -443,17 +443,21 @@ when it is the only surviving record.
 The release's `manager_from_generation` declaration opts matching standalone databases into a stopped cutover.
 Use the Manager migration registry and write range described in [Hub updates](../operations/hub-update.md#stopped-database-backup-and-recovery).
 Package follow uses the verified private image even when the installed launcher belongs to the Hub. The Hub
-confirms its own update before independent Managers follow the package. The external Manager's supervisor waits
-for its previous worker to exit and records that its database writers stopped. The formal Darwin guardian
+confirms its own update before independent Managers follow the package. While the Manager is still serving,
+it checks the PostgreSQL tools, restore permissions, backup space, and logical subscriptions. A failed check
+delays another check of that executable's SHA-256 for 20 seconds and keeps the same package eligible for retry.
+The external Manager's supervisor waits for its previous worker to exit and records that its database writers
+stopped. The formal Darwin guardian also checks the prerequisites before it
 unloads the original launchd job and waits for that same durable acknowledgement before installing the candidate.
 An older launcher that cannot acknowledge a stop needs an ordinary update first.
 
 The candidate takes a stopped backup and runs the declared migration in one transaction with its generation
 receipt. Before `may_commit`, the local supervisor can claim rollback and restore the previous program. At or
 after `may_commit`, startup or readiness failure keeps the previous program fenced out and preserves the database
-archive, configuration, keys, and program locations in the local recovery material. Stop the Manager and its
+archive, configuration, keys, and matching predecessor executable in the local recovery material. Stop the Manager and its
 supervisors, then follow the private manifest's `park_command` and `restore_command` on the original PostgreSQL
-cluster. Restore the listed files and previous program before retiring the live journal and service markers.
+cluster. Restore the listed files and programs to their targets, including the package selection state, before
+retiring the live journal and service markers.
 The [standalone split-table drill](../../server/internal/managerupdate/controlled_reference_test.go) runs those
 commands and starts the previous reference Manager process on the restored database.
 

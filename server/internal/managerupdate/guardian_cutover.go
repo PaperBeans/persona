@@ -27,7 +27,7 @@ func (c *Controller) prepareGuardianCutover(ctx context.Context, p Plan) (upgrad
 	if err != nil || from == 0 {
 		return plan, "", err
 	}
-	plan, err = selectManagerCutover(ctx, p.Dir, from, "")
+	plan, err = preflightManagerCutover(ctx, p.Dir, from, "", p.Binary)
 	if err != nil || plan.Empty() {
 		return plan, "", err
 	}

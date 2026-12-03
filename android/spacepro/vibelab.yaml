@@ -1,6 +1,6 @@
 # PICO Vibe Lab / PICO Store publishing configuration for Persona on PICO Space Pro.
-# Validate and publish with `pico-release-cli` (or `pico-cli tool exec pico-release`).
-# Local publishing assets under `assets/` and `.vibelab/` stay untracked; fill `app.id` via `add` or `init --from-app`.
+# Publish with the PICO Vibe Lab release client for your region (npm `@picoxr/pico-release-cli-us` or `-row`); see its `--help` for commands.
+# Local publishing assets under `assets/` and `.vibelab/` stay untracked; fill `app.id` with the release client.
 
 app:
   name: Persona

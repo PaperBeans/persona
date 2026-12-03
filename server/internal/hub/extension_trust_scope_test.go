@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 const (
@@ -303,7 +304,7 @@ func TestExtensionReadAuthorizationUsesCurrentAssistant(t *testing.T) {
 		id := pair.machine
 		pair.m.report(t, devicewire.State{Machine: proto.Machine{ID: id, Name: id}})
 		eventually(t, 5*time.Second, id+" in the hub", func() bool { return h.localMachine(id) != nil })
-		h.takeFleetSessions(assistantwire.FleetSessions{MachineID: id, Sessions: []proto.Session{
+		h.takeFleetSessions(assistantwire.FleetSessions{MachineID: wireids.MachineID(id), Sessions: []proto.Session{
 			{MachineID: id, SessionID: "regular", Title: "REGULAR", Cwd: "/work/project"},
 			{MachineID: id, SessionID: "track", Title: "TRACK-" + id, Space: "health"},
 		}})

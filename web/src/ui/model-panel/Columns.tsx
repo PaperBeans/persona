@@ -1,9 +1,10 @@
 // The model panel's columns on a wide screen (#12315, after T3 Code's composer picker), as four independent dimensions:
 // the engine (real runtimes only) and the channel (native sign-in, gateways, a computer's launchers) on the left
 // (AxisColumn, lib/route-axes.ts), the models of that engine × channel in the middle (ModelPanel draws them with Row),
-// the thinking levels on the right, and a footer with what that model adds: its speed, Claude Code's ultracode. An
-// option the other dimensions rule out is greyed with one short reason on its own line. A narrow screen groups the
-// launchers under their engine, each named by its channel (LauncherRow); forms use the chips (AxisChips).
+// the thinking levels on the right with the model's reference price under them (Price.tsx), and a footer with what that
+// model adds: its speed, Claude Code's ultracode. An option the other dimensions rule out is greyed with one short reason
+// on its own line. A narrow screen groups the launchers under their engine, each named by its channel (LauncherRow);
+// forms use the chips (AxisChips).
 import { t } from "../../i18n";
 import { shownEffort, speedLabel, type PanelRow } from "../../lib/model-panel";
 import type { AxisOption } from "../../lib/route-axes";
@@ -11,6 +12,7 @@ import type { SpeedOption } from "../../lib/session-speed";
 import { effortTitle } from "../../lib/session-actions";
 import { cx } from "../atoms";
 import { Icon } from "../icons";
+import { PriceDetails } from "./Price";
 import { ProviderMark } from "./ProviderMark";
 import { SpeedMark } from "./SpeedMark";
 
@@ -20,13 +22,15 @@ export const SAVED_SIDE = "\nsaved";
 const ENTRY =
   "flex min-h-8 w-full min-w-0 shrink-0 items-center gap-2 rounded-control px-2.5 py-1 text-left text-meta outline-none transition-colors duration-150 enabled:hover:bg-hover-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed";
 
-export function LevelColumn({ row, disabled, onLevel, all }: {
+export function LevelColumn({ row, disabled, onLevel, all, showPrice }: {
   /** The model under the pointer, else the one that runs, else the list's first; none: nothing to show. */
   row?: PanelRow;
   disabled: boolean;
   onLevel: (effort: string) => void;
   /** Every level the engine and channel offer (four-dimension picker): the ones this model doesn't take are listed greyed with why. */
   all?: readonly string[];
+  /** Under the levels, the model's reference price or that it is unknown (an Agents panel's; Price.tsx). */
+  showPrice?: boolean;
 }) {
   const model = row?.model;
   const own = model?.efforts ?? [];
@@ -35,42 +39,49 @@ export function LevelColumn({ row, disabled, onLevel, all }: {
   const now = row && model ? shownEffort(row.setup, model) : "";
   const note = model?.effortUnavailable || model?.effortNote;
   return (
-    <div role="group" aria-label={t("ui-modelpanel.effort")} data-panel-levels className="flex w-[156px] shrink-0 flex-col gap-px overflow-y-auto overscroll-contain border-l border-line p-1.5">
-      <div className="flex min-w-0 items-baseline gap-2 px-2.5 pt-1 pb-1.5 text-submeta text-ink-3">
-        <span className="shrink-0">{t("ui-modelpanel.effort")}</span>
-        {/* a provider's Default row: the model it runs, as the default view's Auto line says it */}
-        {model && <span className="ml-auto min-w-0 truncate">{model.runs || model.name}</span>}
+    // the levels' group and, after it, the model's price: they keep their height (*:shrink-0), so a model with more
+    // levels and a price than the column holds scrolls rather than squeezing a level's reason line over the next entry
+    <div data-panel-levels className="flex w-[156px] shrink-0 flex-col overflow-y-auto overscroll-contain border-l border-line p-1.5 *:shrink-0">
+      <div role="group" aria-label={t("ui-modelpanel.effort")} className="flex flex-col gap-px">
+        <div className="flex min-w-0 items-baseline gap-2 px-2.5 pt-1 pb-1.5 text-submeta text-ink-3">
+          <span className="shrink-0">{t("ui-modelpanel.effort")}</span>
+          {/* a provider's Default row: the model it runs, as the default view's Auto line says it */}
+          {model && <span className="ml-auto min-w-0 truncate">{model.runs || model.name}</span>}
+        </div>
+        {model && levels.length > 0 &&
+          levels.map((e) => {
+            const off = !own.includes(e);
+            return (
+            <button
+              key={e}
+              type="button"
+              data-panel-level={e}
+              aria-pressed={e === now}
+              aria-disabled={off || undefined}
+              aria-description={off ? t("ui-modelpanel.axis_effort_not_model") : undefined}
+              disabled={disabled || Boolean(model.effortUnavailable)}
+              onClick={() => !off && onLevel(e)}
+              className={cx(ENTRY, "flex-wrap disabled:opacity-50", off && "cursor-not-allowed text-ink-3 opacity-60")}
+            >
+              <span className="shrink-0">{effortTitle(e)}</span>
+              {off && <span data-panel-axis-reason className="w-full text-submeta leading-[1.35] whitespace-normal text-ink-3">{t("ui-modelpanel.axis_effort_not_model")}</span>}
+              {((e === model.defaultEffort && !model.variants) || e === now) && (
+                <span className="ml-auto flex shrink-0 items-center gap-1.5">
+                  {e === model.defaultEffort && !model.variants && (
+                    <span title={t("ui-modelpanel.recommended")} className="truncate text-submeta text-ink-3">{t("ui-modelpanel.recommended")}</span>
+                  )}
+                  {e === now && <Icon name="check" size={13} stroke={2.5} className="shrink-0 text-ink" />}
+                </span>
+              )}
+            </button>
+            );
+          })}
+        {model && !levels.length && !note && <p className="px-2.5 text-label leading-[1.4] text-ink-3">{t("ui-modelpanel.no_levels")}</p>}
+        {note && <p className="px-2.5 pt-2 text-label leading-[1.4] text-ink-3">{note}</p>}
       </div>
-      {model && levels.length > 0 &&
-        levels.map((e) => {
-          const off = !own.includes(e);
-          return (
-          <button
-            key={e}
-            type="button"
-            data-panel-level={e}
-            aria-pressed={e === now}
-            aria-disabled={off || undefined}
-            aria-description={off ? t("ui-modelpanel.axis_effort_not_model") : undefined}
-            disabled={disabled || Boolean(model.effortUnavailable)}
-            onClick={() => !off && onLevel(e)}
-            className={cx(ENTRY, "flex-wrap disabled:opacity-50", off && "cursor-not-allowed text-ink-3 opacity-60")}
-          >
-            <span className="shrink-0">{effortTitle(e)}</span>
-            {off && <span data-panel-axis-reason className="w-full text-submeta leading-[1.35] whitespace-normal text-ink-3">{t("ui-modelpanel.axis_effort_not_model")}</span>}
-            {((e === model.defaultEffort && !model.variants) || e === now) && (
-              <span className="ml-auto flex shrink-0 items-center gap-1.5">
-                {e === model.defaultEffort && !model.variants && (
-                  <span title={t("ui-modelpanel.recommended")} className="truncate text-submeta text-ink-3">{t("ui-modelpanel.recommended")}</span>
-                )}
-                {e === now && <Icon name="check" size={13} stroke={2.5} className="shrink-0 text-ink" />}
-              </span>
-            )}
-          </button>
-          );
-        })}
-      {model && !levels.length && !note && <p className="px-2.5 text-label leading-[1.4] text-ink-3">{t("ui-modelpanel.no_levels")}</p>}
-      {note && <p className="px-2.5 pt-2 text-label leading-[1.4] text-ink-3">{note}</p>}
+      {/* what the model costs, under its levels and outside their group: the figures per one million tokens, or that
+          the price is unknown */}
+      {showPrice && model && <PriceDetails model={model} className="mt-auto border-t border-line px-2.5 pt-2 pb-1 text-label leading-[1.6]" />}
     </div>
   );
 }

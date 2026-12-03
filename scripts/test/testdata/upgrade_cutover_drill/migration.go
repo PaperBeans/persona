@@ -2,6 +2,7 @@ package upgrade
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,9 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 )
+
+//go:embed cutover_drill_target.sql
+var drillTargetSQL string
 
 // Model the split-table reference tests with the real personad entry points.
 // Only a drill candidate built through the temporary overlay registers these units.
@@ -52,9 +56,10 @@ func drillSplit(ctx context.Context, sql db.MigrationSQL) error {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "drill observed may_commit for %s\n", database)
+	if _, err := sql.Exec(ctx, drillTargetSQL); err != nil {
+		return err
+	}
 	_, err = sql.Exec(ctx, `
-		CREATE TABLE upgrade_drill_headers (id int PRIMARY KEY);
-		CREATE TABLE upgrade_drill_bodies (id int PRIMARY KEY REFERENCES upgrade_drill_headers, body text NOT NULL);
 		INSERT INTO upgrade_drill_headers SELECT id FROM upgrade_drill_entries;
 		INSERT INTO upgrade_drill_bodies SELECT id, body FROM upgrade_drill_entries;
 		DROP TABLE upgrade_drill_entries`)

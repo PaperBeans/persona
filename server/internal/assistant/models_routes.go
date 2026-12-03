@@ -95,6 +95,7 @@ func (s *Service) modelPurpose(ctx context.Context, id string, providers []Model
 		p.Fields = append(p.Fields, "config_dir")
 	}
 	l := s.requestCtxLang(ctx)
+	p.APIWarning = s.bindingAPIWarning(ctx, p.Kind, p.Effective)
 	p.Status = modelUnverified
 	if room := roomNotClaudeStatus(l, p, providers, stored, roomHere); room != "" {
 		p.Status = room // it follows a main chat on Codex, say: no room starts until a Claude Code launcher is picked here

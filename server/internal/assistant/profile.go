@@ -356,6 +356,11 @@ type Settings struct {
 	// branches). nil is off (the default): each round starts from its first turn with only that round's facts and tools
 	// (supervise_round.go).
 	BackgroundSupervisorKeepsContext *bool `json:"background_supervisor_keeps_context,omitempty"`
+	// MainHandoffSkipsBackground: a new main conversation (New main chat, the idle rotation) carries over only the
+	// owner's own recent exchanges, not the background rounds (supervision, other conversations' messages, patrols,
+	// follow-ups, task notices; prompts.BackgroundRounds). false is off (the default): the recent messages are every
+	// round's, as before. The summary is carried over either way.
+	MainHandoffSkipsBackground bool `json:"main_handoff_skips_background,omitempty"`
 	// ChatReplyRelay: after a conversation wrote into a Lark chat as the user, other people's new messages there are
 	// told to it (chat_reply.go). nil is off (the default); on while true, and turning it off drops those still queued.
 	ChatReplyRelay *bool `json:"chat_reply_relay,omitempty"`

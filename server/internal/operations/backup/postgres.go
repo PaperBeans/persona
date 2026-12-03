@@ -200,6 +200,30 @@ func QuiescedExcept(ctx context.Context, target Target, database string, own ...
 	return newPostgresBackend().quiesced(ctx, target, database, false, own)
 }
 
+// CheckControlledSubscriptions checks logical writers while the service is still connected.
+func CheckControlledSubscriptions(ctx context.Context, target Target) error {
+	b := newPostgresBackend()
+	conn, err := b.connect(ctx, target, target.Database)
+	if err != nil {
+		return err
+	}
+	defer closeConn(ctx, conn)
+	var active bool
+	if err := conn.QueryRow(ctx, `SELECT `+activeSubscriptionQuery+`
+		FROM pg_catalog.pg_database d WHERE d.datname = pg_catalog.current_database()`).Scan(&active); err != nil {
+		return targetError(target, "check logical replication", err)
+	}
+	if active {
+		return activeSubscriptionError(target)
+	}
+	return nil
+}
+
+func activeSubscriptionError(target Target) error {
+	return fmt.Errorf("%s database has active PostgreSQL logical replication subscriptions or workers. "+
+		"Pause the subscriptions and wait for their workers to stop before retrying", target.Part)
+}
+
 func (b *postgresBackend) quiesced(ctx context.Context, target Target, database string, missingOK bool, own []int32) error {
 	if database == "" {
 		database = target.Database
@@ -221,8 +245,7 @@ func (b *postgresBackend) quiesced(ctx context.Context, target Target, database 
 		return targetError(target, "check that writes are stopped", err)
 	}
 	if logicalReplication {
-		return fmt.Errorf("%s database has active PostgreSQL logical replication subscriptions or workers. "+
-			"Pause the subscriptions and wait for their workers to stop before retrying", target.Part)
+		return activeSubscriptionError(target)
 	}
 	if sessions != 0 {
 		return fmt.Errorf("%s database still has %d other connection(s); stop the hub and built-in manager before using --writes-quiesced", target.Part, sessions)
@@ -234,15 +257,16 @@ func (b *postgresBackend) quiesced(ctx context.Context, target Target, database 
 	return nil
 }
 
+// Check enabled subscriptions and any workers still running after disable. Scope the cluster-wide catalog to d.oid.
+const activeSubscriptionQuery = `EXISTS (SELECT FROM pg_catalog.pg_subscription s
+	LEFT JOIN pg_catalog.pg_stat_subscription w ON w.subid = s.oid AND w.pid IS NOT NULL
+	WHERE s.subdbid = d.oid AND (s.subenabled OR w.pid IS NOT NULL))`
+
 // pg_stat_activity hides the backend type of other roles' sessions from a role without pg_read_all_stats.
 // Treat such sessions as possible writers. Only client and hidden session counts can exclude the caller's PIDs.
-// Check enabled subscriptions and any workers still running after disable. Scope the cluster-wide catalog to d.oid.
 const quiescedQuery = `SELECT
 	count(*) FILTER (WHERE a.backend_type = 'client backend'),
-	count(*) FILTER (WHERE a.backend_type IS NULL AND a.usesysid IS NOT NULL),
-	EXISTS (SELECT FROM pg_catalog.pg_subscription s
-		LEFT JOIN pg_catalog.pg_stat_subscription w ON w.subid = s.oid AND w.pid IS NOT NULL
-		WHERE s.subdbid = d.oid AND (s.subenabled OR w.pid IS NOT NULL))
+	count(*) FILTER (WHERE a.backend_type IS NULL AND a.usesysid IS NOT NULL), ` + activeSubscriptionQuery + `
 	FROM pg_catalog.pg_database d
 	LEFT JOIN pg_catalog.pg_stat_activity a ON a.datid = d.oid
 		AND a.pid <> pg_catalog.pg_backend_pid() AND a.pid <> ALL (coalesce($1::int4[], '{}'))

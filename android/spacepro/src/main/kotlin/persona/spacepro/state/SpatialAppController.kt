@@ -3,9 +3,12 @@ package persona.spacepro.state
 import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import android.Manifest
+import android.content.pm.PackageManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -58,7 +61,11 @@ import persona.spacepro.hooks.PicoOsHooks
 import persona.spacepro.i18n.SpatialLocale
 import persona.spacepro.pairing.PairingInputParser
 import persona.spacepro.pairing.QrPairingScanActivity
-import persona.spacepro.remote.RfbProtocol
+import persona.spacepro.voice.VoiceEffect
+import persona.spacepro.voice.VoiceOrbEvent
+import persona.spacepro.voice.VoiceOrbReducer
+import persona.spacepro.voice.VoicePermissionActivity
+import persona.spacepro.voice.VoiceRecognizer
 import java.util.UUID
 
 /**
@@ -92,6 +99,38 @@ class SpatialAppController(
     private val subscribedSessions = mutableSetOf<SessionKey>()
     private val activeTerminalSessions = mutableSetOf<SessionKey>()
     private val detachedAgentWindows = mutableSetOf<SessionKey>()
+    /** Grid each terminal panel measured itself at (guarded by [terminalGridsLock]); 88×26 until measured. */
+    private val terminalViewports = mutableMapOf<SessionKey, TerminalSize>()
+    /** Which visible panel of a session sets its terminal size (guarded by [terminalGridsLock]). */
+    private val terminalViewportArbiter = TerminalViewportArbiter()
+    /** The command typed so far on each Demo terminal's prompt line (guarded by [terminalGridsLock]). */
+    private val demoTerminalLines = mutableMapOf<SessionKey, String>()
+    private var voiceRecognizer: VoiceRecognizer? = null
+
+    /** One terminal key request, queued so keystrokes reach the hub in the order they were typed. */
+    private class TerminalKeySend(
+        val transport: HubTerminalTransport,
+        val hubScope: HubScope?,
+        val sessionKey: SessionKey,
+        val keys: List<String>,
+        val text: String,
+    )
+    private val terminalKeyQueue = Channel<TerminalKeySend>(Channel.UNLIMITED)
+
+    init {
+        scope.launch { drainTerminalKeys() }
+    }
+
+    private suspend fun drainTerminalKeys() {
+        for (send in terminalKeyQueue) {
+            val failed = runCatching { send.transport.keys(send.sessionKey, send.keys, send.text) }.exceptionOrNull()
+            if (failed is CancellationException) throw failed
+            if (failed != null && activeHubScope === send.hubScope) {
+                _state.update { it.copy(bannerNotice = failed.message ?: failed.javaClass.simpleName) }
+            }
+        }
+    }
+
     private val retryOpIds = mutableMapOf<SessionKey, Pair<String, String>>()
 
     fun bootstrap(context: Context) {
@@ -289,8 +328,7 @@ class SpatialAppController(
         val isDemo = _state.value.workspaceMode == WorkspaceMode.Demo
         val existing = _state.value.remoteScreenTargets[machine.id]
         val liveUrl = activeLiveConnection?.route?.value?.endpoint?.url ?: activeHubUrl
-        val isSystemTrusted = activeFingerprint == null ||
-            (liveUrl?.let(RfbProtocol::originKey)?.let { it in activeSystemOrigins } == true)
+        val isSystemTrusted = RemoteScreenTargets.systemTrusted(activeFingerprint, liveUrl, activeSystemOrigins)
         val target = RemoteScreenTarget(
             machineId = machine.id,
             machineName = machine.displayName,
@@ -312,7 +350,7 @@ class SpatialAppController(
 
     fun toggleRemoteScreenViewOnly(machineId: String? = null) {
         _state.update { current ->
-            val target = machineId?.let { current.remoteScreenTargets[it] }
+            val target = machineId?.let(current::remoteScreenTargetFor)
                 ?: current.remoteScreenTarget
                 ?: return@update current
             val updated = target.copy(viewOnly = !target.viewOnly)
@@ -320,14 +358,79 @@ class SpatialAppController(
         }
     }
 
-    fun toggleVoiceListening() {
-        _state.update { it.copy(voiceListening = !it.voiceListening) }
+    /** The orb's Listen / Stop button: starts or stops the headset's speech recognizer (#21529). */
+    fun toggleVoiceListening(context: Context) {
+        onVoiceEvent(context.applicationContext, VoiceOrbEvent.Tapped)
     }
 
-    fun dispatchVoicePrompt(prompt: String) {
-        val target = _state.value.activeAssistantSession?.key ?: return
-        _state.update { it.copy(voiceListening = false, primaryDestination = PrimaryDestination.Assistant) }
+    /** The microphone prompt's answer from [VoicePermissionActivity]. */
+    fun onVoicePermissionResult(context: Context, granted: Boolean) {
+        if (granted) {
+            if (_state.value.voiceOrb.isListening) startVoiceRecognizer(context.applicationContext)
+        } else {
+            onVoiceEvent(context.applicationContext, VoiceOrbEvent.PermissionDenied)
+        }
+    }
+
+    internal fun onVoiceEvent(context: Context, event: VoiceOrbEvent) {
+        val languageTag = VoiceOrbReducer.recognizerLanguageTag(_state.value.selectedLanguageTag, systemLanguageTag(context))
+        var effect: VoiceEffect? = null
+        _state.update { current ->
+            val (next, sideEffect) = VoiceOrbReducer.reduce(current.voiceOrb, event, languageTag)
+            effect = sideEffect
+            current.copy(voiceOrb = next)
+        }
+        when (val e = effect) {
+            is VoiceEffect.StartRecognizer -> {
+                if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    startVoiceRecognizer(context)
+                } else {
+                    VoicePermissionActivity.launch(context)
+                }
+            }
+            VoiceEffect.StopRecognizer -> runOnMain { voiceRecognizer?.stop() }
+            is VoiceEffect.SendPrompt -> {
+                val sent = dispatchVoicePrompt(e.text)
+                onVoiceEvent(context, if (sent) VoiceOrbEvent.Dispatched else VoiceOrbEvent.NotConnected)
+            }
+            null -> Unit
+        }
+    }
+
+    private fun startVoiceRecognizer(context: Context) {
+        val languageTag = VoiceOrbReducer.recognizerLanguageTag(_state.value.selectedLanguageTag, systemLanguageTag(context))
+        runOnMain {
+            val recognizer = voiceRecognizer ?: VoiceRecognizer(context) { event -> onVoiceEvent(context, event) }
+            voiceRecognizer = recognizer
+            recognizer.start(languageTag)
+        }
+    }
+
+    private fun systemLanguageTag(context: Context): String? =
+        context.resources.configuration.locales.takeIf { !it.isEmpty }?.get(0)?.toLanguageTag()
+
+    private fun runOnMain(block: () -> Unit) {
+        scope.launch(Dispatchers.Main.immediate) { block() }
+    }
+
+    /** A quick prompt tapped on the orb: stops any listening first so the transcript is not sent as a second message. */
+    fun dispatchQuickVoicePrompt(context: Context, prompt: String) {
+        onVoiceEvent(context.applicationContext, VoiceOrbEvent.Cancelled)
+        if (!dispatchVoicePrompt(prompt)) onVoiceEvent(context.applicationContext, VoiceOrbEvent.NotConnected)
+    }
+
+    /** Closing the orb's window ends listening; nothing heard afterwards is sent. */
+    fun cancelVoice(context: Context) {
+        onVoiceEvent(context.applicationContext, VoiceOrbEvent.Cancelled)
+    }
+
+    /** Sends [prompt] to the Assistant; false when there is no Assistant conversation to send it to yet. */
+    fun dispatchVoicePrompt(prompt: String): Boolean {
+        val target = _state.value.activeAssistantSession?.key ?: return false
+        if (activeMessageTransport == null) return false
+        _state.update { it.copy(primaryDestination = PrimaryDestination.Assistant) }
         sendMessage(target, prompt)
+        return true
     }
 
     fun enterDemo(context: Context) {
@@ -374,6 +477,7 @@ class SpatialAppController(
                     selectedAgentSessionKey = initialAgent?.key,
                     pendingInteractions = interactions,
                     remoteScreenTargets = initialScreen?.let { mapOf(it.machineId to it) }.orEmpty(),
+                    remoteScreenCredentials = RemoteScreenTargets.demoCredentials,
                     activeRemoteScreenMachineId = initialScreen?.machineId,
                 )
             }
@@ -672,32 +776,71 @@ class SpatialAppController(
 
     fun sendTerminalKeys(sessionKey: SessionKey, keys: List<String>, text: String = "") {
         val liveTerminal = activeTerminalTransport
-        val hubScope = activeHubScope
-        val activeScope = hubCoroutineScope ?: scope
         if (liveTerminal != null) {
-            activeScope.launch {
-                val failed = runCatching { liveTerminal.keys(sessionKey, keys, text) }.exceptionOrNull()
-                if (failed != null && activeHubScope === hubScope) {
-                    _state.update { it.copy(bannerNotice = failed.message ?: failed.javaClass.simpleName) }
-                }
+            // A hardware keyboard sends one request per key: queue them so they cannot overtake each other (#21529).
+            terminalKeyQueue.trySend(TerminalKeySend(liveTerminal, activeHubScope, sessionKey, keys, text))
+            return
+        }
+        // Demo Mode: typed text joins the current prompt line and Enter submits it (herdr/orca key names).
+        val snapshot = synchronized(terminalGridsLock) {
+            val input = DemoTerminalInput.apply(demoTerminalLines[sessionKey].orEmpty(), keys, text)
+            demoTerminalLines[sessionKey] = input.line
+            if (input.bytes.isEmpty()) return
+            val grid = terminalGrids.getOrPut(sessionKey) { createDemoTerminalGrid(sessionKey) }
+            val size = terminalSizeForLocked(sessionKey)
+            grid.apply(full = false, cols = size.cols, rows = size.rows, bytes = input.bytes.toByteArray(), keep = true)
+            buildTerminalSnapshotLocked(grid, isLive = false)
+        }
+        publishTerminalSnapshot(sessionKey, snapshot)
+    }
+
+    /**
+     * The terminal panel measured itself at [size]: remember it for later subscribes and, when it differs from the
+     * grid the panel was drawn at, ask the hub to resize the terminal (`terminal_input` with `control`, #21529).
+     * Demo terminals redraw their sample at the new width.
+     */
+    fun setTerminalViewport(sessionKey: SessionKey, role: TerminalPanelRole, size: TerminalSize) {
+        val outcome = synchronized(terminalGridsLock) {
+            terminalViewportArbiter.report(sessionKey, role, size)
+        }
+        // Only the driving panel sizes the terminal: a second panel of another size would fight it (#21529 review).
+        if (!outcome.isDriver) return
+        applyTerminalViewport(sessionKey, outcome.effective ?: return, outcome.changed)
+    }
+
+    /** A terminal panel left the screen; the session's next panel, if any, takes over the size. */
+    fun releaseTerminalViewport(sessionKey: SessionKey, role: TerminalPanelRole) {
+        val outcome = synchronized(terminalGridsLock) { terminalViewportArbiter.release(sessionKey, role) }
+        if (outcome.changed) applyTerminalViewport(sessionKey, outcome.effective ?: return, arbiterChanged = true)
+    }
+
+    private fun applyTerminalViewport(sessionKey: SessionKey, size: TerminalSize, arbiterChanged: Boolean) {
+        val changed = synchronized(terminalGridsLock) {
+            val previous = terminalViewports.put(sessionKey, size)
+            arbiterChanged || previous != size
+        }
+        val current = _state.value.terminalSnapshots[sessionKey]
+        if (!changed && !TerminalGeometry.shouldResize(current, size)) return
+        val liveTerminal = activeTerminalTransport
+        if (liveTerminal != null) {
+            val active = synchronized(terminalGridsLock) { sessionKey in activeTerminalSessions }
+            if (active && TerminalGeometry.shouldResize(current, size)) {
+                liveTerminal.input(sessionKey, "", size)
             }
             return
         }
-        // Interactive local VT grid update in Demo Mode using herdr/orca canonical lowercase key names.
-        val rendered = buildString {
-            if (text.isNotEmpty()) append("\r\n$ ").append(text)
-            if ("enter" in keys || text.endsWith("\n")) append("\r\n[demo] command queued on workstation\r\n$ ")
-            if ("ctrl+c" in keys) append("^C\r\n$ ")
+        if (current == null || !TerminalGeometry.shouldResize(current, size)) return
+        val snapshot = synchronized(terminalGridsLock) {
+            val grid = createDemoTerminalGrid(sessionKey, size)
+            terminalGrids[sessionKey] = grid
+            demoTerminalLines.remove(sessionKey)
+            buildTerminalSnapshotLocked(grid, isLive = false)
         }
-        if (rendered.isNotEmpty()) {
-            val snapshot = synchronized(terminalGridsLock) {
-                val grid = terminalGrids.getOrPut(sessionKey) { createDemoTerminalGrid(sessionKey) }
-                grid.apply(full = false, cols = 88, rows = 26, bytes = rendered.toByteArray(), keep = true)
-                buildTerminalSnapshotLocked(grid, isLive = false)
-            }
-            publishTerminalSnapshot(sessionKey, snapshot)
-        }
+        publishTerminalSnapshot(sessionKey, snapshot)
     }
+
+    private fun terminalSizeForLocked(sessionKey: SessionKey): TerminalSize =
+        terminalViewports[sessionKey] ?: TerminalGeometry.defaultSize
 
     fun handleIncomingCommand(context: Context, command: PicoOsHooks.ResolvedIntentCommand) {
         when (command) {
@@ -724,7 +867,12 @@ class SpatialAppController(
                     _state.value.machines.firstOrNull { it.online }
                         ?: _state.value.machines.firstOrNull()
                 }
-                if (machine != null) openRemoteScreenWindow(context, machine)
+                when {
+                    machine != null -> openRemoteScreenWindow(context, machine)
+                    // Cold start: the hub reconnect has not delivered machines yet. Open the window bound to the
+                    // requested machine; it hydrates its target once that machine appears (#21529).
+                    requestedId != null -> PicoOsHooks.openDetachedRemoteScreenWindow(context, requestedId)
+                }
             }
         }
     }
@@ -821,10 +969,11 @@ class SpatialAppController(
                     if (activeHubScope !== hubScope || !stillActive) return@onSuccess
                     val snapshot = synchronized(terminalGridsLock) {
                         val grid = terminalGrids.getOrPut(sessionKey) { ScrollbackGrid() }
+                        val size = terminalSizeForLocked(sessionKey)
                         grid.apply(
                             full = true,
-                            cols = 88,
-                            rows = 26,
+                            cols = size.cols,
+                            rows = size.rows,
                             bytes = screen.text.toByteArray(),
                             keep = false,
                         )
@@ -838,7 +987,7 @@ class SpatialAppController(
                     key = sessionKey,
                     epoch = null,
                     after = 0,
-                    size = TerminalSize(cols = 88, rows = 26),
+                    size = synchronized(terminalGridsLock) { terminalSizeForLocked(sessionKey) },
                     takeover = false,
                 )
                 if (!subscribed && sessionKey !in _state.value.terminalSnapshots) {
@@ -858,7 +1007,10 @@ class SpatialAppController(
         publishTerminalSnapshot(sessionKey, snapshot)
     }
 
-    private fun createDemoTerminalGrid(sessionKey: SessionKey): ScrollbackGrid {
+    private fun createDemoTerminalGrid(
+        sessionKey: SessionKey,
+        size: TerminalSize = terminalSizeForLocked(sessionKey),
+    ): ScrollbackGrid {
         val session = _state.value.sessions.firstOrNull { it.key == sessionKey }
         val title = session?.displayTitle ?: sessionKey.sessionId
         val machine = _state.value.machines.firstOrNull { it.id == sessionKey.machineId }?.displayName
@@ -874,7 +1026,13 @@ class SpatialAppController(
             append("$ ")
         }
         return ScrollbackGrid().apply {
-            apply(full = true, cols = 88, rows = 26, bytes = sample.toByteArray(), keep = false)
+            apply(
+                full = true,
+                cols = size.cols,
+                rows = size.rows,
+                bytes = sample.toByteArray(),
+                keep = false,
+            )
         }
     }
 
@@ -898,8 +1056,8 @@ class SpatialAppController(
         val bytes = event.frameBytes ?: return
         val snapshot = synchronized(terminalGridsLock) {
             val grid = terminalGrids.getOrPut(key) { ScrollbackGrid() }
-            val cols = (if (event.cols > 0) event.cols else grid.cols.coerceAtLeast(88)).coerceIn(1, MAX_TERMINAL_DIM)
-            val rows = (if (event.rows > 0) event.rows else grid.rows.coerceAtLeast(26)).coerceIn(1, MAX_TERMINAL_DIM)
+            val cols = (if (event.cols > 0) event.cols else (grid.cols.takeIf { it > 0 } ?: terminalSizeForLocked(key).cols)).coerceIn(1, MAX_TERMINAL_DIM)
+            val rows = (if (event.rows > 0) event.rows else (grid.rows.takeIf { it > 0 } ?: terminalSizeForLocked(key).rows)).coerceIn(1, MAX_TERMINAL_DIM)
             grid.apply(
                 full = event.full,
                 cols = cols,
@@ -990,6 +1148,7 @@ class SpatialAppController(
                 workspaceMode = WorkspaceMode.Live(address, hubId, ConnectionState.Connecting),
                 primaryDestination = current.primaryDestination,
                 selectedLanguageTag = current.selectedLanguageTag,
+                remoteScreenCredentials = RemoteScreenTargets.credentialsFor(address, token, fingerprint, systemOrigins),
             )
         }
 
@@ -1059,7 +1218,7 @@ class SpatialAppController(
                     key = key,
                     epoch = null,
                     after = 0,
-                    size = TerminalSize(cols = 88, rows = 26),
+                    size = synchronized(terminalGridsLock) { terminalSizeForLocked(key) },
                     takeover = false,
                 )
             }
@@ -1101,6 +1260,8 @@ class SpatialAppController(
     }
 
     private fun teardownActiveHub(cancelPairing: Boolean = true) {
+        // The workspace is replaced: release the microphone; the rebuilt state starts with an idle orb.
+        runOnMain { voiceRecognizer?.stop() }
         if (cancelPairing) {
             pairingJob?.cancel()
             pairingJob = null
@@ -1128,6 +1289,7 @@ class SpatialAppController(
         activeSystemOrigins = emptySet()
         synchronized(terminalGridsLock) {
             terminalGrids.clear()
+            demoTerminalLines.clear()
             subscribedSessions.clear()
             activeTerminalSessions.clear()
             retryOpIds.clear()

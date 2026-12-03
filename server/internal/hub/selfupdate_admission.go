@@ -114,6 +114,27 @@ func admitEdgeSwitch(ctx context.Context, dir string, m hubedge.Msg) error {
 	return nil
 }
 
+// claimEdgeRollback reads the verdict before the Edge can stop a candidate. A claim on the matching attempt
+// excludes a concurrent may_commit transition between this check and the signal to the process.
+func claimEdgeRollback(dir string, build int64, controlled bool) error {
+	store := installState(dir)
+	status, err := store.Inspect()
+	if err != nil || status.BlocksRollback() {
+		return errors.Join(installupgrade.ErrInstallState, err)
+	}
+	if status.Phase() == installupgrade.NoAttempt() && !controlled {
+		return nil
+	}
+	if !status.Intent().IsCutoverBuild(build) {
+		return installupgrade.ErrInstallState
+	}
+	verdict, err := store.ClaimRollback(status.AttemptID())
+	if err != nil || verdict != installupgrade.PreviousProgramRollback() {
+		return errors.Join(installupgrade.ErrInstallState, err)
+	}
+	return nil
+}
+
 // AdmitDirectSwitch also protects an operator using a new CLI against an Edge started by an older build.
 func AdmitDirectSwitch(ctx context.Context, binary string) error {
 	return admitDirectSwitch(ctx, filepath.Dir(update.Dir()), binary)

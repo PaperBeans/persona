@@ -111,7 +111,7 @@ func heldShownOf(op db.HeldOperation) db.HeldOperation {
 	}
 	_ = json.Unmarshal(op.Call, &c)
 	if c.Caller != nil && c.Caller.CredentialID != "" {
-		op.CredentialID = c.Caller.CredentialID
+		op.CredentialID = string(c.Caller.CredentialID)
 	} else if c.Principal != nil {
 		op.CredentialID = c.Principal.ID
 	}
@@ -663,7 +663,7 @@ func heldSend(machine, sid, id, text string) devicewire.NodeCall {
 	params, _ := json.Marshal(map[string]any{"session_id": sid, "client_msg_id": id, "text": text})
 	return devicewire.NodeCall{MachineID: machine, Method: "session.send", Params: params, TimeoutMS: 2000, Request: "r-" + id,
 		Caller:     &devicewire.Caller{Kind: "device", CredentialID: "phone"},
-		Submission: &devicewire.Submission{ID: "sub-" + id, Kind: "human_input", OriginalText: text},
+		Submission: &devicewire.Submission{ID: devicewire.SubmissionID("sub-" + id), Kind: devicewire.SubmissionKindHumanInput, OriginalText: text},
 		Authority:  &devicewire.ShareAuthority{Issuer: "hub", Machine: machine, Generation: "g1"},
 		Hold:       &devicewire.Hold{Lang: "en"}}
 }
@@ -823,7 +823,7 @@ func TestHeldMessagesFromSignedOutDeviceAreDeleteOnly(t *testing.T) {
 
 			for _, id := range []string{"signed-out", "other-device"} {
 				p := heldSend("mac", "s1", id, id)
-				p.Caller.CredentialID = id
+				p.Caller.CredentialID = devicewire.CredentialID(id)
 				out, err := d.Call(ctx, p)
 				if row := heldAnswerOf(t, out, err); row.State != proto.UndeliveredWaiting {
 					t.Fatalf("initial row: %+v", row)

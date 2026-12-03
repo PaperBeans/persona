@@ -234,11 +234,18 @@ func (s *Service) populateTodoReadiness(ctx context.Context, list []listedTodo, 
 	type candidateRead struct {
 		index     int
 		task      *PlanTask
+		planID    string
+		needsPlan bool
 		readiness todoReadiness
 		err       error
 	}
 	var ids []string
-	plans := make(map[string]planRead)
+	cachedPlans := make(map[string]planRead)
+	for i := range list {
+		if list[i].cachedPlanKnown {
+			cachedPlans[list[i].PlanID] = planRead{plan: list[i].cachedPlan}
+		}
+	}
 	var queued map[string]*PlanTask
 	var queuedErr error
 	loadedQueued := false
@@ -263,23 +270,7 @@ func (s *Service) populateTodoReadiness(ctx context.Context, list []listedTodo, 
 				candidate.task, candidate.err = queued[row.ID], queuedErr
 			}
 			if v2 && candidate.task == nil && candidate.err == nil && row.PlanID != "" {
-				r, cached := plans[row.PlanID]
-				if !cached {
-					r.plan, r.err = s.loadPlan(ctx, row.PlanID)
-					plans[row.PlanID] = r
-				}
-				switch {
-				case r.err != nil && !errors.Is(r.err, errPlanNotFound):
-					candidate.err = r.err
-				case r.plan != nil && r.plan.State == planStarted:
-					for index := range r.plan.Tasks {
-						task := &r.plan.Tasks[index]
-						if task.TodoID == row.ID {
-							candidate.task = task
-							break
-						}
-					}
-				}
+				candidate.needsPlan, candidate.planID = true, row.PlanID
 			}
 		}
 		task := candidate.task
@@ -291,6 +282,49 @@ func (s *Service) populateTodoReadiness(ctx context.Context, list []listedTodo, 
 	}
 	if len(ids) == 0 {
 		return nil
+	}
+	knownPlans := make(map[string]bool, len(cachedPlans))
+	for id := range cachedPlans {
+		knownPlans[id] = true
+	}
+	var missingPlanIDs []string
+	for _, candidate := range candidates {
+		if candidate.needsPlan && !knownPlans[candidate.planID] {
+			knownPlans[candidate.planID] = true
+			missingPlanIDs = append(missingPlanIDs, candidate.planID)
+		}
+	}
+	batchPlans, planErr := s.taskPlanMap(ctx, missingPlanIDs)
+	if planErr != nil {
+		for i := range candidates {
+			if candidates[i].needsPlan {
+				candidates[i].err = errors.Join(candidates[i].err, planErr)
+			}
+		}
+	} else {
+		for id, plan := range batchPlans {
+			cachedPlans[id] = planRead{plan: plan}
+		}
+	}
+	for i := range candidates {
+		candidate := &candidates[i]
+		if !candidate.needsPlan || candidate.err != nil {
+			continue
+		}
+		r := cachedPlans[candidate.planID]
+		switch {
+		case r.err != nil && !errors.Is(r.err, errPlanNotFound):
+			candidate.err = r.err
+		case r.plan != nil && r.plan.State == planStarted:
+			row := &list[candidate.index]
+			for index := range r.plan.Tasks {
+				task := &r.plan.Tasks[index]
+				if task.TodoID == row.ID {
+					candidate.task = task
+					break
+				}
+			}
+		}
 	}
 	var rows []db.TodoBlockerRow
 	var readErr error
@@ -832,6 +866,10 @@ func projectionFacts(t listedTodo, sessions map[[2]string]proto.Session, loc *ti
 			FollowedUpAt: v.FollowedUpAt, UpdatedAt: v.UpdatedAt}
 		if p := v.Parked; p != nil {
 			parked := &projection.Parked{WatchStopped: p.WatchStopped, Reason: p.Reason, Until: p.Until, WaitingOn: p.WaitingOn}
+			if receipt := v.parking(); receipt != nil && receipt.Handoff == nil && !receipt.DueAt.IsZero() && receipt.DueResends >= maxParkedDueResends {
+				parked.FollowUpAt = laterTime(receipt.DueAt, receipt.Until).Add(parkedDueResendAfter)
+			}
+
 			if p.Evidence != nil {
 				ev := &projection.ParkEvidence{
 					Kind:          p.Evidence.Kind,

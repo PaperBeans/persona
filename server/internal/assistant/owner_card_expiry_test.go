@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // Owner-only timed cards (secret_run, secret_handoff, and any card carrying secret fields) stay
@@ -103,7 +104,7 @@ func TestOwnerOnlyCardStaysPendingUntilSeenThenExpires(t *testing.T) {
 					t.Fatalf("POST /seen = %d %s", rec.Code, rec.Body)
 				}
 			case "event":
-				raw, _ := json.Marshal(assistantwire.FleetInteractionSeen{InteractionID: tc.ix.ID})
+				raw, _ := json.Marshal(assistantwire.FleetInteractionSeen{InteractionID: wireids.InteractionID(tc.ix.ID)})
 				if !ft.s.FleetEvent(context.Background(), assistantwire.EventInteractionSeen, raw) {
 					t.Fatal("FleetEvent(EventInteractionSeen) not handled")
 				}

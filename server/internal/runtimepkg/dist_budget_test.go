@@ -170,7 +170,12 @@ func TestDistBudget(t *testing.T) {
 	// Antigravity subagent receipt tracking, report activity and stalled-worker recovery bring the total to 371,600 B (#21208).
 	// Targeted native quota refresh and readback status (#19387) add 203 B over main.
 	// Reusing active transcript snapshots and their projections under the parsed-history limit adds 1,357 B (#21350).
-	const budget = 373_160
+	// Starting from #21361's measured 373,160 B, reusing cold Companion history (#21438) adds 4,545 B (377,705 B).
+	// Pausing interactive OAuth recovery after an outage (#21469) adds 531 B (378,236 B).
+	// Settling late responses and unresolved retries (#21486) adds 53 B (378,289 B).
+	// Isolating remote agents in their own Companion instance (#21503) adds 3,482 B in Antigravity and 89 B
+	// in runtime-sdk (3,571 B total), bringing the generated packages to 381,860 B.
+	const budget = 381_860
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -246,6 +247,7 @@ type historyParams struct {
 	Limit              int      `json:"limit"`
 	Turns              int      `json:"turns"`
 	LazyImages         bool     `json:"lazy_images"`
+	SkipBackground     bool     `json:"skip_background"` // assistant.handoff: leave the background rounds out of the recent messages (prompts.BackgroundRounds)
 	FoldWork           bool     `json:"fold_work"`
 	Strict             bool     `json:"strict_read"`
 	UserInputs         bool     `json:"user_inputs"`
@@ -337,7 +339,7 @@ func (s *Service) historyCall(ctx context.Context, machine, method string, raw j
 				fresh = c.Rev > 0 && c.Rev == h.Revision && !s.historyDirty(searchKey{machine, p.SessionID})
 			}
 			if fresh {
-				if out, ok := s.historyHandoff(ctx, st, h, false); ok {
+				if out, ok := s.historyHandoff(ctx, st, h, false, p.SkipBackground); ok {
 					return out, true, nil
 				}
 			}
@@ -348,7 +350,7 @@ func (s *Service) historyCall(ctx context.Context, machine, method string, raw j
 			if ctx.Err() != nil {
 				return nil, true, ctx.Err()
 			}
-			if out, ok := s.historyHandoff(ctx, st, h, true); ok {
+			if out, ok := s.historyHandoff(ctx, st, h, true, p.SkipBackground); ok {
 				if !fresh || s.historyMachineOffline(ctx, machine) {
 					var handoff mainHandoff
 					if json.Unmarshal(out, &handoff) == nil {
@@ -902,7 +904,9 @@ func (s *Service) historyRemember(ctx context.Context, st conversationHistorySto
 		Revision: revision, FromSeq: from, ThroughSeq: through, Tail: tail, Items: items})
 }
 
-func (s *Service) historyHandoff(ctx context.Context, st conversationHistoryStore, h *db.ConversationHistory, allowPartial bool) (json.RawMessage, bool) {
+// historyHandoff is assistant.handoff read from durable history; skipBackground leaves the background rounds out of
+// the recent messages (prompts.BackgroundRounds, assistant.main_handoff_skips_background).
+func (s *Service) historyHandoff(ctx context.Context, st conversationHistoryStore, h *db.ConversationHistory, allowPartial, skipBackground bool) (json.RawMessage, bool) {
 	if h.TailSeq == nil {
 		return nil, false
 	}
@@ -924,13 +928,18 @@ func (s *Service) historyHandoff(ctx context.Context, st conversationHistoryStor
 			afterCompact = max(afterCompact, row.Item.Seq)
 		}
 	}
+	var rounds prompts.BackgroundRounds
 	for _, row := range rows {
 		it := row.Item
+		background := rounds.In(it)
 		if !row.Complete {
 			result.Partial = true
 			if !allowPartial {
 				return nil, false
 			}
+		}
+		if skipBackground && background {
+			continue
 		}
 		if !row.Complete || it.Seq <= afterCompact || it.Kind != proto.KindText || (it.Role != "user" && it.Role != "assistant") {
 			continue

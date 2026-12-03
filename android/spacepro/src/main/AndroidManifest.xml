@@ -54,7 +54,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- Deep links for pairing (persona://pair?url=...&token=...) and PICO OS 6 / pico-cli handoff. -->
+            <!-- Deep links for pairing (persona://pair?url=...&token=...) and PICO OS 6 / adb handoff. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -62,7 +62,7 @@
                 <data android:scheme="persona" />
             </intent-filter>
 
-            <!-- Safe PICO OS 6 App Function / pico-cli entry actions. -->
+            <!-- Safe PICO OS 6 entry actions (system intents, adb `am start`). -->
             <intent-filter>
                 <action android:name="persona.spacepro.ACTION_OPEN_ASSISTANT" />
                 <action android:name="persona.spacepro.ACTION_OPEN_AGENTS" />
@@ -104,5 +104,13 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|density|uiMode|locale|layoutDirection"
             android:exported="false"
             android:theme="@style/Theme.AppCompat.NoActionBar" />
+
+        <!-- Asks for the microphone for the voice orb, then closes (#21529). -->
+        <activity
+            android:name=".voice.VoicePermissionActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|density|uiMode|locale|layoutDirection"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     </application>
 </manifest>

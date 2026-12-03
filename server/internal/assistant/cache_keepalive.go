@@ -9,7 +9,7 @@ import (
 )
 
 func cacheKeepaliveOf(v Settings) assistantwire.CacheKeepalive {
-	p := assistantwire.CacheKeepalive{Enabled: v.CacheKeepalive == nil || *v.CacheKeepalive, IntervalMinutes: 55, MaxRequests: 24}
+	p := assistantwire.CacheKeepalive{Enabled: v.CacheKeepalive != nil && *v.CacheKeepalive, IntervalMinutes: 55, MaxRequests: 24}
 	if v.CacheKeepaliveMinutes != nil {
 		p.IntervalMinutes = *v.CacheKeepaliveMinutes
 	}

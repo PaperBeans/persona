@@ -153,6 +153,38 @@ describe("modelFirstView", () => {
     expect(searched.rows.map((r) => r.model.id)).toEqual(["claude-haiku-4-5"]);
   });
 
+  it("groups across providers by the user's own rules first", () => {
+    const gateway: PanelProvider = {
+      id: "gateway",
+      name: "Gateway",
+      engine: "claude",
+      models: [
+        { id: "compat/deepseek-v4.1-flash", name: "compat/deepseek-v4.1-flash", efforts: [] },
+        { id: "ds41-flash-x", name: "ds41-flash-x", efforts: [] },
+      ],
+    };
+    const view = (groupRules?: { match: string; group: string }[]) =>
+      modelFirstView({
+        providers: [claude, gateway],
+        state: { current: null, recommended: [] },
+        query: "",
+        favorites: [],
+        recent: [],
+        overrides: {},
+        openFamilies: new Set(),
+        groupRules,
+      }).blocks.map((b) => `${b.family?.label ?? (b.other ? "Other" : "-")}: ${b.rows.map((r) => r.model.id).join(", ")}`);
+    expect(view()).toEqual([
+      "Claude: claude-opus-4-6, claude-sonnet-4-6, claude-haiku-4-5",
+      "DeepSeek: compat/deepseek-v4.1-flash",
+      "Other: ds41-flash-x",
+    ]);
+    expect(view([{ match: "ds41*", group: "DeepSeek" }])).toEqual([
+      "Claude: claude-opus-4-6, claude-sonnet-4-6, claude-haiku-4-5",
+      "DeepSeek: compat/deepseek-v4.1-flash, ds41-flash-x",
+    ]);
+  });
+
   it("preserves single-series headers and unfolds older versions when requested", () => {
     const soloCodex: PanelProvider = {
       id: "codex",

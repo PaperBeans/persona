@@ -123,6 +123,13 @@ the largest message it legitimately carries (Hub events 64 MiB, port relays 1 Mi
 against that, and feed each TLS read into the buffer in pieces: one read can hold the tail of one frame and several
 whole ones. Keep the failure reason on the state callback so tests can tell a size limit from a broken socket.
 
+## The core's counts are not the chips' counts
+
+The shared core's `counts` keep a muted unread or working row in the total, matching the iOS shadow comparison
+(`sort/mod.rs` `counts`). The Unread and Working filters themselves leave muted rows out, as iOS's `filterCounts` does.
+Showing the core's number on a chip then promises rows its filter never lists, and Mark all as read cannot empty it.
+Read the core's `filter_counts` for these chips. The core already applies the active search, machine and mute predicates in the same projection. Test each chip against the rows its filter shows.
+
 ## Keep the reader's row yourself in a Repeat list
 
 `List.maintainVisibleContentPosition(true)` did not hold the visible content when rows were inserted above it through

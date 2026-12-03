@@ -45,6 +45,8 @@ export interface CoreAgentListGroup {
   presentation?: string;
   titleKey?: string;
   subtitle?: string;
+  // An app supplied the position of this project (for example a Codex sidebar pin/order).
+  fixedProjectOrder?: boolean;
   firstProject?: boolean;
   lastProject?: boolean;
   capped?: boolean;

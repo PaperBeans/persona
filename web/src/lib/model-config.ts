@@ -78,6 +78,7 @@ export interface ResolvedPermission {
 }
 
 export interface ModelPurpose {
+  api_warning?: string;
   id: string;
   name: string;
   /** What the purpose is for, one sentence in the request's language (#5086, #5806); none from an older hub, and

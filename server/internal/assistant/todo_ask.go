@@ -56,6 +56,8 @@ type listedTodo struct {
 	stateSection           string
 	taskSummary            *assistantwire.TaskSummary
 	blockerReadFailed      bool
+	cachedPlan             *TaskPlan
+	cachedPlanKnown        bool
 	PrimaryWait            *assistantwire.TodoPrimaryWait `json:"primary_wait,omitempty"`
 	readinessWaits         []assistantwire.TodoWait
 	PrerequisiteBlockers   []string                          `json:"prerequisite_blockers,omitzero"`

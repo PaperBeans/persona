@@ -119,11 +119,21 @@
     <string name="spacepro_settings_replace_hub_title">确认使用新收到的配对链接替换当前已连接的 hub？</string>
     <string name="spacepro_settings_replace_hub_confirm">替换 hub</string>
     <string name="spacepro_settings_replace_hub_cancel">保留当前连接</string>
-    <string name="spacepro_settings_hooks_desc">面向 PICO OS 6 App Functions、系统扫码中心与 pico-cli 的安全只读与导航联动钩子。</string>
+    <string name="spacepro_settings_hooks_desc">面向 PICO OS 6 系统 Intent、系统扫码与空间窗口路由的安全只读与导航联动钩子。</string>
     <string name="spacepro_settings_hooks_launch_qr">打开 PICO 系统扫码入口</string>
     <string name="spacepro_settings_hooks_voice_orb">打开空间语音小球窗体</string>
     <string name="spacepro_settings_hooks_recenter">视角回正驾驶舱</string>
-    <string name="spacepro_settings_hooks_contract_title">已声明的 App Functions</string>
+    <string name="spacepro_settings_hooks_contract_title">入口功能（Intent 动作）</string>
     <string name="spacepro_settings_about_version">版本 %1$s · PICO Spatial Compose 6.3.4</string>
     <string name="spacepro_settings_about_desc">专为 PICO Space Pro（PICO OS 6 / Android 16）打造的 Persona 自托管个人 SuperAgent 原生空间客户端。</string>
+    <string name="spacepro_detached_window_unbound">该窗口已与 Agent 断开，请从「Agents」重新打开。</string>
+    <string name="spacepro_remote_screen_waiting_machine">正在等待这台电脑在 hub 上线…</string>
+    <string name="spacepro_terminal_size_hint">%1$d × %2$d · 点击输出区域即可用外接键盘输入</string>
+    <string name="spacepro_terminal_keyboard_hint">用键盘输入</string>
+    <string name="spacepro_voice_orb_partial_hint">正在聆听…请说话</string>
+    <string name="spacepro_voice_orb_unavailable">这台头显不支持语音识别，请改用快捷指令。</string>
+    <string name="spacepro_voice_orb_permission_denied">需要麦克风权限才能与 Persona 对话。</string>
+    <string name="spacepro_voice_orb_error">没有听清，请再试一次。</string>
+    <string name="spacepro_voice_orb_not_connected">请先连接到你的 hub，然后再试一次。</string>
+    <string name="spacepro_remote_screen_unknown_machine">这台电脑不在当前 hub 上，请从电脑列表打开远程屏幕。</string>
 </resources>

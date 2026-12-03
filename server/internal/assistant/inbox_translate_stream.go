@@ -434,9 +434,11 @@ func (s *Service) translateBatch(ctx context.Context, j *replyTranslation, block
 			s.inbox.translations.put(segmentKey(fingerprint, target, b), finished)
 			j.add(segEnd(b, finished))
 		})
+		// The effort is the Translation row's, as text and mail translation send it (#21578): thinking is off only
+		// where that row says so (a Claude Messages connection's Haiku, translateBaseline).
 		reply, err := s.purposeModel(purposeTranslate).Chat(ctx, ai.Request{System: system,
 			Messages: []ai.Message{{Role: ai.RoleUser, Content: input}}, MaxTokens: min(4000+total*3, 32000),
-			DisableThinking: true, OnText: func(piece string) { told = true; p.feed(piece) }})
+			OnText: func(piece string) { told = true; p.feed(piece) }})
 		if err == nil && !told { // a whole answer (a launcher's CLI): its segments at once
 			told = reply.Text != ""
 			p.feed(reply.Text)

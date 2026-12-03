@@ -119,11 +119,21 @@
     <string name="spacepro_settings_replace_hub_title">受信したペアリングリンクで現在のハブ接続を置き換えますか？</string>
     <string name="spacepro_settings_replace_hub_confirm">ハブを置き換える</string>
     <string name="spacepro_settings_replace_hub_cancel">現在の接続を維持</string>
-    <string name="spacepro_settings_hooks_desc">PICO OS 6 App Functions、システムQRスキャナー、pico-cli連携向けの安全な参照・ナビゲーションフックです。</string>
+    <string name="spacepro_settings_hooks_desc">PICO OS 6 のインテント、システムQRスキャナー、空間ウィンドウ切り替え向けの安全な参照・ナビゲーションフックです。</string>
     <string name="spacepro_settings_hooks_launch_qr">PICOシステムQRを開く</string>
     <string name="spacepro_settings_hooks_voice_orb">空間ボイスオーブを開く</string>
     <string name="spacepro_settings_hooks_recenter">コックピット視点をリセット</string>
-    <string name="spacepro_settings_hooks_contract_title">登録済みApp Functions</string>
+    <string name="spacepro_settings_hooks_contract_title">エントリー機能（インテント操作）</string>
     <string name="spacepro_settings_about_version">バージョン%1$s・PICO Spatial Compose 6.3.4</string>
     <string name="spacepro_settings_about_desc">PICO Space Pro（PICO OS 6 / Android 16）向けのPersonaセルフホスト型SuperAgentネイティブ空間クライアントです。</string>
+    <string name="spacepro_detached_window_unbound">このウィンドウはエージェントとの関連付けを失いました。エージェント一覧から開き直してください。</string>
+    <string name="spacepro_remote_screen_waiting_machine">このコンピューターがハブに接続されるのを待っています…</string>
+    <string name="spacepro_terminal_size_hint">%1$d × %2$d · 出力をタップすると外付けキーボードで入力できます</string>
+    <string name="spacepro_terminal_keyboard_hint">キーボードで入力</string>
+    <string name="spacepro_voice_orb_partial_hint">聞いています…お話しください</string>
+    <string name="spacepro_voice_orb_unavailable">このヘッドセットでは音声認識を利用できません。クイック操作をご利用ください。</string>
+    <string name="spacepro_voice_orb_permission_denied">Persona と話すにはマイクへのアクセスが必要です。</string>
+    <string name="spacepro_voice_orb_error">聞き取れませんでした。もう一度お試しください。</string>
+    <string name="spacepro_voice_orb_not_connected">先にハブに接続してから、もう一度お試しください。</string>
+    <string name="spacepro_remote_screen_unknown_machine">このコンピューターはこのハブにありません。コンピューター一覧からリモート画面を開いてください。</string>
 </resources>

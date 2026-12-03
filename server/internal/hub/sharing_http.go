@@ -191,7 +191,7 @@ func (h *Hub) forwardShareManagement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	c := devicewire.Caller{Kind: "device", Issuer: h.hubID(), CredentialID: binding.CredentialID, OwnerSubject: *binding.Subject, BindingRevision: binding.Revision, AdmissionID: rand.Text()}
+	c := devicewire.Caller{Kind: devicewire.CallerKindDevice, Issuer: h.hubID(), CredentialID: devicewire.CredentialID(binding.CredentialID), OwnerSubject: *binding.Subject, BindingRevision: binding.Revision, AdmissionID: devicewire.AdmissionID(rand.Text())}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
 	if err != nil {
 		h.shareTransportError(w, r, 400, "invalid_request")
@@ -239,8 +239,8 @@ func (h *Hub) shareRelay(w http.ResponseWriter, r *http.Request, id string, c de
 	query := r.URL.Query()
 	query.Del("token")
 	query.Del("manager")
-	req := assistantwire.HTTPRequest{Method: r.Method, Path: r.URL.EscapedPath(), Query: query.Encode(), Body: body, Caller: &c, ShareAuthority: a, Header: map[string][]string{"Content-Type": {"application/json"}, assistantwire.RoleHeader: {c.Kind}, "Accept-Language": {string(h.requestLang(r))}}}
-	if c.Kind == "admin" {
+	req := assistantwire.HTTPRequest{Method: r.Method, Path: r.URL.EscapedPath(), Query: query.Encode(), Body: body, Caller: &c, ShareAuthority: a, Header: map[string][]string{"Content-Type": {"application/json"}, assistantwire.RoleHeader: {string(c.Kind)}, "Accept-Language": {string(h.requestLang(r))}}}
+	if c.Kind == devicewire.CallerKindAdmin {
 		req.Header[assistantwire.AdminHeader] = []string{"1"}
 	}
 	res, err := buswire.Call(r.Context(), h.managerCaller(id), assistantwire.HTTPMethod, req)
@@ -443,7 +443,7 @@ func (h *Hub) forwardSharePublic(w http.ResponseWriter, r *http.Request) {
 		shareNotFound(w)
 		return
 	}
-	h.shareRelay(w, r, id, devicewire.Caller{Kind: "anonymous"}, nil, nil, true)
+	h.shareRelay(w, r, id, devicewire.Caller{Kind: devicewire.CallerKindAnonymous}, nil, nil, true)
 }
 
 // sharingDispatcher is outside the application's ingress gate. An HTTP sharing
@@ -553,7 +553,7 @@ func (h *Hub) adminShareRoutes(mux *http.ServeMux) {
 				h.shareTransportError(w, r, 400, "invalid_request")
 				return
 			}
-			caller := devicewire.Caller{Kind: "admin", Issuer: h.hubID(), CredentialID: session.IDHash, AdmissionID: rand.Text()}
+			caller := devicewire.Caller{Kind: devicewire.CallerKindAdmin, Issuer: h.hubID(), CredentialID: devicewire.CredentialID(session.IDHash), AdmissionID: devicewire.AdmissionID(rand.Text())}
 			if r.Method == http.MethodPost {
 				var p struct {
 					Subject string `json:"owner_subject"`

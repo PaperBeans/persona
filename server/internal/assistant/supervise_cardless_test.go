@@ -3,13 +3,16 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -617,4 +620,39 @@ func (s *acceptReadFailStore) Setting(ctx context.Context, key string, out any) 
 		return false, errors.New("synthetic acceptance store outage")
 	}
 	return s.Store.Setting(ctx, key, out)
+}
+
+func TestReportedOwnerWaitWithoutJudgeGetsCardlessBackstop(t *testing.T) {
+	for _, pending := range []bool{false, true} {
+		t.Run(fmt.Sprint(pending), func(t *testing.T) {
+			s, f, task, c, now := runtimeWaitFixture(t)
+			raw, _ := json.Marshal(map[string]any{"kind": "progress", "text": "Waiting for the approval response.",
+				"wait_state": assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitUser,
+					Target: assistantwire.TaskWaitTarget{Ref: "Approval completed"}, Reason: "Confirm the external approval is effective"}})
+			if _, err := s.reportToSupervisor(t.Context(), c.MachineID, c.SessionID, raw, now); err != nil {
+				t.Fatal(err)
+			}
+			c.Status, c.State = proto.StatusDone, proto.StateIdle
+			if pending {
+				c.PendingInteractions = 1
+			}
+			f.setSessions(c.MachineID, c)
+			lists := machineSessions{c.MachineID: {list: []proto.Session{c}}}
+			s.signalCardlessWait(t.Context(), todoNow(s, task.ID), []proto.Session{c}, lists, now.Add(cardlessSettle+time.Second))
+			got := todoNow(s, task.ID)
+			if pending {
+				if got.Supervision.Waits != nil {
+					t.Fatal("an answerable worker card was duplicated")
+				}
+				return
+			}
+			if got.Supervision.Waits == nil || !got.Supervision.Waits.Work.Equal(got.runtimeAt) {
+				t.Fatal("raw owner wait has no durable supervisor handoff")
+			}
+			s.signalCardlessWait(t.Context(), got, []proto.Session{c}, lists, got.Supervision.Waits.At.Add(cardlessSettle+time.Second))
+			if !slices.Contains(pendingKinds(s, task.ID), sigCardlessWait) {
+				t.Fatal("raw owner wait never reaches existing cardless backstop")
+			}
+		})
+	}
 }

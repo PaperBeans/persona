@@ -677,6 +677,7 @@ func TestSensitiveSettingsStillRequireApprovalWhenSwitchOn(t *testing.T) {
 		{key: "assistant.review_sample_percent", value: `99`},
 		{key: "assistant.leaders", value: `[]`},
 		{key: "assistant.background_supervisor_keeps_context", value: `true`},
+		{key: "assistant.main_handoff_skips_background", value: `true`},
 		{key: "assistant.interject_background", value: `true`},
 		{key: "assistant.claude_interactive", value: `true`},
 		{key: "assistant.load_all_tools", value: `true`},

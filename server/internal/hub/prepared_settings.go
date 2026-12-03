@@ -194,7 +194,7 @@ func (h *Hub) busPreparedSettingApply(ctx context.Context, c *busConn, p assista
 	if p.Resolution.Remembered || !p.Resolution.UserAllowed() {
 		return assistantwire.FleetApprovalApplyResult{}, errors.New("a prepared setting apply requires a fresh owner Allow")
 	}
-	text, err := h.applyPreparedSetting(ctx, c.ident.ID, p.InteractionID, p.Resolution)
+	text, err := h.applyPreparedSetting(ctx, c.ident.ID, string(p.InteractionID), p.Resolution)
 	if errors.Is(err, approval.ErrStale) {
 		return assistantwire.FleetApprovalApplyResult{Stale: true}, nil
 	}
@@ -208,6 +208,6 @@ func (h *Hub) busPreparedSettingDiscard(_ context.Context, c *busConn, p assista
 	if p.InteractionID == "" {
 		return assistantwire.FleetApprovalDiscardResult{}, errors.New("invalid prepared setting discard: %!w(<nil>)")
 	}
-	h.dropPreparedSetting(c.ident.ID, p.InteractionID)
+	h.dropPreparedSetting(c.ident.ID, string(p.InteractionID))
 	return assistantwire.FleetApprovalDiscardResult{OK: true}, nil
 }

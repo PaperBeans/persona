@@ -1065,11 +1065,18 @@ func (s *Service) replaceMain(ctx context.Context, carry bool, expect string, ro
 	return old, carried, nil
 }
 
+// prepareMainHandoff reads what the next main conversation carries over from old: the summary and the recent messages,
+// those of the background rounds left out while assistant.main_handoff_skips_background is on.
 func (s *Service) prepareMainHandoff(ctx context.Context, machine, old string) (mainHandoff, error) {
 	read, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var handoff mainHandoff
-	err := s.call(read, machine, DeviceAssistantHandoff, map[string]any{"session_id": old}, &handoff)
+	params := map[string]any{"session_id": old}
+	if s.settings(ctx).MainHandoffSkipsBackground {
+		// a node from before it ignores the flag and hands over every round, as before
+		params["skip_background"] = true
+	}
+	err := s.call(read, machine, DeviceAssistantHandoff, params, &handoff)
 	handoff.From, handoff.MachineID = old, machine
 	return handoff, err
 }

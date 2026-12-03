@@ -424,7 +424,7 @@ func restoreReferenceManager(t *testing.T, base, dir string, state upgrade.Insta
 	t.Helper()
 	root, _, _ := status.Intent().RecoveryMaterial()
 	var manifest struct {
-		Programs  []string           `json:"previous_programs"`
+		Programs  []struct{ Path, Target string }
 		Files     []backup.FileEntry `json:"files"`
 		Databases []struct {
 			Part    string `json:"part"`
@@ -437,7 +437,7 @@ func restoreReferenceManager(t *testing.T, base, dir string, state upgrade.Insta
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(b, &manifest); err != nil || len(manifest.Programs) != 1 || manifest.Programs[0] != previous ||
+	if err := json.Unmarshal(b, &manifest); err != nil || len(manifest.Programs) != 1 || manifest.Programs[0].Target != previous ||
 		len(manifest.Databases) != 1 || manifest.Databases[0].Part != "manager" || !strings.Contains(manifest.Databases[0].Restore, "pg_restore") {
 		t.Fatalf("invalid standalone recovery manifest: %v", err)
 	}
@@ -480,6 +480,20 @@ func restoreReferenceManager(t *testing.T, base, dir string, state upgrade.Insta
 	}
 	if restored, err := os.ReadFile(key); err != nil || string(restored) != "reference key" {
 		t.Fatalf("manifest did not restore the previous key: %v", err)
+	}
+	program := filepath.Join(root, manifest.Programs[0].Path)
+	before, err := hashFile(previous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(previous, []byte("later build"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := update.Restore(previous, program); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := hashFile(previous); err != nil || after != before {
+		t.Fatalf("snapshot did not restore the previous worker: %v", err)
 	}
 	evidence := t.TempDir()
 	if err := os.Rename(state.DiagnosticPath(), filepath.Join(evidence, "attempt.json")); err != nil {

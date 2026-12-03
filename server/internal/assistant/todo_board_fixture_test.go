@@ -71,7 +71,13 @@ func TestTodoBoardProjectionFixtures(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				page, next, hasMore, oversized := todoPageOf(rows, c.Input.PageLimit, &after)
+				rawPage, next, hasMore, oversized := todoPageOf(rows, c.Input.PageLimit, &after)
+				page := make([]listedTodo, len(rawPage))
+				for i, raw := range rawPage {
+					if err := json.Unmarshal(raw, &page[i]); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if next != c.Expected.Page.NextCursor || hasMore != c.Expected.Page.HasMore || oversized ||
 					!reflect.DeepEqual(page, c.Expected.Page.Todos) {
 					t.Fatalf("history page: cursor=%q more=%t rows=%+v", next, hasMore, page)

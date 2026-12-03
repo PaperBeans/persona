@@ -3301,6 +3301,12 @@ wrapped network errors, which carry addresses, stream query parameters and certi
 - `backup verify` passing says nothing about tasks, approvals or outboxes: the drill's `--checks verify-only` passes a
   restore whose approval was resolved afterwards, which the read-only acceptance fails.
 
+## Keep a controlled cutover backup with its programs (#21497)
+
+An ordinary update can replace a completed cutover's `.prev` files. Archive the predecessor executables and their
+restore targets alongside the database dumps, and verify recovery after a real same-generation update. A Manager
+snapshot also records an absent package selection so recovery clears a selection written by the newer launcher.
+
 ## A new screenshot is not an old resolved exchange (#9124)
 
 Triage reads `[Image: ...]` as text, not the image's contents. Preserve the newest message separately from the

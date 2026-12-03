@@ -98,6 +98,23 @@ describe("the hand-off card", () => {
     expect(host.querySelector("[data-handoff-launcher]")).toBeNull();
   });
 
+  it("names an app's fill and its bundle id, not an Agent (#20352)", async () => {
+    await render(card({
+      id: "ix_fill_app",
+      tool_input: {
+        variables: [{ name: "password", provider: "onepassword", provider_name: "1Password", title: "Example Login › password" }],
+        agent: "Example Sign In", machine_name: "MacBook", app: "Example Sign In", app_id: "com.example.signin",
+      },
+    }));
+    const text = host.textContent ?? "";
+    expect(text).toContain("把密码填进 App？");
+    expect(text).toContain("MacBook 要把这些填进 App「Example Sign In」：");
+    expect(host.querySelector("[data-handoff-app-id]")?.textContent).toBe("com.example.signin");
+    expect(text).not.toContain("提供给 Agent");
+    expect(host.querySelector("[data-handoff-launcher]")).toBeNull();
+    expect(host.querySelector("[data-handoff-cwd]")).toBeNull();
+  });
+
   it("says what an Agent starts through, as it is (#20563)", async () => {
     for (const [kind, launcher, want] of [
       ["script", "~/.local/bin/claude-work", "启动：~/.local/bin/claude-work"],

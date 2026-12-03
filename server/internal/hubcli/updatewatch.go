@@ -41,6 +41,7 @@ func runUpdateWatch(ctx context.Context, args []string) error {
 func watchHubUpdate(ctx context.Context, p update.Pending, pendingPath string, deadline time.Time, restart func() error) error {
 	journal := upgrade.InstallStateAt(filepath.Dir(filepath.Dir(pendingPath)))
 	return update.Watch(ctx, &http.Client{Timeout: 5 * time.Second}, p, pendingPath, deadline, 3*time.Second,
+		func() error { return journal.CheckRollback(p.ControlledAttempt) },
 		func() error {
 			return journal.RollbackPrograms(p.ControlledAttempt, func() error { return update.RestoreAll(p) })
 		},

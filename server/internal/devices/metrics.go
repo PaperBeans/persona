@@ -599,7 +599,7 @@ func (u *usageBook) summary(now time.Time, loc *time.Location) UsageSummary {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	for id, m := range u.machines {
-		mu := MachineUsage{ID: id}
+		mu := MachineUsage{ID: assistantwire.MachineUsageID(id)}
 		if now.Sub(m.at) < 2*time.Minute && m.cpus > 0 {
 			mu.Load = m.load / float64(m.cpus)
 		}

@@ -129,11 +129,21 @@
     <string name="spacepro_settings_replace_hub_title">Replace active hub connection with the incoming pairing link?</string>
     <string name="spacepro_settings_replace_hub_confirm">Replace hub</string>
     <string name="spacepro_settings_replace_hub_cancel">Keep current</string>
-    <string name="spacepro_settings_hooks_desc">Safe read-only and navigation hooks for PICO OS 6 App Functions, system QR scanner, and pico-cli automation.</string>
+    <string name="spacepro_settings_hooks_desc">Safe read-only and navigation hooks for PICO OS 6 intents, the system QR scanner, and spatial window routing.</string>
     <string name="spacepro_settings_hooks_launch_qr">Open PICO system QR center</string>
     <string name="spacepro_settings_hooks_voice_orb">Open Spatial Voice Orb window</string>
     <string name="spacepro_settings_hooks_recenter">Recenter spatial cockpit</string>
-    <string name="spacepro_settings_hooks_contract_title">Registered App Functions</string>
+    <string name="spacepro_settings_hooks_contract_title">Entry functions (intent actions)</string>
     <string name="spacepro_settings_about_version">Version %1$s · PICO Spatial Compose 6.3.4</string>
     <string name="spacepro_settings_about_desc">Self-hosted personal SuperAgent spatial client for PICO Space Pro (PICO OS 6 / Android 16).</string>
+    <string name="spacepro_detached_window_unbound">This window lost its Agent. Open it again from Agents.</string>
+    <string name="spacepro_remote_screen_waiting_machine">Waiting for this computer to appear on the hub…</string>
+    <string name="spacepro_terminal_size_hint">%1$d × %2$d · Tap the output to type with a keyboard</string>
+    <string name="spacepro_terminal_keyboard_hint">Type with a keyboard</string>
+    <string name="spacepro_voice_orb_partial_hint">Listening… speak now</string>
+    <string name="spacepro_voice_orb_unavailable">Speech recognition isn\'t available on this headset. Use the quick prompts instead.</string>
+    <string name="spacepro_voice_orb_permission_denied">Microphone access is needed to talk to Persona.</string>
+    <string name="spacepro_voice_orb_error">Couldn\'t hear that. Try again.</string>
+    <string name="spacepro_voice_orb_not_connected">Connect to your hub first, then try again.</string>
+    <string name="spacepro_remote_screen_unknown_machine">This computer isn\'t on this hub. Open Remote Screen from the computer list.</string>
 </resources>

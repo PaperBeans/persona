@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/fleetcount/fleetcountadapt"
 	"github.com/nwverse/persona/server/internal/assistant/fleetview"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -80,10 +81,15 @@ func oracleBuildFleetIn(l i18n.Lang, agents []oracleInput, ixs []proto.Interacti
 		sess := n.agent.Session
 		key := sess.MachineID + "/" + sess.SessionID
 		asked[key] = true
-		item := FleetItem{ID: key, Title: agentTitle(&sess, fleetTitleMax), Place: agentPlace(n.agent.Machine, &sess, fleetPlaceMax),
-			Kind: proto.IxScreen, Detail: i18n.T(l, "hub-liveactivity.screen")}
+		item := FleetItem{
+			ID:     assistantwire.FleetItemID(key),
+			Title:  agentTitle(&sess, fleetTitleMax),
+			Place:  agentPlace(n.agent.Machine, &sess, fleetPlaceMax),
+			Kind:   assistantwire.FleetItemKind(proto.IxScreen),
+			Detail: i18n.T(l, "hub-liveactivity.screen"),
+		}
 		if ix := n.card; ix != nil {
-			item.Kind, item.Detail = ix.Kind, clip(oneLine(interactionDetail(l, *ix)), fleetDetailMax)
+			item.Kind, item.Detail = assistantwire.FleetItemKind(ix.Kind), clip(oneLine(interactionDetail(l, *ix)), fleetDetailMax)
 			item.Interaction, item.Since = ix.ID, unixSeconds(ix.CreatedAt)
 			if !ix.CreatedAt.IsZero() {
 				item.InteractionCreatedAt = ix.CreatedAt.UTC().Format(time.RFC3339Nano)
@@ -125,8 +131,13 @@ func oracleBuildFleetIn(l i18n.Lang, agents []oracleInput, ixs []proto.Interacti
 			if since.IsZero() {
 				since = sess.UpdatedAt
 			}
-			it := FleetItem{ID: key, Title: agentTitle(&sess, fleetTitleMax), Place: agentPlace(a.Machine, &sess, fleetPlaceMax), Kind: "working",
-				Since: unixSeconds(since)}
+			it := FleetItem{
+				ID:    assistantwire.FleetItemID(key),
+				Title: agentTitle(&sess, fleetTitleMax),
+				Place: agentPlace(a.Machine, &sess, fleetPlaceMax),
+				Kind:  assistantwire.FleetItemKindWorking,
+				Since: unixSeconds(since),
+			}
 			if sess.BackgroundWorking {
 				it.Background, it.Detail = true, backgroundDetail(l, &sess)
 				it.Progress = backgroundProgress(&sess)
@@ -136,8 +147,14 @@ func oracleBuildFleetIn(l i18n.Lang, agents []oracleInput, ixs []proto.Interacti
 			if sess.Assistant || sess.Loop != nil {
 				continue
 			}
-			unread = append(unread, FleetItem{ID: key, Title: agentTitle(&sess, fleetTitleMax), Place: agentPlace(a.Machine, &sess, fleetPlaceMax), Kind: "unread",
-				Detail: clip(oneLine(firstLine(sess.LastText)), fleetDetailMax), Since: unixSeconds(sess.UpdatedAt)})
+			unread = append(unread, FleetItem{
+				ID:     assistantwire.FleetItemID(key),
+				Title:  agentTitle(&sess, fleetTitleMax),
+				Place:  agentPlace(a.Machine, &sess, fleetPlaceMax),
+				Kind:   assistantwire.FleetItemKindUnread,
+				Detail: clip(oneLine(firstLine(sess.LastText)), fleetDetailMax),
+				Since:  unixSeconds(sess.UpdatedAt),
+			})
 		}
 	}
 	sort.SliceStable(working, func(i, j int) bool { return working[i].Since < working[j].Since })
@@ -145,11 +162,11 @@ func oracleBuildFleetIn(l i18n.Lang, agents []oracleInput, ixs []proto.Interacti
 	st.NeedsYou, st.Working, st.Unread = len(needs), len(working), len(unread)
 	switch {
 	case st.NeedsYou > 0:
-		st.Phase = "needsYou"
+		st.Phase = assistantwire.FleetPhaseNeedsYou
 	case st.Working > 0:
-		st.Phase = "working"
+		st.Phase = assistantwire.FleetPhaseWorking
 	case st.Unread > 0:
-		st.Phase = "done"
+		st.Phase = assistantwire.FleetPhaseDone
 	}
 	if len(working) > 0 {
 		st.WorkingSince = working[0].Since

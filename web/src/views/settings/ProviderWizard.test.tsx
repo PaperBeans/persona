@@ -77,6 +77,7 @@ const keyInput = () => document.body.querySelector<HTMLInputElement>('input[type
 // The key auto-test debounce (AUTO_TEST_MS in ProviderFields.tsx); timers are fake, so this costs no real time.
 const AUTO_TEST_MS = 700;
 const advance = async (ms: number) => {
+  await flush();
   await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 };
 const keyTests = () => calls.filter((c) => c.path.endsWith("/launchers/test"));

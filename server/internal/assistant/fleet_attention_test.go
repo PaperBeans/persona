@@ -116,7 +116,7 @@ func TestLiveActivityKeepsItsOwnCount(t *testing.T) {
 	st := buildFleet(agents, ixs)
 	var ids []string
 	for _, it := range st.Items {
-		ids = append(ids, it.ID)
+		ids = append(ids, string(it.ID))
 	}
 	if st.NeedsYou != 7 || strings.Join(ids, " ") != "mac/s-perm mac/s-assistant mac/s-looking" {
 		t.Fatalf("Live Activity: needs you %d, items %v", st.NeedsYou, ids)

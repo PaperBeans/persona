@@ -233,3 +233,33 @@ func TestStoppedReportedBlockReachesDirectionSupervisor(t *testing.T) {
 		})
 	}
 }
+
+func TestUnobservedTicketDeadlineWakesSupervisor(t *testing.T) {
+	for _, kind := range []string{upReportProgress, upReportBlocked} {
+		t.Run(kind, func(t *testing.T) {
+			s, f, task, c, at := runtimeWaitFixture(t)
+			deadline := at.Add(5 * time.Minute)
+			raw, _ := json.Marshal(map[string]any{"kind": kind, "text": "The external result cannot be observed; recheck it read-only.", "wait_state": assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal, Target: assistantwire.TaskWaitTarget{Kind: assistantwire.WaitTargetURL, Ref: "https://release.example.org/tickets/42"}, Reason: "Recheck the external approval and release state read-only", Until: deadline}})
+			c.Status, c.State = proto.StatusWorking, proto.StateWorking
+			f.setSessions(c.MachineID, c)
+			for _, reportAt := range []time.Time{at, at.Add(time.Minute)} {
+				if _, err := s.reportToSupervisor(t.Context(), c.MachineID, c.SessionID, raw, reportAt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c.Status, c.State, c.UpdatedAt = proto.StatusDone, proto.StateIdle, at.Add(2*time.Minute)
+			f.setSessions(c.MachineID, c)
+			cur, _ := s.backfillCloseout(t.Context(), todoNow(s, task.ID), machineSessions{c.MachineID: {list: []proto.Session{c}}}, c.UpdatedAt)
+			if p := cur.Supervision.parking(); p == nil || !p.Until.Equal(deadline) || p.WaitingOn != parkExternalEvent {
+				t.Fatalf("unobserved ticket lost its timed recheck: %+v", p)
+			}
+			g, ok := parkedDueSignal(cur, deadline)
+			if !ok {
+				t.Fatal("ticket recheck stayed silent at its deadline")
+			}
+			if to := s.routeTo(t.Context(), s.settings(t.Context()), g, func(string) bool { return true }); to != task.Supervision.Supervisor {
+				t.Fatalf("recheck routed to %q", to)
+			}
+		})
+	}
+}

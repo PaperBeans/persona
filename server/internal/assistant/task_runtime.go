@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -222,7 +223,7 @@ func (s *Service) recordTaskRuntimeReport(ctx context.Context, t Todo, machine, 
 			if block != nil && block.Recheck && wait != nil && wait.Until.IsZero() {
 				wait.Until = block.Due
 			}
-			if wait != nil && wait.WaitingOn == assistantwire.WaitExternal && wait.Until.IsZero() && runtimeWaitSource(current, wait) == "" && !sameReplyPR(pr, wait.Target.Ref) {
+			if wait != nil && wait.WaitingOn == assistantwire.WaitExternal && wait.Until.IsZero() && runtimeWaitSource(current, wait) == "" && runtimeDeploymentWait(wait) == nil && !sameReplyPR(pr, wait.Target.Ref) {
 				wait.Until = at.Add(unobservedExternalWait).UTC()
 				if old := st.WaitState; old != nil && old.WaitingOn == wait.WaitingOn && old.Target.Ref == wait.Target.Ref {
 					if !old.Until.IsZero() {
@@ -247,7 +248,7 @@ func (s *Service) recordTaskRuntimeReport(ctx context.Context, t Todo, machine, 
 		}
 		return true, nil
 	})
-	if err == nil && changed && wait != nil && wait.WaitingOn == assistantwire.WaitExternal {
+	if err == nil && changed && wait != nil && (wait.WaitingOn == assistantwire.WaitExternal || wait.WaitingOn == assistantwire.WaitDate) {
 		s.retryCloseoutBackfill(t.ID)
 	}
 	return err
@@ -563,4 +564,30 @@ func (s *Service) publishRuntimeStage(id string, st todoStage) {
 		t.PRURL, t.PRs, t.PRStatus, t.OtherPRs = st.PR, st.PRs, st.PRStatus, st.otherPRFacts()
 		s.todos.indexTodoLocked(t, true)
 	}
+}
+
+// waitReportedInTurn distinguishes retrospective start repair from actual new work.
+// The node's prompt timestamp binds the persisted declaration to the current turn,
+// including reports made through the scoped CLI rather than an MCP transcript tool.
+func (t Todo) waitReportedInTurn(items []proto.Item) bool {
+	if t.Phase != assistantwire.TaskPhaseWaiting || t.WaitState == nil || t.runtimeAt.IsZero() {
+		return false
+	}
+	_, last := splitLastTurn(items)
+	for _, it := range last {
+		if it.Kind == proto.KindText && it.Role == "user" && !it.Queued && strings.TrimSpace(it.Text) != "" {
+			if !it.TS.IsZero() {
+				return !t.runtimeAt.Before(it.TS)
+			}
+			break
+		}
+	}
+	// Older transcripts may lack timestamps. Require this turn's explicit closeout
+	// to reaffirm the same wait; a prior turn's declaration alone is insufficient.
+	reply := taskReplyItem(last)
+	if reply.FullSize > 0 {
+		return false
+	}
+	c, _, ok := closeout.ParseForWait(turnReplyText(reply.Text, reply.FullSize > 0))
+	return ok && c.Waiting != "" && clip(oneLine(c.Waiting), 600) == t.WaitState.Reason
 }

@@ -382,7 +382,7 @@ func (u *updater) boot() (bool, error) {
 	}
 	if p.ToBuild != u.h.build.Number {
 		if u.h.build.Number == p.FromBuild {
-			if p.Development != nil {
+			if p.RecoveryReady || p.Development != nil {
 				if err := u.restorePrograms(p); err != nil {
 					u.h.logf("update: restore failed, recovery retained: %v", err)
 					return false, err

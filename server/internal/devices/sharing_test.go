@@ -154,7 +154,7 @@ func TestSharePreparedHTTPContract(t *testing.T) {
 	}
 	// A second share selects only the assistant turn with tools on: execution is
 	// public, native tool identity is not, and the user message stays private.
-	toolsPolicy := sharePolicy{Operation: "create", SnapshotID: "synthetic-snapshot", SnapshotVersion: snap.Version, Selection: &devicewire.ShareSelection{Mode: "individual", MessageIDs: []string{"selection-two"}}, Tools: new(bool), Days: 1}
+	toolsPolicy := sharePolicy{Operation: "create", SnapshotID: "synthetic-snapshot", SnapshotVersion: snap.Version, Selection: &devicewire.ShareSelection{Mode: "individual", MessageIDs: []devicewire.ShareMessageID{"selection-two"}}, Tools: new(bool), Days: 1}
 	*toolsPolicy.Tools = true
 	code, preview, _ = call(caller, "POST", sessionPath+"/share-preview", toolsPolicy)
 	if code != 200 {
@@ -357,7 +357,7 @@ func TestShareSelectionAndExpiryUnions(t *testing.T) {
 	if err != nil || len(selected) != 2 {
 		t.Fatal("from does not cover complete catalog")
 	}
-	for _, s := range []devicewire.ShareSelection{{Mode: "all", MessageIDs: []string{"a"}}, {Mode: "individual", MessageIDs: []string{"a", "a"}}, {Mode: "from", FromMessageID: "missing"}} {
+	for _, s := range []devicewire.ShareSelection{{Mode: "all", MessageIDs: []devicewire.ShareMessageID{"a"}}, {Mode: "individual", MessageIDs: []devicewire.ShareMessageID{"a", "a"}}, {Mode: "from", FromMessageID: "missing"}} {
 		if _, err := selectShare(messages, s); err == nil {
 			t.Fatal("invalid union accepted")
 		}

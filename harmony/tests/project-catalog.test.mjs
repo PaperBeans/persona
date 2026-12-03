@@ -1,3 +1,4 @@
+import { WorkingPeerOrder } from '../entry/src/main/ets/core/WorkingPeerOrder.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
@@ -800,6 +801,26 @@ test('one mounted tab header keeps its arrow, spoken action and handler in sync 
   assert.equal((builder.match(/\.id\('projects\.tab'\)/g)||[]).length,1);
   assert.match(builder,/onClick\(\(\) => this\.toggleTab\(key\)\)/);
   assert.match(builder,/rotate\(\{angle:this\.tabOpen\(key\)/);
+});
+
+test('Agent repositories retain running order after their worktree sorts by new activity', () => {
+  const catalog = new ProjectCatalog();
+  const machine = row('machine',{id:'m',name:'Machine',online:true});
+  const model = {scope:()=>'home',directoryMachines:[machine]};
+  const working = (id, minute) => session(id,{state:'working',status:'working',cwd:'/project',
+    updated_at:'2026-11-15T10:'+minute+':00Z',last_activity:'2026-11-15T10:'+minute+':00Z'});
+  let prior;
+  const listed = rows => {
+    const order = new WorkingPeerOrder('scope',prior);
+    const projects=catalog.agentDirectory(model,rows,true,'',()=>true,order,()=>20);
+    prior=order;
+    const agents=projects.flatMap(p=>p.trees).flatMap(t=>t.agents.map(a=>a.row.id));
+    const sessions=projects.flatMap(p=>p.trees).flatMap(t=>t.sessions.map(s=>s.id));
+    assert.deepEqual(agents,sessions);
+    return agents;
+  };
+  assert.deepEqual(listed([working('one','02'),working('two','01')]),['one','two']);
+  assert.deepEqual(listed([working('new','09'),working('two','08'),working('one','02')]),['one','two','new']);
 });
 
 test('Agents uses only its admitted inventory and exposes registered workspaces of known, admitted owners', () => {

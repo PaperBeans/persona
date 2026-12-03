@@ -1419,6 +1419,13 @@ A ready bound PR with no submitted review of its current head raises `park_pr_re
 readiness on that head. A new head or observed draft restarts the clock. A successful, recent source read must confirm
 the PR is still ready and unreviewed before the supervisor is told, once per park and head.
 
+**Muted Inbox events for explicit waits (#19415).** With Inbox task forwarding enabled, a notification that
+matches a task's exact current waiting URL can notify its supervisor even when the ordinary Inbox item was
+automatically filed by a mute. The item stays muted. Ordinary task associations, bare object numbers, stale events,
+background chat history, manually filed items and ambiguous task matches do not bypass a mute. Visibility exclusions,
+self-authored filtering and forwarding receipts still apply. The notification is untrusted evidence for the supervisor
+to verify, never proof of approval or permission to restart the worker.
+
 **Serving version wait (#18954).** An `external_event` can supply `evidence.deploy_contains` instead of a URL.
 Its fields are `environment: "local_hub"`, `repository: "nwverse/persona"` and `commit` (a full 40-digit hex SHA).
 The existing deployment pass takes the serving hub's build commit, then verifies equality or Git ancestry. For
@@ -1462,8 +1469,47 @@ This changes neither acceptance nor deployment, and needs no new feature switch.
 Missing or conflicting evidence, owner decisions, working/queued/errored Agents, interactions,
 independent reviews, multi-Agent ambiguity and existing scheduled wakes retain ordinary supervision.
 
+- A final blocked/not-done closeout can recover a wait hidden by an earlier runtime progress state. The primary
+  Agent must be uniquely identified and every current worker reachable and settled; active, missing, queued or
+  interactive helpers prevent task-wide parking. A stopped helper alone does not block the primary's wait.
+  A short deployment head expands only against fresh, unique task-bound Persona PR facts for the supported local
+  deployment. Batch names alone, stale/ambiguous heads, other repositories and remote scopes never supply proof.
+  The existing serving-build observer verifies the full resolved commit; it also handles a deployment already live.
+- A stopped blocked closeout that cannot be bound sends the scheduling reminder and retains a one-hour runtime
+  blocker recheck anchored to the original stop, including late recovery. Replaying the same stop does not extend
+  that deadline. Retrospective start repair preserves this blocker as well as typed waits; real new work clears it.
+- A stopped turn whose start hook was missed can already have reported a wait and entered automatic parking.
+  Recovering that start is retrospective: preserve a wait recorded after this turn's prompt, rather than treating
+  recovery as a real new Agent turn. Older transcripts without timestamps must reaffirm the same wait in the
+  current closeout. A real new turn still ends the previous parking. `todo_get` exposes `phase`, `wait_state`,
+  `supervision.state` and the current `supervision.parked` receipt for direct supervisor readback.
+- Recovering an already accepted runtime date wait preserves its deadline even when settlement arrives less than
+  a minute before it or after it. The minimum lead time for a new manual park does not discard overdue recovery;
+  the saved deadline can immediately produce `parked_due`.
+- A stopped runtime `waiting_on=user` without a recorded owner handoff or an answerable card is handed to the
+  supervisor after the cardless settle interval, even when no stopped-turn judgment arrives. It reuses the
+  existing durable owner handoff and subsequent `cardless_wait` backstop; it never creates consent or an approval
+  question from free text. Existing external-event parks retain their own deadline and do not become owner asks.
+- Terminal Agent reports (`blocked` or `done`) can declare a deadline in their wait text without a
+  separate `wait_state`. Structured waits remain preferred. A supervisor handoff with an explicit `until`
+  becomes a date wait: the supervisor's required action is retained as the reason, and the stopped current
+  Agent enters the existing automatic parking path. An untimed handoff still wakes the supervisor immediately.
+  A report without a parseable wait explicitly asks its supervisor to record a park or reminder.
+- A single `HH:MM` in explicit wait language means today in the hub's time zone, only if still at least one
+  minute away. Past clocks, multiple times and durations are not guessed. Use RFC 3339 to specify another day.
+  A dated future action may name the supervisor or owner as the next actor; an immediate owner approval or
+  decision still belongs in `needs_user`.
+- After the existing three hourly `parked_due` resends and one further hour without handling, the server's
+  shared To-dos projection puts the task in Needs you without inventing an owner question or changing its
+  park ledger. A new review or resumed work clears this follow-up placement.
 - A dated wait may name an RFC 3339 timestamp, or an ISO calendar date in the hub's time zone
   (midnight at that date). The existing one-minute to 30-day deadline bounds apply.
+- A report or closeout can also name a wait for a `local_hub` / local hub / local deployment of
+  `nwverse/persona` to contain one full 40-character commit SHA. This infers the existing
+  `deploy_contains` binding and observes the actual serving build; a candidate manifest alone does not wake it.
+  For example: `Wait for local_hub deployment of nwverse/persona to contain commit <full SHA>`.
+  Other repositories/environments, short or multiple commits, multiple repositories and own unfinished deployment
+  work are not inferred. They need explicit supported evidence or supervisor follow-up.
 - A deployment/release/natural-event wait may name its exact HTTP(S) source in `waiting`, or name
   the object's final path component and supply that URL as a `build` or `url` artifact.
   An unrelated artifact or a PR link alone is insufficient for a deployment object.

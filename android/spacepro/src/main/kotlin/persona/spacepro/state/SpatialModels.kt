@@ -8,6 +8,7 @@ import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.parseTime
+import persona.spacepro.voice.VoiceOrbState
 
 /** Super Rule 3: Assistant and Agents are the only primary home destinations. */
 enum class PrimaryDestination {
@@ -77,8 +78,8 @@ data class RemoteScreenTarget(
 )
 
 data class TerminalSnapshot(
-    val cols: Int = 88,
-    val rows: Int = 26,
+    val cols: Int = TerminalGeometry.DEFAULT_COLS,
+    val rows: Int = TerminalGeometry.DEFAULT_ROWS,
     val lines: List<String> = emptyList(),
     val isLive: Boolean = false,
 )
@@ -135,12 +136,14 @@ data class SpatialUiState(
     val subwindowMode: SubwindowMode = SubwindowMode.None,
     val poppedAgentWindowKey: SessionKey? = null,
     val remoteScreenTargets: Map<String, RemoteScreenTarget> = emptyMap(),
+    /** Recorded when the workspace connects, so Remote Screen windows can hydrate from [machines] (#21529). */
+    val remoteScreenCredentials: RemoteScreenCredentials? = null,
     val activeRemoteScreenMachineId: String? = null,
     val drafts: Map<SessionKey, String> = emptyMap(),
     val optimisticMessages: Map<SessionKey, List<OptimisticMessage>> = emptyMap(),
     val expandedToolGroups: Set<String> = emptySet(),
     val terminalSnapshots: Map<SessionKey, TerminalSnapshot> = emptyMap(),
-    val voiceListening: Boolean = false,
+    val voiceOrb: VoiceOrbState = VoiceOrbState.Idle,
     val selectedLanguageTag: String = "",
     val pairingLinkInput: String = "",
     val pairingTokenInput: String = "",
@@ -150,7 +153,13 @@ data class SpatialUiState(
 ) {
     /** Fallback active remote screen target when a detached window opens without an explicit bundle machine_id. */
     val remoteScreenTarget: RemoteScreenTarget?
-        get() = activeRemoteScreenMachineId?.let { remoteScreenTargets[it] } ?: remoteScreenTargets.values.firstOrNull()
+        get() = RemoteScreenTargets.resolveUnbound(this)
+
+    /** The target for a window bound to [machineId]: explicit, else hydrated from the machine list; never another machine. */
+    fun remoteScreenTargetFor(machineId: String): RemoteScreenTarget? = RemoteScreenTargets.resolve(this, machineId)
+
+    val voiceListening: Boolean
+        get() = voiceOrb.isListening
     /** Authoritative pending interactions sorted oldest-first (matching visionOS Needs You order). */
     val actionableInteractions: List<Interaction>
         get() = pendingInteractions

@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // The manager carries the extensions, the connectors and the bots too (internal/extmgr, docs/extensions/extensions.md "Who owns what"):
@@ -181,7 +182,7 @@ func (b *BusHub) askPreparedHub(ctx context.Context, ix proto.Interaction, repla
 		Unanswered:  prompts.RenderSettingUnanswered(),
 		Apply: func(ctx context.Context, r proto.Resolution) (string, error) {
 			out, err := buswire.Call(ctx, b.client, assistantwire.FleetApprovalApplyMethod,
-				assistantwire.FleetApprovalApply{InteractionID: ix.ID, Resolution: r})
+				assistantwire.FleetApprovalApply{InteractionID: wireids.InteractionID(ix.ID), Resolution: r})
 			if err != nil {
 				return "", busError(err)
 			}
@@ -194,7 +195,10 @@ func (b *BusHub) askPreparedHub(ctx context.Context, ix proto.Interaction, repla
 			ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
 			_, _ = buswire.Call(ctx, b.client, assistantwire.FleetApprovalDiscardMethod,
-				assistantwire.FleetApprovalDiscard{InteractionID: ix.ID, Status: status})
+				assistantwire.FleetApprovalDiscard{
+					InteractionID: wireids.InteractionID(ix.ID),
+					Status:        assistantwire.FleetApprovalDiscardStatus(status),
+				})
 		},
 	}
 	return b.svc.waitPreparedCard(ctx, ix, op)

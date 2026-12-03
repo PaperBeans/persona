@@ -647,6 +647,13 @@ func (r *reading) parked() (placement, bool) {
 	if sv == nil || sv.State != reviewParked || sv.Parked == nil {
 		return placement{}, false
 	}
+	if at := sv.Parked.FollowUpAt; !at.IsZero() && !r.now.Before(at) && sv.Parked.Handoff == nil {
+		p := r.at(assistantwire.TodoPhaseNeedsYou, assistantwire.TodoListSectionNeedsYou, assistantwire.TodoReasonOwnerDecides)
+		p.Line = line(assistantwire.TodoLineKeyDecision, "text", sv.Parked.Reason)
+		p.Since = utc(at)
+		p.wait = buildParkedWait(sv)
+		return p, true
+	}
 	reason := assistantwire.TodoReasonParked
 	if sv.Parked.WaitingOn == parkSomeoneElse {
 		reason = assistantwire.TodoReasonSomeoneElse

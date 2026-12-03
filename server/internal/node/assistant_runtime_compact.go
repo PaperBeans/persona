@@ -316,7 +316,7 @@ func (n *Node) agyRuntimeHandoffSummary(host *runtimeConn, id string, items []pr
 	return clipHandoffUTF8Bytes(h.checkpointSummary, handoffSummaryMaxBytes), after
 }
 
-func (n *Node) assistantHandoffRuntime(ctx context.Context, id string) (Handoff, error) {
+func (n *Node) assistantHandoffRuntime(ctx context.Context, id string, skipBackground bool) (Handoff, error) {
 	ctx, cancel := context.WithTimeout(ctx, runtimeCallTimeout)
 	defer cancel()
 	host, err := n.runtimeFor(ctx, "session.items", id)
@@ -334,5 +334,5 @@ func (n *Node) assistantHandoffRuntime(ctx context.Context, id string) (Handoff,
 		return Handoff{}, err
 	}
 	summary, after := n.agyRuntimeHandoffSummary(host, id, page.Items)
-	return Handoff{Summary: summary, Recent: recentTurns(page.Items, after)}, nil
+	return Handoff{Summary: summary, Recent: recentTurns(page.Items, after, skipBackground)}, nil
 }

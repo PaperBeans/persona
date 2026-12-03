@@ -459,7 +459,7 @@ test('group headers count what folds hide, in the Needs color, and Needs you nev
   assert.equal(page.groupTotal({ id: 'needs', totalRowCount: 2 }), '2');
   const header = block(source.indexOf('  @Builder groupHeader('),'groupHeader');
   assert.match(header,/binding\.value\.totalRowCount/);
-  assert.match(header,/this\.workspace\.toggleFold\(binding\.value\.id\)/);
+  assert.match(header,/this\.toggleGroup\(binding\.value\.id\)/);
 });
 
 test('a parent row shows its family state and running count once, and a child says whose it is', () => {
@@ -477,6 +477,77 @@ test('a parent row shows its family state and running count once, and a child sa
   assert.match(page.rowSpoken(binding), /relation_running_count/);
   const child = page.bindAgentRows([], [{ identity: 'k2', key: 'k2', value: kids[1] }], true)[0];
   assert.match(page.rowSpoken(child), /relation_side · relation_root/);
+});
+
+test('list actions tap on folds and filters, Interrupt taps once it is sent, and Mark all as read succeeds once', async () => {
+  const feedback = [];
+  const Actions = methodsClass(['toggleGroup', 'toggleFamilyRow', 'toggleIdle', 'foldAll', 'interruptRow', 'confirmMarkAllSeen'],
+    { Haptics: { tap: () => feedback.push('tap'), success: () => feedback.push('success') }, tr: (key) => key, toastCenter: {success: () => {}}, nativeLiveView: {syncFromModel: async () => {}} });
+  const page = new Actions(), calls = [];
+  let dialog;
+  page.getUIContext = () => ({showAlertDialog: value => { dialog = value; }});
+  let interruptResult = true, markResult = 2, canFold = true;
+  const authorized = new Set(['a', 'b']);
+  page.filterSheetOpen = true;
+  page.taskSections = [];
+  page.workspace = {
+    quickFilter: 'all', unread: ['a', 'b'],
+    toggleFold: (id) => calls.push('fold ' + id), toggleFamily: (row) => calls.push('family ' + row.id), toggleIdleRows: (id) => calls.push('idle ' + id),
+    canFoldAll: () => canFold, foldAll: (fold) => calls.push('all ' + fold),
+    interrupt: async (row) => { calls.push('interrupt ' + row.id); return interruptResult; },
+    unreadToMark() { return this.quickFilter === 'unread' ? this.unread : []; },
+    actionTicket: row => () => authorized.has(row),
+    markAllSeen: async rows => { calls.push(rows.join(',')); return Math.min(markResult, rows.length); }
+  };
+  page.toggleGroup('state/working'); page.toggleFamilyRow({ id: 'main' }); page.toggleIdle('state/idle'); page.toggleIdle('machine/m1');
+  assert.deepEqual(calls.splice(0), ['fold state/working', 'family main', 'fold state/idle', 'idle machine/m1']);
+  assert.deepEqual(feedback.splice(0), ['tap', 'tap', 'tap', 'tap']);
+
+  canFold = false; page.foldAll(true);
+  assert.deepEqual([calls.length, feedback.length, page.filterSheetOpen], [0, 0, true], 'nothing to fold: no tap and the sheet stays');
+  canFold = true; page.foldAll(false);
+  assert.deepEqual([calls.splice(0), feedback.splice(0), page.filterSheetOpen], [['all false'], ['tap'], false]);
+
+  page.interruptRow({ id: 'run' }); await new Promise((resolve) => setTimeout(resolve));
+  interruptResult = false; page.interruptRow({ id: 'gone' }); await new Promise((resolve) => setTimeout(resolve));
+  assert.deepEqual([calls.splice(0), feedback.splice(0)], [['interrupt run', 'interrupt gone'], ['tap']]);
+
+  page.confirmMarkAllSeen();
+  assert.equal(dialog, undefined, 'only the unread filter offers the confirmation');
+  page.workspace.quickFilter = 'unread';
+  page.confirmMarkAllSeen();
+  dialog.primaryButton.action();
+  assert.deepEqual(calls, [], 'cancel sends no requests');
+  page.confirmMarkAllSeen();
+  authorized.delete('b');
+  dialog.secondaryButton.action();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls.splice(0), ['a'], 'only rows from the confirmed owner are admitted');
+  assert.deepEqual(feedback.splice(0), ['tap', 'tap', 'success']);
+  markResult = 0;
+  page.confirmMarkAllSeen();
+  dialog.secondaryButton.action();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(feedback, ['tap'], 'a failed batch has no success feedback');
+});
+
+test('Interrupt, Mark all as read and Collapse / Expand all sit where iOS puts them, and haptics are touch vibration', () => {
+  const source = readFileSync(new URL('../entry/src/main/ets/components/AgentListPage.ets', import.meta.url), 'utf8');
+  const menu = source.slice(source.indexOf('  @Builder sessionMenu('), source.indexOf('  @Builder groupHeader('));
+  assert.ok(menu.indexOf("tr('agent_interrupt')") > menu.indexOf("'agent_unpin' : 'agent_pin'"), 'after Pin, as iOS');
+  assert.match(menu,/if \(this\.workspace\.canInterrupt\(row\)\) \{\s*MenuItem\(\{ content: tr\('agent_interrupt'\)/);
+  const list = source.slice(source.indexOf('  build() {'));
+  assert.ok(list.indexOf('this.markAllSeenRow()') < list.indexOf('ForEach(this.groupBindings'), 'Mark all as read heads the list');
+  assert.equal((source.match(/\.id\('agents\.unread\.mark_all_seen'\)/g) || []).length, 1);
+  const sheet = source.slice(source.indexOf('  @Builder filterSheet('), source.indexOf('  private isRowSelected('));
+  assert.ok(sheet.includes('this.foldAllButton(true, false); this.foldAllButton(false, false)'));
+  assert.ok(sheet.includes('this.environment.fontScale >= 1.5'), 'stacked with large text');
+  assert.ok(source.includes('.enabled(this.workspace.canFoldAll(fold, this.taskSections))'));
+  const haptics = readFileSync(new URL('../entry/src/main/ets/platform/Haptics.ets', import.meta.url), 'utf8');
+  assert.ok(haptics.includes("EFFECT_SOFT, 'touch'"), 'the phone touch-vibration setting governs it');
+  assert.ok(haptics.includes('EFFECT_NOTICE_SUCCESS'));
+  const module = readFileSync(new URL('../entry/src/main/module.json5', import.meta.url), 'utf8');
+  assert.ok(module.includes('"ohos.permission.VIBRATE"'));
 });
 
 test('Agents keeps its horizontal filter buttons keyed by status during a cold start', () => {

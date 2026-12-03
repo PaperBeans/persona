@@ -127,11 +127,17 @@ func (p *proc) removeSockets() {
 	}
 }
 
+var errSlotTimeout = errors.New("slot timed out")
+
 // await reads p's messages until want: hello is kept on the way. A failed message, the slot exiting or the time
 // running out is the error.
 func (e *edge) await(p *proc, want string, within time.Duration) error {
-	t := time.NewTimer(within)
-	defer t.Stop()
+	var deadline <-chan time.Time
+	if within > 0 {
+		t := time.NewTimer(within)
+		defer t.Stop()
+		deadline = t.C
+	}
 	for {
 		select {
 		case m, ok := <-p.msgs:
@@ -148,12 +154,38 @@ func (e *edge) await(p *proc, want string, within time.Duration) error {
 			if m.T == want {
 				return nil
 			}
-		case <-t.C:
-			return fmt.Errorf("no %s within %s", want, within)
+		case <-deadline:
+			return fmt.Errorf("no %s within %s: %w", want, within, errSlotTimeout)
 		case <-e.ctx.Done():
 			return e.ctx.Err()
 		}
 	}
+}
+
+func (e *edge) awaitActivation(p *proc, controlled bool) error {
+	err := e.await(p, MsgReady, e.activationWait(controlled))
+	if err == nil {
+		return nil
+	}
+	if e.ctx.Err() == nil && e.o.ClaimActivationRollback != nil {
+		if blocked := e.o.ClaimActivationRollback(p.hello.Build, controlled); blocked != nil {
+			if errors.Is(err, errSlotTimeout) {
+				// The candidate owns the commit boundary. Hold traffic until it reports readiness or exits.
+				e.logf("hub edge: slot %s is still activating and rollback is blocked: %v", p.name, blocked)
+				err = e.await(p, MsgReady, 0)
+				if err == nil {
+					return nil
+				}
+				if e.ctx.Err() != nil {
+					e.release(p)
+					return e.ctx.Err()
+				}
+			}
+			return fmt.Errorf("%w: %w", errUpdateRecovery, errors.Join(err, blocked))
+		}
+	}
+	e.kill(p)
+	return err
 }
 
 // kill ends p and what it started, at once.
@@ -194,8 +226,7 @@ func (e *edge) startActive(binary string) (*proc, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := e.await(p, MsgReady, e.activationWait(controlled)); err != nil {
-		e.kill(p)
+	if err := e.awaitActivation(p, controlled); err != nil {
 		return nil, err
 	}
 	e.logf("hub edge: slot %s serving (%s, build %d)", p.name, p.hello.Version, p.hello.Build)

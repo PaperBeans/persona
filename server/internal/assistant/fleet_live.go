@@ -246,7 +246,11 @@ func (s *Service) fleetStats() FleetStats {
 	u := s.devs.Usage()
 	st := FleetStats{TPM: round2(u.TPM), Tokens: round2(u.Tokens), Requests: int(round2(int64(u.Requests)))}
 	for _, m := range u.Machines {
-		st.Loads = append(st.Loads, FleetLoad{ID: m.ID, Name: s.machineName(m.ID), Percent: loadPercent(m.Load)})
+		st.Loads = append(st.Loads, FleetLoad{
+			ID:      assistantwire.FleetLoadID(m.ID),
+			Name:    s.machineName(string(m.ID)),
+			Percent: loadPercent(m.Load),
+		})
 	}
 	return st
 }
@@ -506,11 +510,11 @@ func (r *fleetRound) buildFleet(l i18n.Lang, agents []fleetInput, ixs []proto.In
 	st.Working, st.Unread = len(working), len(unread)
 	switch {
 	case st.NeedsYou > 0:
-		st.Phase = "needsYou"
+		st.Phase = assistantwire.FleetPhaseNeedsYou
 	case st.Working > 0:
-		st.Phase = "working"
+		st.Phase = assistantwire.FleetPhaseWorking
 	case st.Unread > 0:
-		st.Phase = "done"
+		st.Phase = assistantwire.FleetPhaseDone
 	}
 	if len(working) > 0 {
 		st.WorkingSince = working[0].since
@@ -525,9 +529,14 @@ func (r *fleetRound) buildFleet(l i18n.Lang, agents []fleetInput, ixs []proto.In
 	}
 	for _, u := range unread[:min(len(unread), fleetMaxItems-len(st.Items))] {
 		sess := u.agent.Session
-		st.Items = append(st.Items, FleetItem{ID: sess.MachineID + "/" + sess.SessionID, Title: fleetview.AgentTitle(sessionTitle(sess), fleetTitleMax),
-			Place: fleetview.AgentPlace(u.agent.Machine, sess, fleetPlaceMax), Kind: "unread",
-			Detail: clip(oneLine(firstLine(sess.LastText)), fleetDetailMax), Since: u.since})
+		st.Items = append(st.Items, FleetItem{
+			ID:     assistantwire.FleetItemID(sess.MachineID + "/" + sess.SessionID),
+			Title:  fleetview.AgentTitle(sessionTitle(sess), fleetTitleMax),
+			Place:  fleetview.AgentPlace(u.agent.Machine, sess, fleetPlaceMax),
+			Kind:   assistantwire.FleetItemKindUnread,
+			Detail: clip(oneLine(firstLine(sess.LastText)), fleetDetailMax),
+			Since:  u.since,
+		})
 	}
 	return st
 }
@@ -557,8 +566,13 @@ func workingSince(a *fleetInput) time.Time {
 // workingItem is the item of a working agent.
 func workingItem(l i18n.Lang, w shownAgent) FleetItem {
 	sess := w.agent.Session
-	it := FleetItem{ID: sess.MachineID + "/" + sess.SessionID, Title: fleetview.AgentTitle(sessionTitle(sess), fleetTitleMax),
-		Place: fleetview.AgentPlace(w.agent.Machine, sess, fleetPlaceMax), Kind: "working", Since: w.since}
+	it := FleetItem{
+		ID:    assistantwire.FleetItemID(sess.MachineID + "/" + sess.SessionID),
+		Title: fleetview.AgentTitle(sessionTitle(sess), fleetTitleMax),
+		Place: fleetview.AgentPlace(w.agent.Machine, sess, fleetPlaceMax),
+		Kind:  assistantwire.FleetItemKindWorking,
+		Since: w.since,
+	}
 	if sess.BackgroundWorking {
 		it.Background, it.Detail = true, backgroundDetail(l, sess)
 		it.Progress = backgroundProgress(sess)

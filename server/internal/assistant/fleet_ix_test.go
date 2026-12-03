@@ -900,7 +900,7 @@ func TestStaleAwakenedWaiterCannotFinishReplacement(t *testing.T) {
 	}
 	for _, raw := range ft.toldOf(assistantwire.EventFleetResolved) {
 		var event assistantwire.FleetResolved
-		if json.Unmarshal(raw, &event) == nil && event.ID == second.ID && event.CreatedAt.Equal(second.CreatedAt) {
+		if json.Unmarshal(raw, &event) == nil && string(event.ID) == second.ID && event.CreatedAt.Equal(second.CreatedAt) {
 			t.Fatalf("stale waiter withdrew the replacement occurrence: %+v", event)
 		}
 	}
@@ -928,7 +928,7 @@ func TestFinishPreparedCannotFinishReplacement(t *testing.T) {
 	}
 	for _, raw := range ft.toldOf(assistantwire.EventFleetResolved) {
 		var event assistantwire.FleetResolved
-		if json.Unmarshal(raw, &event) == nil && event.ID == second.ID && event.CreatedAt.Equal(second.CreatedAt) {
+		if json.Unmarshal(raw, &event) == nil && string(event.ID) == second.ID && event.CreatedAt.Equal(second.CreatedAt) {
 			t.Fatalf("stale prepared finalizer withdrew the replacement occurrence: %+v", event)
 		}
 	}
@@ -1006,7 +1006,7 @@ func TestRestartResolvesTheCardsTheLastManagerLeft(t *testing.T) {
 			t.Fatalf("the hub's full list = %+v", full.Interactions)
 		}
 	}
-	if len(resolved) != 1 || resolved[0].ID != asked.ID || asked.CreatedAt.IsZero() || !resolved[0].CreatedAt.Equal(asked.CreatedAt) {
+	if len(resolved) != 1 || string(resolved[0].ID) != asked.ID || asked.CreatedAt.IsZero() || !resolved[0].CreatedAt.Equal(asked.CreatedAt) {
 		t.Fatalf("resolved for the hub = %+v, want occurrence %s at %s", resolved, asked.ID, asked.CreatedAt)
 	}
 }
@@ -1183,7 +1183,7 @@ func (ft *fleetTest) hubCards() map[string]bool {
 		case assistantwire.EventFleetResolved:
 			var p assistantwire.FleetResolved
 			if json.Unmarshal(t.params, &p) == nil {
-				delete(cards, p.ID)
+				delete(cards, string(p.ID))
 			}
 		}
 	}
@@ -1296,7 +1296,7 @@ func TestEndToldAgainLeavesANewerCardUnderTheSameID(t *testing.T) {
 	newer.CreatedAt = old.CreatedAt.Add(time.Second)
 	var once sync.Once
 	h.hook = func(event string, params any) {
-		if p, ok := params.(assistantwire.FleetResolved); !ok || event != assistantwire.EventFleetResolved || p.ID != old.ID {
+		if p, ok := params.(assistantwire.FleetResolved); !ok || event != assistantwire.EventFleetResolved || p.ID != assistantwire.FleetResolvedID(old.ID) {
 			return
 		}
 		once.Do(func() {

@@ -41,6 +41,8 @@ type Options struct {
 	// AdmitStart also reports whether a cold start needs the controlled maintenance window.
 	AdmitStart  func(binary string) (controlled bool, err error)
 	AdmitSwitch func(Msg) error
+	// ClaimActivationRollback fences commit before a failed activation can stop the candidate.
+	ClaimActivationRollback func(build int64, controlled bool) error
 
 	// Budgets (zero: the defaults), for the tests.
 	HoldMax, StandbyWait, ReleaseWait, ActivateWait, ConfirmWait time.Duration

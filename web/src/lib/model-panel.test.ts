@@ -18,8 +18,10 @@ import {
   modelCount,
   overrideKey,
   panelSections,
+  knownPrice,
   priceAmount,
-  priceTier,
+  priceLines,
+  priceShort,
   pushRecent,
   RECENT_MAX,
   removeFavorite,
@@ -340,17 +342,48 @@ describe("geometry and colors", () => {
     expect(effortColorAt(["low", "medium", "high"], 1.25)).toBe("color-mix(in srgb, var(--effort-high) 25%, var(--effort-medium))");
   });
 
-  it("maps known output prices to tiers and writes small prices without losing them", () => {
-    expect(priceTier({ input: 1, output: 3 })).toBe(1);
-    expect(priceTier({ input: 2, output: 10 })).toBe(2);
-    expect(priceTier({ input: 4, output: 20 })).toBe(3);
-    expect(priceTier({ input: 4, output: Number.NaN })).toBeUndefined();
-    expect(priceTier({ input: -1, output: 20 })).toBeUndefined();
-    expect(priceTier({ input: 4, output: 20, cache_read: -0.1 })).toBeUndefined();
-    expect(priceAmount(20)).toBe("20");
-    expect(priceAmount(0.2)).toBe("0.2");
-    expect(priceAmount(0.0036)).toBe("0.0036");
-    expect(priceAmount(1.23456)).toBe("1.23");
+  it("says a known price in figures, and a malformed one is unknown rather than guessed", () => {
+    const opusPrice = { input: 4, output: 20, cache_read: 0.2, cache_write: 5, cache_write_1h: 8 };
+    expect(knownPrice(opusPrice)).toBe(opusPrice);
+    expect(knownPrice({ input: 0, output: 0 })).toEqual({ input: 0, output: 0 });
+    expect(knownPrice(undefined)).toBeUndefined();
+    expect(knownPrice({ input: 4, output: Number.NaN })).toBeUndefined();
+    expect(knownPrice({ input: -1, output: 20 })).toBeUndefined();
+    expect(knownPrice({ input: 4, output: 20, cache_read: -0.1 })).toBeUndefined();
+    expect(knownPrice({ input: 4, output: 20, cache_write_1h: Number.POSITIVE_INFINITY })).toBeUndefined();
+    expect(knownPrice({ input: 4 } as unknown as { input: number; output: number })).toBeUndefined();
+    expect(priceShort(opusPrice)).toBe("$4 / $20");
+    expect(priceShort({ input: 0.15, output: 0.6 })).toBe("$0.15 / $0.6");
+    // every figure the price states; the two cache writes under one heading only when they differ
+    expect(priceLines(opusPrice)).toEqual([
+      { kind: "input", amount: "$4" },
+      { kind: "output", amount: "$20" },
+      { kind: "cache_read", amount: "$0.2" },
+      { kind: "cache_write" },
+      { kind: "cache_write_5m", amount: "$5" },
+      { kind: "cache_write_1h", amount: "$8" },
+    ]);
+    expect(priceLines({ input: 1, output: 5, cache_write: 1.25 })).toEqual([
+      { kind: "input", amount: "$1" },
+      { kind: "output", amount: "$5" },
+      { kind: "cache_write", amount: "$1.25" },
+    ]);
+    expect(priceLines({ input: 1, output: 5, cache_write: 1.25, cache_write_1h: 1.25 }).map((l) => l.kind)).toEqual(["input", "output", "cache_write"]);
+    expect(priceLines({ input: 1, output: 5, cache_write_1h: 2 }).map((l) => l.kind)).toEqual(["input", "output", "cache_write", "cache_write_1h"]);
+    expect(priceLines({ input: 2, output: 10 }).map((l) => l.kind)).toEqual(["input", "output"]);
+  });
+
+  it("writes prices short in the page's number format, and small ones without losing them", () => {
+    expect(priceAmount(20)).toBe("$20");
+    expect(priceAmount(0.2)).toBe("$0.2");
+    expect(priceAmount(1.23456)).toBe("$1.23");
+    expect(priceAmount(1500)).toBe("$1500");
+    expect(priceAmount(0)).toBe("$0");
+    // under a cent, two significant digits: a positive price never reads $0
+    expect(priceAmount(0.0036)).toBe("$0.0036");
+    expect(priceAmount(0.00004)).toBe("$0.00004");
+    expect(priceAmount(0.0000123)).toBe("$0.000012");
+    expect(priceShort({ input: 0, output: 0 })).toBe("$0 / $0");
   });
 
   it("writes context windows short", () => {

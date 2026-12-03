@@ -269,8 +269,8 @@ func RunDevelopment(ctx context.Context, dir string, build update.Build, log io.
 		}, env, args)
 		var fenceErr error
 		if cutover.active() {
-			// The child itself does part of preflight, including pg_dump. Only a worker that
-			// reached the migration boundary can fail a controlled trial.
+			// A stopped backup or writer check can fail before commit. Only a worker that
+			// reached the migration boundary can blacklist a controlled trial.
 			workerFailed = workerFailed && cutover.crossedCommitBoundary()
 			fenceErr = cutover.rollbackUnconfirmed()
 		}

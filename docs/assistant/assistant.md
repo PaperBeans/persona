@@ -1378,6 +1378,11 @@ A long-used main chat accumulates large context; users can replace it: `POST /ap
 1. Reject if the old main chat is answering or compacting (409 `busy`); App supplies its observed main-chat id (`expect`), rejecting if another device already changed it (409 `main_changed`) rather than replacing the new one again.
 2. Carry background (`carry: summary`, default): node `assistant.handoff` extracts the latest compaction summary from the old transcript (Claude `isCompactSummary`, Codex `compacted`, up to 12k characters)
    plus subsequent text messages (up to 12, 6000 characters, `<persona-context>` removed), stored in settings `assistant.main_handoff`.
+   With `assistant.main_handoff_skips_background` on (`persona_settings` only; off by default), the manager asks the handoff
+   with `skip_background`, and those messages are only the owner's own exchanges: a round the owner did not start
+   (supervision, another conversation's message, a patrol, a follow-up, a task notice; `prompts.BackgroundRounds`, the same
+   kinds as "Interjecting while it answers") is left out with its replies, by the node and by the hub's stored history
+   alike. The summary is carried either way. A node that predates the flag ignores it and hands over every round.
 3. Clear `assistant.main`, add old id to `assistant.former_main` (up to 10, in profile `keep`, so hub ensures node always lists them),
    rename "Old main chat · Through M/D" (user-assigned, not overridden by autonaming), archive—all in one assistant operation.
 4. The next main-chat message creates a new session (App `POST /api/v1/assistant/conversations` with `main:true`, Lark bot / plugin main-chat sends created by assistant with `main`, all via `startMain`),

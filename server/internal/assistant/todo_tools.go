@@ -267,6 +267,22 @@ func (s *Service) toolTodoGet(ctx context.Context, machine, self string, args js
 			fmt.Fprintf(&b, "stage %s %s\n", cmpOr(t.Stage, "-"), t.PRURL)
 		}
 	}
+	if t.Phase != "" {
+		fmt.Fprintf(&b, "phase: %s\n", t.Phase)
+	}
+	if t.WaitState != nil {
+		if raw, err := json.Marshal(t.WaitState); err == nil {
+			fmt.Fprintf(&b, "wait_state: %s\n", raw)
+		}
+	}
+	if t.Supervision != nil {
+		fmt.Fprintf(&b, "supervision.state: %s\n", t.Supervision.state(t))
+		if parked := t.Supervision.parked(); parked != nil {
+			if raw, err := json.Marshal(parked); err == nil {
+				fmt.Fprintf(&b, "supervision.parked: %s\n", raw)
+			}
+		}
+	}
 	if strings.TrimSpace(t.Notes) != "" {
 		b.WriteString("notes:\n" + clip(strings.TrimSpace(t.Notes), 4000) + "\n")
 	}

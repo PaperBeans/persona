@@ -156,6 +156,7 @@ export function newAgentPanel({ launchers, listOf, choice, configured, runs, tie
         if (m.default_effort && agent !== "codex") row.defaultEffort = m.default_effort;
         if (m.custom) row.custom = true;
         if (m.edge_tier) row.edgeTier = m.edge_tier;
+        if (m.price) row.price = m.price;
         models.push(row);
       }
       if (typed && list !== null) p.typable = true;

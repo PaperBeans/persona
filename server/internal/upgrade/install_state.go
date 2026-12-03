@@ -248,6 +248,16 @@ func (s InstallState) Inspect() (InstallStatus, error) {
 	return InstallStatus{record: r}, nil
 }
 
+// CheckRollback reads the current verdict before a supervisor claims its pending record.
+// RollbackPrograms must still claim the attempt because the verdict may change after this read.
+func (s InstallState) CheckRollback(expected string) error {
+	status, err := s.Inspect()
+	if err != nil || status.AttemptID().String() != expected || status.BlocksRollback() {
+		return errors.Join(ErrInstallState, err)
+	}
+	return nil
+}
+
 // Begin records the intended switch before any candidate can acquire commit permission.
 func (s InstallState) Begin(intent SwitchIntent) (AttemptID, error) {
 	return s.begin(intent, nil)

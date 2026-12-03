@@ -23,7 +23,7 @@ type SessionCreationIntent struct{ CreationID, Incarnation string }
 
 func (d *DB) BeginSessionCreation(ctx context.Context, machine string, caller devicewire.Caller, authority devicewire.ShareAuthority) (SessionCreationIntent, error) {
 	var intent SessionCreationIntent
-	if caller.Kind != "device" || caller.OwnerSubject == "" || caller.Issuer == "" || caller.Issuer != authority.Issuer || machine != authority.Machine || authority.Generation == "" {
+	if caller.Kind != devicewire.CallerKindDevice || caller.OwnerSubject == "" || caller.Issuer == "" || caller.Issuer != authority.Issuer || machine != authority.Machine || authority.Generation == "" {
 		return intent, ErrOwnerAdmission
 	}
 	intent.CreationID, intent.Incarnation = rand.Text(), rand.Text()

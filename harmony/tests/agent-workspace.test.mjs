@@ -145,6 +145,62 @@ test('Needs You leaves out a waiting row whose every card its supervisor holds, 
   assert.equal(workspace.filterCounts.needsYou,4);
 });
 
+test('still-running roots keep their order on heartbeat while new work, priority changes and pins remain actionable', async () => {
+  const event = (id, minute, phase = 'working') => agent(id, {updated_at:'2026-11-15T10:' + minute + ':00Z',
+    view:{phase, reason:{kind:phase === 'working' ? 'turn' : 'terminal_dialog'}, rank:phase === 'working' ? 20 : 0}});
+  const { workspace, client } = await opened({ sessions:[event('one','02'), event('two','01')] });
+  const members = section => workspace.groups.find(group => group.id === section)?.rows.map(row => row.id) || [];
+  assert.deepEqual(members('state/working'), ['one','two']);
+  client.sessions = [event('new','07'), event('two','06'), event('one','02')]; workspace.update(client,false);
+  assert.deepEqual(members('state/working'), ['one','two','new']);
+  client.sessions = [event('one','09','needs_you'), event('new','08'), event('two','03')]; workspace.update(client,false);
+  assert.deepEqual(members('state/needs'), ['one']);
+  assert.deepEqual(members('state/working'), ['two','new']);
+  client.sessions = [event('one','12'),event('new','11'),event('two','10')]; workspace.update(client,false);
+  assert.deepEqual(members('state/working'), ['two','new','one']);
+  await workspace.togglePin(client.sessions[0]);
+  assert.deepEqual(members('pinned'), ['one']);
+  assert.deepEqual(members('state/working'), ['two','new']);
+  workspace.setGroupingMode('recent');
+  assert.equal(workspace.groups.find(group => group.presentation === 'recent').rows[0].id, 'new');
+});
+
+test('Recent anchors running peers during heartbeats, keeps other chronological slots, and reseeds after explicit filters', async () => {
+  const at = (id, minute, phase = 'working') => agent(id, {status: phase === 'done' ? 'done' : 'working',
+    state: phase === 'done' ? 'unread' : 'working', updated_at:'2026-11-15T10:'+minute+':00Z',
+    view:{ phase, reason:{kind:phase === 'working' ? 'turn' : 'unread'}, rank:phase === 'working' ? 20 : 30 }});
+  const {workspace,client}=await opened({sessions:[at('one','31'),at('done','29','done'),at('two','27'),at('other','22','done')]});
+  workspace.setGroupingMode('recent');
+  const ids=()=>workspace.groups.find(group=>group.presentation==='recent').rows.map(row=>row.id);
+  assert.deepEqual(ids(),['one','done','two','other']);
+  // Native chronological slots are two, other, one, done, new. Only the surviving running peers exchange slots.
+  client.sessions=[at('two','47'),at('other','44','done'),at('one','40'),at('done','36','done'),at('new','33')];
+  workspace.update(client,false);
+  assert.deepEqual(ids(),['one','other','two','done','new']);
+  workspace.setQuickFilter('working');
+  assert.deepEqual(ids(),['two','one','new']);
+  workspace.setQuickFilter('all');
+  assert.deepEqual(ids(),['two','other','one','done','new']);
+  await workspace.togglePin(client.sessions[2]);
+  assert.deepEqual(workspace.groups.find(group=>group.id==='pinned').rows.map(row=>row.id),['one']);
+  assert.deepEqual(ids(),['two','other','done','new']);
+});
+
+test('unprioritized heartbeat cannot reorder working spaces or siblings inside an app project', async () => {
+  const event = (id, space, minute) => agent(id,{space_id:'project-'+space,space_name:space,cwd:'/work/'+space,
+    agent:'codex',agent_surface:'desktop',space_kind:'codex_app',updated_at:'2026-11-15T10:'+minute+':00Z'});
+  const {workspace, client}=await opened({sessions:[event('one','Alpha','02'),event('two','Beta','01')]});
+  for (const mode of ['space','app']) {
+    client.sessions=[event('one','Alpha','02'),event('two','Beta','01')];workspace.update(client,false);
+    workspace.setGroupingMode(mode);
+    const groups=()=>workspace.groups.filter(group=>mode==='space' ? group.id!=='state/needs' : group.presentation==='app-project');
+    const original=groups().map(group=>group.id);assert.equal(original.length,2);
+    client.sessions=[event('two','Beta','08'),event('one','Alpha','02')];workspace.update(client,false);
+    assert.deepEqual(groups().map(group=>group.id),original);
+    if(mode==='app') {assert.equal(groups()[0].firstProject,true);assert.equal(groups()[1].lastProject,true);}
+  }
+});
+
 test('the Agents list reads the manager\'s view over the frozen state and cards', async () => {
   const view = (phase, reason, rank, counted) => ({ phase, reason, rank, ...(counted ? { counted } : {}) });
   const sessions = [
@@ -741,9 +797,9 @@ test('the whole group header announces the section, count and next fold action; 
   assert.match(source,/return tr\(STATE_LABELS\[group\.id\] \|\| ''\) \|\| group\.machineName/);
   assert.match(header,/Button\(\{ type: ButtonType.Normal \}\)[\s\S]*Text\(this\.groupTitle\(binding\.value\)\)[\s\S]*String\(this\.groupHeaderCount\(binding\.value\)\)/);
   assert.match(header,/accessibilityText\(this\.groupTitle\(binding\.value\)[\s\S]*groupHeaderCount\(binding\.value\)[\s\S]*tr\(binding\.value\.folded \? 'agent_expand' : 'agent_collapse'\)/);
-  assert.match(header,/\.onClick\(\(\) => this\.workspace\.toggleFold\(binding\.value\.id\)\)\.id\('agents\.group\.toggle.'/);
+  assert.match(header,/\.onClick\(\(\) => this\.toggleGroup\(binding\.value\.id\)\)\.id\('agents\.group\.toggle.'/);
   assert.match(source,/String\(binding\.value\.totalRowCount\s*-\s*binding\.value\.rows\.length\)\s*\+\s*' '\s*\+\s*tr\('agent_group_more_idle'\)/);
-  assert.ok(source.includes('this.workspace.toggleIdleRows(binding.value.id)'));
+  assert.ok(source.includes('this.toggleIdle(binding.value.id)'));
 });
 
 test('merged rows with identical runtime ids isolate pin, mute and mutation ownership',async()=>{
@@ -1265,4 +1321,160 @@ test('folded rows use the most urgent manager view, preserve parent attention an
   const { workspace: waiting } = await opened({ sessions: [urgent, child] });
   assert.equal(waiting.familyView(urgent).reason.kind, 'terminal_dialog');
   assert.deepEqual(waiting.groups.find(group => group.id === 'state/needs').rows.map(row => row.id), ['root']);
+});
+
+test('Interrupt is offered on a running or waiting turn its source can stop, and posts the existing route', async () => {
+  const running = agent('run');
+  const waiting = agent('wait', { state: 'needs_you', status: 'needs_you' });
+  const idle = agent('rest', { state: 'idle', status: 'idle' });
+  const refused = agent('refused', { source_kind: 'claude_desktop', capabilities: { read: true, send: true, interrupt: false } });
+  const allowed = agent('allowed', { source_kind: 'claude_desktop', capabilities: { read: true, send: true, interrupt: true } });
+  const locked = agent('locked', { read_only_reason: 'history' });
+  const { workspace, state } = await opened({ sessions: [running, waiting, idle, refused, allowed, locked] });
+  assert.deepEqual([running, waiting, idle, refused, allowed, locked].map((row) => workspace.canInterrupt(row)),
+    [true, true, false, false, true, false]);
+  state.calls.length = 0;
+  assert.equal(await workspace.interrupt(idle), false);
+  assert.equal(await workspace.interrupt(running), true);
+  assert.deepEqual(state.calls.filter((call) => call.path.includes('/sessions/')).map((call) => [call.method, call.path, call.body]), [
+    ['POST', '/api/v1/sessions/m1/run/interrupt', {}]
+  ]);
+  state.blocked.add('/api/v1/sessions/m1/wait/interrupt');
+  assert.equal(await workspace.interrupt(waiting), false, 'a request already in flight is not sent twice');
+});
+
+test('a large confirmed unread batch bounds concurrent requests and counts every accepted row', async () => {
+  const sessions = Array.from({ length: 11 }, (_, index) =>
+    agent('sample-' + index, { state: 'unread', status: 'done' }));
+  const { workspace, state } = await opened({ sessions });
+  workspace.setQuickFilter('unread');
+  let inFlight = 0, peak = 0;
+  state.request = async call => {
+    if (!call.path.endsWith('/seen')) return undefined;
+    inFlight++;
+    peak = Math.max(peak, inFlight);
+    await new Promise(resolve => setImmediate(resolve));
+    inFlight--;
+    return { ok: true };
+  };
+  assert.equal(await workspace.markAllSeen(), sessions.length);
+  assert.equal(peak, 4);
+  assert.equal(workspace.unreadToMark().length, 0);
+});
+
+test('Mark all as read resolves the unread members of a collapsed family', async () => {
+  const parent = agent('parent', { state:'idle', status:'done' });
+  const child = id => agent(id, { parent_session_id:parent.id, state:'unread', status:'done' });
+  const { workspace, state } = await opened({ sessions:[parent, child('first'), child('second')] });
+  workspace.setQuickFilter('unread');
+  assert.deepEqual(workspace.visibleRows().map(row => row.id), ['parent']);
+  assert.equal(workspace.filterCounts.unread, 1);
+  const targets = workspace.unreadToMark();
+  assert.deepEqual(targets.map(row => row.id).sort(), ['first', 'second']);
+  state.calls.length = 0;
+  assert.equal(await workspace.markAllSeen(targets), 2);
+  assert.deepEqual(state.calls.filter(call => call.method === 'POST').map(call => call.path).sort(),
+    ['/api/v1/sessions/m1/first/seen', '/api/v1/sessions/m1/second/seen']);
+});
+
+test('Mark all as read under Unread marks every listed row at once and puts back a row the hub refuses', async () => {
+  const first = agent('first', { state: 'unread', status: 'done' });
+  const second = agent('second', { state: 'unread', status: 'done', machine_id: 'm2' });
+  const quiet = agent('keep-muted', { state: 'unread', status: 'done' });
+  const { workspace, state } = await opened({ sessions: [first, second, quiet, agent('busy')], machines: [machine('m1'), machine('m2')] });
+  assert.deepEqual(workspace.unreadToMark(), [], 'only under the Unread filter');
+  workspace.setGroupingMode('machine');
+  workspace.setQuickFilter('unread');
+  workspace.toggleFold('machine/work|m2');
+  assert.equal(workspace.visibleRows().some((row) => row.id === 'second'), false);
+  assert.deepEqual(workspace.unreadToMark().map((row) => row.id).sort(), ['first', 'second'], 'a folded group counts; a muted row does not');
+  assert.equal(workspace.counts.unread, 2, 'the chip counts the same rows');
+
+  let release; const held = new Promise((resolve) => { release = resolve; });
+  state.request = async (call) => {
+    if (!call.path.endsWith('/seen')) return undefined;
+    await held;
+    if (call.path.includes('/second/')) throw new Error('refused');
+    return { ok: true };
+  };
+  state.calls.length = 0;
+  const done = workspace.markAllSeen();
+  assert.equal(workspace.counts.unread, 0, 'the rows leave Unread before the hub answers');
+  assert.deepEqual(workspace.unreadToMark(), []);
+  assert.equal(workspace.busy, true);
+  release();
+  assert.equal(await done, 1, 'only the accepted row counts as read');
+  assert.deepEqual(state.calls.map((call) => [call.method, call.path]).sort(), [
+    ['POST', '/api/v1/sessions/m1/first/seen'], ['POST', '/api/v1/sessions/m2/second/seen']
+  ]);
+  assert.equal(workspace.latestSourceRows.find((row) => row.id === 'first').state, 'idle');
+  assert.equal(workspace.latestSourceRows.find((row) => row.id === 'second').state, 'unread', 'the refused row comes back');
+  assert.equal(workspace.counts.unread, 1);
+  assert.equal(workspace.error, 'failed');
+  assert.equal(workspace.busy, false);
+});
+
+test('Collapse all folds every group but Needs you, Expand all opens them with Idle, and neither acts during search', async () => {
+  const sessions = [agent('w1'), agent('n1', { state: 'needs_you', status: 'needs_you', machine_id: 'm2' }),
+    agent('i1', { state: 'idle', status: 'idle' }), agent('u1', { state: 'unread', status: 'done', machine_id: 'm2' })];
+  const { workspace } = await opened({ sessions, machines: [machine('m1'), machine('m2')] });
+  workspace.setGroupingMode('machine');
+  assert.equal(workspace.groups[0].id, 'state/needs');
+  assert.equal(workspace.canFoldAll(false), false, 'nothing is folded yet');
+  workspace.foldAll(true);
+  assert.deepEqual(workspace.groups.filter((group) => group.id !== 'state/needs').map((group) => group.folded), [true, true]);
+  assert.deepEqual(workspace.groups[0].rows.map((row) => row.id), ['n1'], 'Needs you stays open');
+  assert.equal(workspace.canFoldAll(true), false);
+  assert.equal(workspace.canFoldAll(false), true);
+
+  workspace.setGroupingMode('state');
+  const byStatus = (id) => workspace.groups.find((group) => group.id === id);
+  assert.equal(byStatus('state/idle').folded, true, 'Idle folds by default');
+  workspace.foldAll(false);
+  assert.equal(workspace.groups.every((group) => !group.folded), true, 'Expand all opens Idle too');
+  workspace.foldAll(true);
+  assert.equal(byStatus('state/needs').folded, false, 'By Status keeps its Needs you group open');
+  assert.equal(byStatus('state/idle').folded, true);
+  assert.equal(byStatus('state/working').folded, true);
+
+  workspace.setSearch('w1');
+  assert.equal(workspace.canFoldAll(true), false);
+  assert.equal(workspace.canFoldAll(false), false);
+});
+
+test('the quick filter chips leave out a muted row that is unread or working, as the filters list it (iOS filterCounts)', async () => {
+  const sessions = [agent('first', { state: 'unread', status: 'done' }), agent('keep-muted', { state: 'unread', status: 'done' }),
+    agent('busy'), agent('muted-busy', { space_name: 'space' }), agent('ask', { state: 'needs_you', status: 'needs_you', space_name: 'space' })];
+  const { workspace } = await opened({ sessions });
+  assert.equal(workspace.isMuted(sessions[3]), true, 'muted through its space');
+  assert.deepEqual([workspace.counts.unread, workspace.counts.working, workspace.counts.needsYou], [1, 1, 1], 'a muted row that needs you still counts');
+  for (const quick of ['unread', 'working']) {
+    workspace.setQuickFilter(quick);
+    assert.equal(workspace.visibleRows().length, workspace.counts[quick], quick + ': the chip says what the filter lists');
+  }
+  workspace.setSearch('Agent first');
+  assert.equal(workspace.counts.unread, 1);
+});
+
+test('Collapse all and Expand all fold the To-do and Direction sections and stay off in Recently Used', async () => {
+  const { workspace } = await opened({ sessions: [agent('w1'), agent('i1', { state: 'idle', status: 'idle' })], machines: [machine('m1')] });
+  workspace.supportsTodos = true;
+  workspace.setGroupingMode('recent');
+  assert.equal(workspace.groupingMode, 'recent');
+  assert.deepEqual([workspace.canFoldAll(true), workspace.canFoldAll(false)], [false, false], 'nothing in Recently Used folds');
+
+  workspace.setGroupingMode('todo');
+  assert.equal(workspace.groupingMode, 'todo');
+  const sections = [{ key: 'todo/a', folded: false }, { key: 'todo/b', folded: true }];
+  assert.deepEqual([workspace.canFoldAll(true, sections), workspace.canFoldAll(false, sections)], [true, true]);
+  workspace.foldAll(true, sections);
+  assert.deepEqual(sections.map((section) => workspace.groupingFolded(section.key, section.folded)), [true, true]);
+  assert.equal(workspace.canFoldAll(true, sections), false, 'everything is folded');
+  workspace.foldAll(false, sections);
+  assert.deepEqual(sections.map((section) => workspace.groupingFolded(section.key, section.folded)), [false, false],
+    'Expand all opens a section folded by default too');
+  assert.equal(workspace.canFoldAll(false, sections), false);
+  assert.equal(workspace.folded.filter((entry) => entry.includes('todo/')).length, 2, 'one entry per section');
+  workspace.setSearch('w');
+  assert.equal(workspace.canFoldAll(true, sections), false, 'not during search');
 });

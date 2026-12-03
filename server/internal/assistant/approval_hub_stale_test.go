@@ -129,7 +129,7 @@ func TestPreparedHubLostHandleReportsOriginalConversationExactlyOnce(t *testing.
 			select {
 			case raw := <-discarded:
 				var discard assistantwire.FleetApprovalDiscard
-				if err := json.Unmarshal(raw, &discard); err != nil || discard.InteractionID != id || discard.Status != "stale" {
+				if err := json.Unmarshal(raw, &discard); err != nil || string(discard.InteractionID) != id || discard.Status != "stale" {
 					t.Fatalf("discard request = %s, %v", raw, err)
 				}
 			case <-time.After(5 * time.Second):

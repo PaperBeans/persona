@@ -288,7 +288,7 @@ func TestDevelopmentWatchRetainsJournalUntilRestart(t *testing.T) {
 			}
 			restartFailure := errors.New("restored program could not start")
 			restarted := false
-			err = Watch(context.Background(), srv.Client(), p, PendingPath(dir), time.Now(), time.Millisecond,
+			err = Watch(context.Background(), srv.Client(), p, PendingPath(dir), time.Now(), time.Millisecond, nil,
 				func() error { return RestoreAll(p) }, func() error {
 					restarted = true
 					if got, err := os.ReadFile(target); err != nil || string(got) != "old program" {

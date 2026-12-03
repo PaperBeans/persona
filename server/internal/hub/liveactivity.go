@@ -98,7 +98,7 @@ func forDevice(s FleetState, p NotifyPrefs, stats FleetStats) FleetState {
 func pickLoad(loads []FleetLoad, machine string) []FleetLoad {
 	var best *FleetLoad
 	for i := range loads {
-		if loads[i].ID == machine {
+		if string(loads[i].ID) == machine {
 			return []FleetLoad{loads[i]}
 		}
 		if best == nil || loads[i].Percent > best.Percent {
@@ -130,7 +130,7 @@ func needsYouIDs(s FleetState) map[string]bool {
 	out := map[string]bool{}
 	for _, it := range s.Items {
 		if it.Kind != "working" && it.Kind != "unread" {
-			out[it.ID+"#"+it.Interaction+"#"+strconv.FormatFloat(it.Since, 'f', -1, 64)] = true
+			out[string(it.ID)+"#"+it.Interaction+"#"+strconv.FormatFloat(it.Since, 'f', -1, 64)] = true
 		}
 	}
 	return out

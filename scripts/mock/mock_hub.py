@@ -10823,8 +10823,9 @@ if os.environ.get("MOCK_SECRET_HANDOFF") == "1":
          "summary": "把 Example Vault › Registry token › credential（作为 REGISTRY_TOKEN）交给 MacBook 上的「修发布的 CI」，只用于这一次运行。请在 iPhone 或网页上批准。",
          "always_label": "以后在你自己开的对话里，MacBook 上的 claude 用这些条目不再询问", "always_honored": True})
 
-# MOCK_SECRET_HANDOFF=fill|script|function: the same card as the manager makes it for a browser fill (#20352: `site`,
-# the browser as the Agent, the site's origin as the directory) and for an Agent started by a launcher script or a
+# MOCK_SECRET_HANDOFF=fill|app|script|function: the same card as the manager makes it for a browser fill (#20352: `site`,
+# the browser as the Agent, the site's origin as the directory), for an app's fill (`app`, its bundle id `app_id`) and
+# for an Agent started by a launcher script or a
 # shell function (#20563: `launcher`, `launcher_kind`, and the summary's sentence naming it).
 _HANDOFF_KIND = os.environ.get("MOCK_SECRET_HANDOFF")
 if _HANDOFF_KIND == "fill":
@@ -10844,6 +10845,20 @@ if _HANDOFF_KIND == "fill":
              "prompt": "await page.fill(\"@12\", {secret: …});", "site": "login.example.com"},
          "summary": "MacBook 上的浏览器要把 3 个密钥填进 login.example.com。请在 iPhone 或网页上批准。",
          "always_label": "以后在你自己开的对话里，MacBook 上往 login.example.com 填这些条目不再询问", "always_honored": True})
+elif _HANDOFF_KIND == "app":  # computer_run's fill into an app (#20352): `app` and its bundle id `app_id`
+    ITEMS[ASK1] = ITEMS[ASK1] + [
+        it("user", "text", 2, text="帮我在 MacBook 上登录 Example Sign In 这个 App"),
+        it("assistant", "text", 1.5, text="你在手机上批准后，我用 Example Vault 里的条目把登录信息填进去，我这边看不到它们。")]
+    INTERACTIONS.append(
+        {"id": "ix_secret_handoff", "machine_id": "server", "session_id": ASK1, "session_title": "Persona",
+         "kind": "permission", "created_at": ago(minutes=1), "expires_at": later(minutes=9),
+         "tool_name": "secret_handoff", "tool_title": "把密钥填进 App",
+         "tool_input": {"variables": [
+             {"name": "username", "provider": "example-vault", "provider_name": "Example Vault", "title": "Example Login › username · Personal"},
+             {"name": "password", "provider": "example-vault", "provider_name": "Example Vault", "title": "Example Login › password · Personal"}],
+             "agent": "Example Sign In", "machine_name": "MacBook", "app": "Example Sign In", "app_id": "com.example.signin"},
+         "summary": "MacBook 要把 2 个密钥填进 App「Example Sign In」。请在 iPhone 或网页上批准。",
+         "always_label": "以后在你自己开的对话里，MacBook 上往「Example Sign In」填这些条目不再询问", "always_honored": True})
 elif _HANDOFF_KIND in ("script", "function"):
     _launcher = "~/.local/bin/claude-work" if _HANDOFF_KIND == "script" else "cw"
     ITEMS[ASK1] = ITEMS[ASK1] + [
@@ -15005,15 +15020,16 @@ def model_configuration(include_uses=False):
 
 
 # "New Agent"'s model picker: what each launcher's agent lists in its /model menu (node/launcher_models.go). Claude
-# Code's aliases resolved with the launcher's settings, then its gateway's models; Codex's model/list. sonnetcc passes
-# its own --model, so a pick would not reach it. MOCK_MODELS_SECONDS: how long the CLI takes to answer.
+# Code's aliases resolved with the launcher's settings (priced as the hub's catalog prices them, models_catalog.json),
+# then its gateway's models; Codex's model/list. sonnetcc passes its own --model, so a pick would not reach it.
+# MOCK_MODELS_SECONDS: how long the CLI takes to answer.
 _CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 LAUNCHER_MODELS = {
     "claude": {"agent": "claude", "models": [
         {"id": "default", "name": "Default (recommended)", "description": "Use the default model (currently claude-opus-5-5)", "resolved": "claude-opus-5-5", "default": True, "efforts": _CLAUDE_EFFORTS},
-        {"id": "fable", "name": "Fable", "description": "Fable 5.1 · Most capable for your hardest and longest-running tasks", "resolved": "claude-fable-5-1", "efforts": _CLAUDE_EFFORTS, "price": {"input": 10, "output": 50, "cache_read": 0.25}},
-        {"id": "opus", "name": "Opus 5.5", "description": "Opus 5.5 · Best for everyday complex work", "resolved": "claude-opus-5-5", "efforts": _CLAUDE_EFFORTS, "price": {"input": 4, "output": 20, "cache_read": 0.2}},
-        {"id": "sonnet", "name": "Sonnet 5.5", "description": "Sonnet 5.5 · Fast and capable", "resolved": "claude-sonnet-5-5", "efforts": ["low", "medium", "high", "max"], "price": {"input": 2, "output": 10, "cache_read": 0.1}},
+        {"id": "fable", "name": "Fable", "description": "Fable 5.1 · Most capable for your hardest and longest-running tasks", "resolved": "claude-fable-5-1", "efforts": _CLAUDE_EFFORTS, "price": {"input": 10, "output": 50, "cache_read": 0.25, "cache_write": 12.5, "cache_write_1h": 20}},
+        {"id": "opus", "name": "Opus 5.5", "description": "Opus 5.5 · Best for everyday complex work", "resolved": "claude-opus-5-5", "efforts": _CLAUDE_EFFORTS, "price": {"input": 4, "output": 20, "cache_read": 0.2, "cache_write": 5, "cache_write_1h": 8}},
+        {"id": "sonnet", "name": "Sonnet 5.5", "description": "Sonnet 5.5 · Fast and capable", "resolved": "claude-sonnet-5-5", "efforts": ["low", "medium", "high", "max"], "price": {"input": 2, "output": 10, "cache_read": 0.1, "cache_write": 2.5, "cache_write_1h": 4}},
         {"id": "haiku", "name": "Haiku 5.5", "description": "Haiku 5.5 · Fastest for quick answers", "resolved": "claude-haiku-5-5"},
         {"id": "gateway/glm-5.3", "name": "glm-5.3", "description": "From gateway", "efforts": ["low", "medium", "high"]},
         {"id": "gateway/deepseek-v4", "name": "deepseek-v4", "description": "From gateway", "efforts": ["low", "medium", "high"]},

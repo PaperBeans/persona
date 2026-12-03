@@ -25,7 +25,7 @@ func clarificationRequestProof(ctx context.Context) string {
 
 func withVerifiedClarification(ctx context.Context, text string) context.Context {
 	return context.WithValue(ctx, verifiedClarificationKey{}, devicewire.Submission{
-		ID: rand.Text(), Kind: devicewire.SubmissionApprovalClarification, OriginalText: text,
+		ID: devicewire.SubmissionID(rand.Text()), Kind: devicewire.SubmissionApprovalClarification, OriginalText: text,
 	})
 }
 
@@ -48,7 +48,7 @@ func (h *Hub) captureHumanSubmission(r *http.Request, text string) *http.Request
 	if err != nil || token == nil || token.ID != p.ID || token.Role != roleFull || token.Kind == "link" {
 		return r
 	}
-	caller := devicewire.Caller{Kind: "device", Issuer: h.hubID(), CredentialID: token.ID, AdmissionID: rand.Text()}
+	caller := devicewire.Caller{Kind: devicewire.CallerKindDevice, Issuer: h.hubID(), CredentialID: devicewire.CredentialID(token.ID), AdmissionID: devicewire.AdmissionID(rand.Text())}
 	if s := h.ownerAuthStore(); s != nil {
 		if binding, release, err := s.AdmitOwner(ctx, h.hubID(), hash); err == nil {
 			caller.OwnerSubject = *binding.Subject
@@ -57,7 +57,7 @@ func (h *Hub) captureHumanSubmission(r *http.Request, text string) *http.Request
 		}
 	}
 	out := devicewire.WithCaller(r.Context(), caller)
-	out = context.WithValue(out, trustedSubmissionKey{}, devicewire.Submission{ID: rand.Text(), Kind: "human_input", OriginalText: text})
+	out = context.WithValue(out, trustedSubmissionKey{}, devicewire.Submission{ID: devicewire.SubmissionID(rand.Text()), Kind: devicewire.SubmissionKindHumanInput, OriginalText: text})
 	return r.WithContext(out)
 }
 
@@ -73,14 +73,14 @@ func (h *Hub) captureOwnerAnswer(r *http.Request) *http.Request {
 // attachNodeCaller excludes manager-originated device.call, regardless of any
 // principal retained on a tool's transport. Reserved fields live in the envelope.
 func attachNodeCaller(ctx context.Context, p *devicewire.NodeCall) {
-	caller := devicewire.Caller{Kind: "system"}
+	caller := devicewire.Caller{Kind: devicewire.CallerKindSystem}
 	if _, manager := callerOf(ctx); !manager {
-		if c := devicewire.CallerOf(ctx); c.Kind == "device" {
+		if c := devicewire.CallerOf(ctx); c.Kind == devicewire.CallerKindDevice {
 			caller = c
 		}
 	}
 	p.Caller = &caller
-	if caller.Kind == "device" {
+	if caller.Kind == devicewire.CallerKindDevice {
 		if submission, ok := ctx.Value(trustedSubmissionKey{}).(devicewire.Submission); ok {
 			p.Submission = &submission
 		}

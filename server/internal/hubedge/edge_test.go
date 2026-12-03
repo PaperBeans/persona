@@ -421,6 +421,43 @@ func TestCommittedUpdateKeepsServingWhileItConfirms(t *testing.T) {
 	})
 }
 
+func TestActivationTimeoutKeepsCandidateAcrossTheCommitBoundary(t *testing.T) {
+	for _, ready := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			p := &proc{hello: Msg{Build: 2}, msgs: make(chan Msg, 1), exited: make(chan struct{})}
+			checked := make(chan struct{})
+			blocked := errors.New("rollback is prohibited by the install journal")
+			e := &edge{ctx: t.Context(), o: Options{
+				Logf: func(string, ...any) {}, ClaimActivationRollback: func(build int64, controlled bool) error {
+					if build != 2 || !controlled {
+						t.Errorf("wrong candidate: %d, controlled=%t", build, controlled)
+					}
+					close(checked)
+					return blocked
+				},
+			}}
+			done := make(chan error, 1)
+			go func() { done <- e.awaitActivation(p, true) }()
+			<-checked
+			synctest.Wait()
+			select {
+			case err := <-done:
+				t.Fatalf("Edge abandoned a live candidate: %v", err)
+			default:
+			}
+			if ready {
+				p.msgs <- Msg{T: MsgReady}
+			} else {
+				p.msgs <- Msg{T: MsgFailed, Reason: "commit outcome unknown"}
+			}
+			err := <-done
+			if ready && err != nil || !ready && !(errors.Is(err, errUpdateRecovery) && errors.Is(err, blocked)) {
+				t.Fatalf("late activation result (ready=%t): %v", ready, err)
+			}
+		})
+	}
+}
+
 // The slot's confirmation disarms the Edge watchdog past its original deadline.
 func TestConfirmedUpdateStays(t *testing.T) {
 	t.Parallel()

@@ -1,12 +1,14 @@
-// What the model panel keeps (#5032): favorites, recent setups and per-model overrides, in this browser's storage. The
-// hub has no store for personal picker preferences, so they stay on the device the way Cindy keeps them per install
-// (docs/web/web.md "Model pill and model panel"). An Agent's and a Persona chat's are kept apart (`scope`), and so are two
-// hubs served under different sub-paths of one origin (BASE). Every open panel and every tab follows a change at once
-// (the storage event for other tabs).
+// What the model panel keeps (#5032): favorites, recent setups and per-model overrides, and the user's own model groups,
+// in this browser's storage. The hub has no store for personal picker preferences, so they stay on the device the way
+// Cindy keeps them per install (docs/web/web.md "Model pill and model panel"). An Agent's and a Persona chat's records
+// are kept apart (`scope`), the model groups are one list for both, and two hubs served under different sub-paths of
+// one origin (BASE) keep their own. Every open panel and page and every tab follows a change at once (the storage event
+// for other tabs).
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { BASE } from "../../lib/base";
-import { storedValue, storeValue } from "../../lib/compatibility";
+import { removeStoredValue, storedValue, storeValue } from "../../lib/compatibility";
 import { uuid } from "../../lib/format";
+import { cleanModelGroupRules, type ModelGroupRule } from "../../lib/model-group-rules";
 import {
   addFavorite,
   pushRecent,
@@ -66,41 +68,50 @@ const EMPTY: { [K in Kind]: unknown } = { favorites: [], recent: [], overrides: 
 // one parsed value per key, read again only when its text changed (a snapshot must be the same object between changes)
 const cache = new Map<string, { raw: string | null; value: unknown }>();
 const listeners = new Set<() => void>();
-// where changes live while storage can't be written (private mode, quota): until the page reloads
-const memory = new Map<string, string>();
+// where changes live while storage can't be written (private mode, quota): until the page reloads; null is a removal
+const memory = new Map<string, string | null>();
 
-function read<T>(scope: PanelScope, kind: Kind): T {
-  const key = panelStoreKey(scope, kind);
+/** The value kept under `key`, read with `parse`; `empty` when there is none or it can't be read. */
+function readKey(key: string, parse: (v: unknown) => unknown, empty: unknown): unknown {
   let raw: string | null = null;
   try {
-    raw = memory.get(key) ?? storedValue(key);
+    const kept = memory.get(key);
+    raw = kept !== undefined ? kept : storedValue(key);
   } catch {
     // storage unavailable: nothing kept
   }
   const hit = cache.get(key);
-  if (hit && hit.raw === raw) return hit.value as T;
-  let value = EMPTY[kind];
+  if (hit && hit.raw === raw) return hit.value;
+  let value = empty;
   if (raw) {
     try {
-      value = PARSE[kind](JSON.parse(raw));
+      value = parse(JSON.parse(raw));
     } catch {
       // not JSON: read as nothing, overwritten on the next change
     }
   }
   cache.set(key, { raw, value });
-  return value as T;
+  return value;
 }
 
-function write(scope: PanelScope, kind: Kind, value: unknown): void {
-  const key = panelStoreKey(scope, kind);
-  const raw = JSON.stringify(value);
+/** Keeps `raw` under `key` (null: nothing at all), and tells everyone who reads it. */
+function writeKey(key: string, raw: string | null): void {
   try {
-    storeValue(key, raw);
+    if (raw === null) removeStoredValue(key);
+    else storeValue(key, raw);
     memory.delete(key);
   } catch {
     memory.set(key, raw);
   }
   listeners.forEach((l) => l());
+}
+
+function read<T>(scope: PanelScope, kind: Kind): T {
+  return readKey(panelStoreKey(scope, kind), PARSE[kind], EMPTY[kind]) as T;
+}
+
+function write(scope: PanelScope, kind: Kind, value: unknown): void {
+  writeKey(panelStoreKey(scope, kind), JSON.stringify(value));
 }
 
 function subscribe(l: () => void): () => void {
@@ -133,4 +144,27 @@ export function usePanelStore(scope: PanelScope) {
     setOverride: (provider: string, model: string, patch: PanelOverride) => change<PanelOverrides>("overrides", (o) => setOverride(o, provider, model, patch)),
     resetOverride: (provider: string, model: string) => change<PanelOverrides>("overrides", (o) => resetOverride(o, provider, model)),
   }), [favorites, recent, overrides, change]);
+}
+
+// ── the user's own model groups (lib/model-group-rules.ts; docs/web/web.md "The user's own groups") ──
+
+/** Their storage key: one list for this hub, which every panel groups by (an Agent's and a Persona chat's alike). */
+export const modelGroupRulesKey = (base = BASE) => `persona.modelPanel.${base}.groups`;
+
+const NO_RULES = cleanModelGroupRules([]);
+
+/** The user's own model groups as this browser keeps them for this hub, cleaned (what a list may hold). */
+export function modelGroupRules(): readonly ModelGroupRule[] {
+  return readKey(modelGroupRulesKey(), cleanModelGroupRules, NO_RULES) as readonly ModelGroupRule[];
+}
+
+/** Keeps the whole list, cleaned; an empty one leaves nothing stored. */
+export function saveModelGroupRules(next: readonly ModelGroupRule[]): void {
+  const clean = cleanModelGroupRules(next);
+  writeKey(modelGroupRulesKey(), clean.length ? JSON.stringify(clean) : null);
+}
+
+/** The user's own model groups, kept in step with every change, in this tab or another. */
+export function useModelGroupRules(): readonly ModelGroupRule[] {
+  return useSyncExternalStore(subscribe, modelGroupRules, () => NO_RULES);
 }

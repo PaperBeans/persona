@@ -555,7 +555,7 @@ func Facts(path string) (exists, dir, regular, link, mount bool) {
 
 // Refusal is the protection rules' answer for path (resolved: Resolve) and purpose, read on the real file; and its
 // kind (proto.UsageKind*: file, dir or app; "" when it is not there).
-func (m *Map) Refusal(path, purpose string) (refusal, kind string) {
+func (m *Map) Refusal(path, purpose string) (refusal string, kind proto.StorageUsageKind) {
 	exists, dir, regular, link, mount := Facts(path)
 	f := facts{exists: exists, dir: dir, regular: regular, link: link, mount: mount}
 	switch {

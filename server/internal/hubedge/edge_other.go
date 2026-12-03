@@ -11,16 +11,17 @@ import (
 
 // Options is how Run runs the edge (Linux and macOS only).
 type Options struct {
-	Listeners     []net.Listener
-	Binary        string
-	Args          []string
-	RunDir        string
-	Control       string
-	Version       string
-	Logf          func(format string, args ...any)
-	RestoreUpdate func(build int64, cause error) (binary string, ok bool, err error)
-	AdmitStart    func(binary string) (controlled bool, err error)
-	AdmitSwitch   func(Msg) error
+	Listeners               []net.Listener
+	Binary                  string
+	Args                    []string
+	RunDir                  string
+	Control                 string
+	Version                 string
+	Logf                    func(format string, args ...any)
+	RestoreUpdate           func(build int64, cause error) (binary string, ok bool, err error)
+	AdmitStart              func(binary string) (controlled bool, err error)
+	AdmitSwitch             func(Msg) error
+	ClaimActivationRollback func(build int64, controlled bool) error
 
 	HoldMax, StandbyWait, ReleaseWait, ActivateWait, ConfirmWait time.Duration
 }

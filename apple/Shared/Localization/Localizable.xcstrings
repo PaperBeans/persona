@@ -1,6 +1,54 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%@ fills these into the app “%@”:": {
+      "comment": "An app fill card's lead: the computer, then the app's name.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ fills these into the app “%2$@”:"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ がこれらをアプリ「%2$@」に入力します："
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 要把这些填进 App「%2$@」："
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Fill Passwords Into an App?": {
+      "comment": "The hand-off card's title when computer_run fills a sign-in into an app on a Mac (#20352).",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fill Passwords Into an App?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パスワードをアプリに入力しますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把密码填进 App？"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Start Fresh (/clear)": {
       "extractionState": "manual",
       "localizations": {
@@ -1246,6 +1294,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ 上的浏览器要把这些填进 %2$@："
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "These go into the app “%@”:": {
+      "comment": "An app fill card's lead without a computer name: the app's name.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These go into the app “%@”:"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "これらをアプリ「%@」に入力します："
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这些要填进 App「%@」："
           }
         }
       },

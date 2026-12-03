@@ -109,8 +109,6 @@ pico-spatial-foundation = { group = "com.pico.spatial.foundation", name = "found
 pico-spatial-ui-platform = { group = "com.pico.spatial.ui", name = "platform" }
 pico-spatial-ui-foundation = { group = "com.pico.spatial.ui", name = "foundation" }
 pico-spatial-ui-design = { group = "com.pico.spatial.ui", name = "design" }
-pico-spatial-sense = { group = "com.pico.spatial.sense", name = "sense" }
-pico-spatial-tracking = { group = "com.pico.spatial.tracking", name = "tracking" }
 
 [plugins]
 hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }

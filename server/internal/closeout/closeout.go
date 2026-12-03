@@ -34,10 +34,20 @@ next: <optional on done: one short reply naming the proposed action in the owner
 
 // Parse reads the last closeout block in an agent's reply. ok is false when there is none or its status is not one
 // of done, not_done and blocked: a block that does not say where the work stands is no closeout.
-func Parse(reply string) (c proto.Closeout, artifacts []proto.WorkArtifact, ok bool) {
+func Parse(reply string) (proto.Closeout, []proto.WorkArtifact, bool) {
+	return parse(reply, 120)
+}
+
+// ParseForWait retains the bounded waiting declaration for scheduling. Parse keeps
+// its shorter display projection; a clipped display cannot authorize a subscription.
+func ParseForWait(reply string) (proto.Closeout, []proto.WorkArtifact, bool) {
+	return parse(reply, 600)
+}
+
+func parse(reply string, waitingLimit int) (c proto.Closeout, artifacts []proto.WorkArtifact, ok bool) {
 	if report, ok := textfmt.FinalWorkReport(reply); ok {
 		c.Status, c.Merged, c.Deployed = report.Status, yesNo(report.Merged), yesNo(report.Deployed)
-		return readFields(c, report.Body)
+		return readFields(c, report.Body, waitingLimit)
 	}
 	blocks := closeoutBlocks(reply)
 	if len(blocks) == 0 {
@@ -60,10 +70,10 @@ func Parse(reply string) (c proto.Closeout, artifacts []proto.WorkArtifact, ok b
 	default:
 		return proto.Closeout{}, nil, false
 	}
-	return readFields(c, m.body)
+	return readFields(c, m.body, waitingLimit)
 }
 
-func readFields(c proto.Closeout, body string) (proto.Closeout, []proto.WorkArtifact, bool) {
+func readFields(c proto.Closeout, body string, waitingLimit int) (proto.Closeout, []proto.WorkArtifact, bool) {
 	var artifacts []proto.WorkArtifact
 	var seenNext, afterNext bool
 	for line := range strings.Lines(body) {
@@ -120,7 +130,7 @@ func readFields(c proto.Closeout, body string) (proto.Closeout, []proto.WorkArti
 			}
 		case "waiting":
 			if !nothing(val) {
-				c.Waiting = clip(val, 120)
+				c.Waiting = clip(val, waitingLimit)
 			}
 		default:
 			if followsNext { // a colon in free-form continuation text does not start a report field

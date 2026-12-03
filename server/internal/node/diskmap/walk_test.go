@@ -157,7 +157,7 @@ func TestWalkMergesOther(t *testing.T) {
 		t.Fatalf("%d children, want %d and other", len(r.Node.Children), listMost)
 	}
 	other := r.Node.Children[listMost]
-	if other.Kind != proto.UsageKindOther || other.Items != 10 || other.Bytes <= 0 || other.ID != "group:other:"+r.Node.ID {
+	if other.Kind != proto.UsageKindOther || other.Items != 10 || other.Bytes <= 0 || string(other.ID) != "group:other:"+string(r.Node.ID) {
 		t.Errorf("other %+v", other)
 	}
 	var sum int64

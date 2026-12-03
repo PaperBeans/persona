@@ -1,5 +1,6 @@
 import { AgentWorkspace } from '../models/AgentWorkspace';
 import { ClientModel } from '../models/ClientModel';
+import { WorkingPeerOrder } from '../core/WorkingPeerOrder';
 import { PersonaProject, ProjectCatalog, ProjectWorktree } from '../models/ProjectCatalog';
 import { ResourceRow } from '../models/Wire';
 import { WorktreeChange } from '../models/WorktreeActions';
@@ -33,10 +34,16 @@ export struct AgentRepositoryRows {
       selected === [group,manager,machine].join('|') || selected === [manager,machine].join('|') || selected === [group,machine].join('|');
   }
 
+  private workingOrder: WorkingPeerOrder | undefined;
+
   @Computed get visible(): PersonaProject[] {
     if (!this.workspace.isBoundTo(this.model)) return [];
-    return this.catalog.agentDirectory(this.model,this.rows,this.workspace.quickFilter === 'all',this.workspace.search,
-      (group:string,manager:string,machine:string):boolean => this.admits(group,manager,machine));
+    const next = new WorkingPeerOrder(JSON.stringify([this.model.scope(), this.filterIdentity]), this.workingOrder);
+    const projects = this.catalog.agentDirectory(this.model,this.rows,this.workspace.quickFilter === 'all',this.workspace.search,
+      (group:string,manager:string,machine:string):boolean => this.admits(group,manager,machine),
+      next, (row: ResourceRow): number | undefined => this.workspace.workingPriority(row));
+    this.workingOrder = next;
+    return projects;
   }
 
   // ArkUI keeps a virtual ListItemGroup's children when their scoped keys overlap across filters.

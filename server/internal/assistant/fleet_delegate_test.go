@@ -126,7 +126,7 @@ func (df *delegateFleet) shownAs(id string) []proto.Interaction {
 func (df *delegateFleet) resolvedAs(id string) *assistantwire.FleetResolved {
 	for _, raw := range df.toldOf(assistantwire.EventFleetResolved) {
 		var p assistantwire.FleetResolved
-		if json.Unmarshal(raw, &p) == nil && p.ID == id {
+		if json.Unmarshal(raw, &p) == nil && p.ID == assistantwire.FleetResolvedID(id) {
 			return &p
 		}
 	}

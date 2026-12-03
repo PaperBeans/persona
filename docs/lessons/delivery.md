@@ -98,6 +98,44 @@ A satisfied dependency is another delivery projection, not an immutable fact. If
 leaves the prerequisite open, revalidate it at the readiness boundary and reopen only eligible unfinished, unstarted
 dependents into a new epoch. Completed prerequisites and started or completed dependents keep their old round.
 
+## A reported wait needs a durable wake
+
+A blocked report is a message, not a timer. Normalize a timed supervisor handoff into a date wait before testing
+whether the supervisor must act immediately. Keep the next action as the parking reason; do not turn a future
+observation readback into an immediate owner decision. Use the existing parking ledger and provider observers,
+including their restart guards and bounded reminders. An ambiguous clock or unbound event needs the supervisor to
+record evidence and a deadline rather than a guessed schedule.
+
+A reported deployment commit is observable only when its local environment, supported repository and full commit
+are unambiguous. Bind it to the existing serving-build observer; a generic blocked timeout or a build artifact
+is not proof that the serving hub contains that commit.
+
+A missed-start repair is a retrospective observation, not new work. If the current turn already reported a wait,
+repair its work receipt without clearing that declaration or its park. Test report → stopped transcript → settlement
+with a missing start → watch/due delivery, including both parking/recovery orders; calling only the backfill helper
+misses this race. Keep an older turn's wait distinguishable so actual new work still invalidates it.
+Retire an older round's review or park during that repair, while retaining the current declaration and any park
+already created from it; preserving every old supervision state would strand the newer wait.
+
+Do not apply new-park lead-time validation again to an accepted runtime deadline during delayed settlement or
+restart recovery. Preserve its instant and test both the last minute and an already expired deadline.
+A runtime owner wait must also reach the existing cardless supervisor handoff when its stopped-turn judgment
+never arrives; an external approval not observed by the system is not proof that the owner has not approved it.
+
+Before adding a provider observer, check whether its notification already enters the Inbox. Distinguish raw
+collector events, published connector feed, host Inbox rows, matched forwarding receipts and supervisor delivery.
+An exact external-wait object link can reuse the existing Inbox ledger; a notification is evidence to verify,
+not permission to resume a parked worker. Keep provider-specific filtering and identity mapping in its connector.
+
+A final `Status: blocked` is not the same as `report_to_supervisor(kind="blocked")`. Earlier progress metadata can
+mask a text-only stop, while cleanly stopped sessions intentionally skip generic silent-agent alarms. Recover an
+explicit stopped closeout into the existing durable wait/blocker paths; preserve its original deadline through
+restarts and retrospective start repair. For deployment waits, resolve a short head only from fresh task-bound
+repository facts, then use serving-build containment. A helper that has already stopped is not active work, but
+an unreachable, working or interactive helper is never assumed finished.
+
+Do not authorize a wait subscription from the closeout display projection: its waiting text is clipped. Use the bounded scheduling parser, retain negative conditions and competing commit references, and send an actionable reminder when the declaration exceeds its bound. A recovered wait belongs to the exact native stop, not a matching display summary.
+
 ## Owner approval failure diagnostics
 
 Owner approval persists its ask before committing the reviewed task. The closure can refuse a changed delivery or
@@ -108,3 +146,24 @@ guard failures before the storage wrapper at the HTTP boundary. Keep a failed ap
 A deferred owner Pass may outlive the supervisor's delivery snapshot. Keep the delivery guard: a changed link set
 requires a fresh supervisor review, even if all new PRs are merged. Compare saved round times as instants with
 nanosecond precision; UTC string equality rejects equivalent offsets and fractional representations.
+
+## Queue receipts must preserve the admitted reminder
+
+A durable queue receipt is not delivery. When admitting a parked reminder advances the next reminder key,
+queue revalidation must still accept the latest admitted key for the same park and retain its resend number.
+Reject older reminders after a newer admission, and invalidate all of them when the park ends. Exercise the
+queue's final recheck after writing the admission receipt; checking signal generation alone misses this boundary.
+
+Report-time wait inference must use the same bounded scheduling parser as stopped-turn recovery, never the
+short display projection. Keep the complete bounded declaration for authority checks; if it was clipped, ask
+for clarification instead of subscribing. Only then byte-limit the display reason to its wire admission limit:
+a rune limit can exceed that limit in CJK text, and an ellipsis can add bytes even to an ASCII report.
+
+Stopped-turn recovery must keep the same byte limits as report admission even when it writes runtime state
+directly. Reserve the bytes of a deployment annotation before clipping its prose, then append the complete
+commit annotation; clipping the combined result can silently remove the observed SHA.
+
+A deployment wait reason is also a persisted observer binding. After byte clipping, reparse it and check that
+the authorized environment, repository and commit still round-trip. Reserve a complete wait-and-commit
+annotation when prose loses that binding; if the cut creates a partial repository token, retain only the
+authorized annotation. Display summaries and generic blocker reasons do not replace the typed observer.

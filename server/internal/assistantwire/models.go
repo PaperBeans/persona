@@ -209,6 +209,7 @@ var modelRoutes = []string{
 	"POST /api/v1/assistant/conversations/{id}/model/restore",
 	"GET /api/v1/launchers",
 	"GET /api/v1/launchers/presets",
+	"POST /api/v1/launchers/api-risk", // metadata-only risk preview, relayed like provider checks
 	"POST /api/v1/launchers/test",
 	"POST /api/v1/launchers/discover",
 	"POST /api/v1/launchers/catalog",

@@ -111,7 +111,7 @@ func (s *Service) testModelGroupProvider(ctx context.Context, id, action string,
 	if err != nil {
 		return nil, err
 	}
-	raw, err := json.Marshal(map[string]any{"key": modelKey(id), "provider": providerID, "machine": machine, "check": check})
+	raw, err := json.Marshal(map[string]any{"key": modelKey(id), "provider": providerID, "machine": machine, "check": check, "api_warning": s.bindingAPIWarning(ctx, p.Kind, ModelBinding{Provider: providerID, Model: provider.Model})})
 	if err != nil {
 		return nil, err
 	}
@@ -125,6 +125,7 @@ type modelGroupProviderPreparation struct {
 	before, after   ModelBinding
 	inheritedBefore bool
 	unchanged       bool
+	apiWarning      string
 }
 
 func (p modelGroupProviderPreparation) card(l i18n.Lang) string {
@@ -136,11 +137,15 @@ func (p modelGroupProviderPreparation) card(l i18n.Lang) string {
 		before += " (" + i18n.T(l, "assistant-settings_tool.model_group_explicit") + ")"
 	}
 	after += " (" + i18n.T(l, "assistant-settings_tool.model_group_explicit") + ")"
-	return i18n.T(l, "assistant-settings_tool.change_model_group_provider", i18n.Args{
+	text := i18n.T(l, "assistant-settings_tool.change_model_group_provider", i18n.Args{
 		"purpose": purposeName(l, p.purpose.ID) + " (" + modelKey(p.purpose.ID) + ")",
 		"before":  before,
 		"after":   after,
 	})
+	if p.apiWarning != "" {
+		text += "\n\n" + i18n.T(l, "assistant-models.claude_api_warning")
+	}
+	return text
 }
 
 func modelGroupCardBinding(l i18n.Lang, b ModelBinding) string {
@@ -198,6 +203,7 @@ func (s *Service) prepareModelGroupProviderLocked(ctx context.Context, id, provi
 		return out, err
 	}
 	out.binding, out.after = b, effective
+	out.apiWarning = s.bindingAPIWarning(ctx, p.Kind, effective)
 	if out.after.Model == "" {
 		out.after.Model = selected.Model
 	}
@@ -216,7 +222,11 @@ func (s *Service) setModelGroupProvider(ctx context.Context, id string, v json.R
 		return nil, err
 	}
 	if prep.unchanged {
-		return &ownChange{summary: fmt.Sprintf("%s already has provider %s; nothing to change.", modelKey(id), providerID)}, nil
+		text := fmt.Sprintf("%s already has provider %s; nothing to change.", modelKey(id), providerID)
+		if warning := s.bindingAPIWarning(ctx, prep.purpose.Kind, prep.purpose.Effective); warning != "" {
+			text += "\n\n" + warning
+		}
+		return &ownChange{summary: text}, nil
 	}
 	l := s.lang(ctx)
 	approved := prep.card(l)

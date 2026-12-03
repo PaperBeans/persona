@@ -116,6 +116,7 @@ interface Opts {
   quotas?: Readonly<Record<string, LauncherQuotaAnswer>>;
   header?: React.ReactNode;
   held?: boolean;
+  scope?: "agent" | "assistant";
 }
 
 async function open(o: Opts = {}) {
@@ -129,7 +130,7 @@ async function open(o: Opts = {}) {
         onClose={onClose}
         providers={extra.providers ?? o.providers ?? [claude(), codex()]}
         state={extra.state ?? o.state ?? baseState}
-        scope="agent"
+        scope={o.scope ?? "agent"}
         onPick={onPick}
         onApplyCurrent={onApplyCurrent}
         onReload={o.onReload}
@@ -252,16 +253,16 @@ describe("the model panel", () => {
     expect(document.body.querySelector('[data-panel-launcher="claude"] [data-weekly-remaining]')?.className).toContain("bg-accent");
   });
 
-  it("shows a known model's price tier and per-million flyout details, with nothing when price is unknown", async () => {
+  it("says a known model's input / output price on its row and every figure in its flyout, and an unknown one as unknown", async () => {
     const priced = claude({
       models: [
         {
           id: "opus",
           name: "Opus 5.5",
           efforts: EFFORTS,
-          price: { input: 4, output: 20, cache_read: 0.2 },
+          price: { input: 4, output: 20, cache_read: 0.2, cache_write: 5, cache_write_1h: 8 },
         },
-        { id: "unknown", name: "Unknown", efforts: [] },
+        { id: "unknown", name: "Unknown", efforts: EFFORTS },
       ],
     });
     await open({
@@ -269,14 +270,52 @@ describe("the model panel", () => {
       state: { current: null, recommended: ["claude"] },
     });
     act(() => launcher("claude").click());
-    expect(row("Opus").querySelector("[data-price-tier]")?.getAttribute("data-price-tier")).toBe("3");
-    expect(row("Unknown").querySelector("[data-price-tier]")).toBeNull();
+    const figure = row("Opus").querySelector("[data-row-price]")!;
+    expect(figure.querySelector("[aria-hidden]")?.textContent).toBe("$4 / $20");
+    expect(figure.getAttribute("title")).toBe("每 1M token：输入 $4，输出 $20");
+    expect(figure.querySelector(".sr-only")?.textContent).toBe("每 1M token：输入 $4，输出 $20");
+    expect(row("Opus").querySelector("[data-price-tier]")).toBeNull();
+    // the price gives way first (layout jsdom can't measure): its box comes after the name and the row's buttons, before
+    // the setup, starts at no width and takes only the room left, and is one line that hides the figures rather than cut
+    // them when they don't fit there
+    const room = figure.closest<HTMLElement>("[data-row-price-room]")!;
+    const line = [...room.parentElement!.children];
+    expect(line.indexOf(room)).toBeGreaterThan(line.indexOf(row("Opus").querySelector("[data-row-customize]")!));
+    expect(line.indexOf(room)).toBe(line.indexOf(row("Opus").querySelector("[data-row-setup]")!.parentElement!) - 1);
+    expect(room.className.split(" ")).toEqual(expect.arrayContaining(["flex-1", "min-w-0", "h-5", "flex-wrap", "overflow-hidden"]));
+    expect(figure.className).toContain("shrink-0");
+    expect(figure.className).not.toContain("truncate");
+    // no figure is made up for a model without a price
+    expect(row("Unknown").querySelector("[data-row-price], [data-row-price-room]")).toBeNull();
     act(() => row("Opus").querySelector<HTMLButtonElement>("[data-row-customize]")!.click());
     await flush();
-    expect(flyout()!.textContent).toContain("每 1M token");
-    expect(flyout()!.textContent).toContain("输入 $4");
-    expect(flyout()!.textContent).toContain("输出 $20");
-    expect(flyout()!.textContent).toContain("缓存读取 $0.2");
+    const details = flyout()!.querySelector("[data-model-price]")!;
+    expect(details.textContent).toContain("每 1M token");
+    expect([...details.querySelectorAll("dt")].map((d) => d.textContent)).toEqual(["输入", "输出", "缓存读取", "5 分钟", "1 小时"]);
+    expect([...details.querySelectorAll("dd")].map((d) => d.textContent)).toEqual(["$4", "$20", "$0.2", "$5", "$8"]);
+    // the two cache writes under one heading, as they cost differently: a heading outside the lists, no term without a
+    // figure, the two durations a list of their own after it
+    const heading = details.querySelector("[data-price-heading]")!;
+    expect(heading.textContent).toBe("缓存写入");
+    expect(heading.closest("dl")).toBeNull();
+    expect(heading.nextElementSibling?.tagName).toBe("DL");
+    expect([...heading.nextElementSibling!.querySelectorAll("dt")].map((d) => d.textContent)).toEqual(["5 分钟", "1 小时"]);
+    for (const dl of details.querySelectorAll("dl")) expect(dl.querySelectorAll("dt").length).toBe(dl.querySelectorAll("dd").length);
+    act(() => row("Unknown").querySelector<HTMLButtonElement>("[data-row-customize]")!.click());
+    await flush();
+    expect(flyout()!.querySelector("[data-model-price]")).toBeNull();
+    expect(flyout()!.querySelector("[data-price-unknown]")?.textContent).toBe("价格未知");
+  });
+
+  it("draws no price in a Persona chat's panel, not even an unknown one", async () => {
+    const priced = claude({ models: [{ id: "opus", name: "Opus 5.5", efforts: EFFORTS, price: { input: 4, output: 20 } }] });
+    await open({ providers: [priced], state: { current: null, recommended: ["claude"] }, scope: "assistant" });
+    act(() => launcher("claude").click());
+    expect(row("Opus").querySelector("[data-row-price]")).toBeNull();
+    act(() => row("Opus").querySelector<HTMLButtonElement>("[data-row-customize]")!.click());
+    await flush();
+    expect(flyout()).not.toBeNull();
+    expect(flyout()!.querySelector("[data-model-price], [data-price-unknown]")).toBeNull();
   });
 
   it("a pick waits for the chat: applied, it goes into Recent and the panel closes", async () => {

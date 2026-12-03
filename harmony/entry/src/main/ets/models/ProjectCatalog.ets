@@ -2,6 +2,7 @@ import type { ClientModel } from './ClientModel';
 import { ResourceRow, Wire } from './Wire';
 import { SessionSpaceTab } from './SessionSpace';
 import { agentRepositoryPlace, AgentRepositoryPlace } from './AgentRepositoryPlace';
+import type { WorkingPeerOrder } from '../core/WorkingPeerOrder';
 import { herdrTabName } from '../core/SessionNaming';
 
 function leaf(path: string): string {
@@ -457,7 +458,8 @@ export class ProjectCatalog {
 
   /** Rebuild from the Agents projection's actual unpinned rows; empty workspaces come only from the owning catalog. */
   agentDirectory(model: ClientModel, sessions: ResourceRow[], includeEmpty: boolean, query: string,
-    admits: (group:string,manager:string,machine:string) => boolean): PersonaProject[] {
+    admits: (group:string,manager:string,machine:string) => boolean, runningOrder?: WorkingPeerOrder,
+    workingPriority?: (row: ResourceRow) => number | undefined): PersonaProject[] {
     const rows: ResourceRow[] = [], pinned = new Set<string>();
     const known = new Set<string>(model.directoryMachines.map((row:ResourceRow) => JSON.stringify([row.group,row.manager,row.id])));
     if (model.scope() === this.ownerScope && this.projects.length) {
@@ -478,6 +480,18 @@ export class ProjectCatalog {
       return Wire.text(data,'space_kind') === 'paseo' && pinned.has(JSON.stringify([row.group,row.manager,row.machine,Wire.text(data,'workspace_id')]));
     });
     const projected = projectDirectory(rows,visible,model.directoryMachines);
+    if (runningOrder && workingPriority) {
+      for (const project of projected) {
+        for (const tree of project.trees) {
+          const ordered = runningOrder.arrange(tree.key, tree.agents, (agent: ProjectAgent): string => agent.row.key(),
+            (agent: ProjectAgent): number | undefined => workingPriority(agent.row));
+          if (ordered !== tree.agents) {
+            tree.agents = ordered;
+            tree.sessions = ordered.map((agent: ProjectAgent): ResourceRow => agent.row);
+          }
+        }
+      }
+    }
     const created = this.createdSelection, key = this.agentBrowser.selectedTree;
     return trimAgentProjects(projected,includeEmpty,query,created?.key === key && this.selectedWorktree(key) ? key : '');
   }

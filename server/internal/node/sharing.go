@@ -83,12 +83,13 @@ func (n *Node) shareProjection(ctx context.Context, params json.RawMessage) (dev
 	deny := func(reason string) (devicewire.ShareProjection, error) {
 		return devicewire.ShareProjection{Reason: reason, Messages: []devicewire.ShareProjectionMessage{}}, nil
 	}
-	_, codex := n.codexSource(p.SessionID)
-	runtimeTranscript := n.runtimes.transcriptOf(p.SessionID)
-	if p.Incarnation == "" || (!validID(p.SessionID) && !codex && runtimeTranscript == "") {
+	sessionID := string(p.SessionID)
+	_, codex := n.codexSource(sessionID)
+	runtimeTranscript := n.runtimes.transcriptOf(sessionID)
+	if p.Incarnation == "" || (!validID(sessionID) && !codex && runtimeTranscript == "") {
 		return deny("source_unsupported")
 	}
-	if state, ok := n.state.get(p.SessionID); ok && state.Incarnation != "" {
+	if state, ok := n.state.get(sessionID); ok && state.Incarnation != "" {
 		if p.Inspect {
 			p.Incarnation = state.Incarnation
 		} else if state.Incarnation != p.Incarnation {
@@ -97,7 +98,7 @@ func (n *Node) shareProjection(ctx context.Context, params json.RawMessage) (dev
 	}
 	// Runtime-native Claude transcripts use the same complete schema-backed
 	// source. Runtime Item streams alone have no complete checkpoint contract.
-	path := n.transcriptPath(p.SessionID)
+	path := n.transcriptPath(sessionID)
 	if path == "" {
 		return deny("source_incomplete")
 	}

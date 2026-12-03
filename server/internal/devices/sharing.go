@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 const sharePolicyVersion = 1
@@ -166,7 +167,7 @@ func (d *Devices) requireAuthority(ctx context.Context, o db.SessionShareOwnersh
 	return a, nil
 }
 func ownerMatches(c devicewire.Caller, o db.SessionShareOwnership) bool {
-	return c.Kind == "device" && c.Issuer == o.Issuer && c.OwnerSubject == o.Subject && c.OwnerSubject != ""
+	return c.Kind == devicewire.CallerKindDevice && c.Issuer == o.Issuer && c.OwnerSubject == o.Subject && c.OwnerSubject != ""
 }
 func (d *Devices) owned(ctx context.Context, machine, session string) (db.SessionShareOwnership, error) {
 	s := d.shareDB()
@@ -215,7 +216,7 @@ func (d *Devices) projectShare(ctx context.Context, o db.SessionShareOwnership, 
 		return devicewire.ShareProjection{}, shareFail("source_unsupported")
 	}
 	var p devicewire.ShareProjection
-	if err := m.call(ctx, devicewire.ProjectionMethod, devicewire.ShareProjectionRequest{Inspect: o.Subject == "", SessionID: o.SessionID, Incarnation: o.Incarnation, Previous: previous}, &p); err != nil {
+	if err := m.call(ctx, devicewire.ProjectionMethod, devicewire.ShareProjectionRequest{Inspect: o.Subject == "", SessionID: wireids.SessionID(o.SessionID), Incarnation: o.Incarnation, Previous: previous}, &p); err != nil {
 		return p, shareFail("authority_unavailable")
 	}
 	if !p.Complete {
@@ -287,7 +288,7 @@ func selectShare(messages []devicewire.ShareProjectionMessage, selection devicew
 			return nil, shareFault{400, "invalid_selection"}
 		}
 		for i, m := range messages {
-			if string(m.Message.ID) == selection.FromMessageID {
+			if m.Message.ID == devicewire.PublicShareMessageID(selection.FromMessageID) {
 				return append([]devicewire.ShareProjectionMessage(nil), messages[i:]...), nil
 			}
 		}
@@ -295,7 +296,7 @@ func selectShare(messages []devicewire.ShareProjectionMessage, selection devicew
 		if selection.FromMessageID != "" {
 			return nil, shareFault{400, "invalid_selection"}
 		}
-		ids := map[string]bool{}
+		ids := map[devicewire.ShareMessageID]bool{}
 		for _, id := range selection.MessageIDs {
 			if id == "" || ids[id] {
 				return nil, shareFault{400, "invalid_selection"}
@@ -304,9 +305,9 @@ func selectShare(messages []devicewire.ShareProjectionMessage, selection devicew
 		}
 		var out []devicewire.ShareProjectionMessage
 		for _, m := range messages {
-			if ids[string(m.Message.ID)] {
+			if ids[devicewire.ShareMessageID(m.Message.ID)] {
 				out = append(out, m)
-				delete(ids, string(m.Message.ID))
+				delete(ids, devicewire.ShareMessageID(m.Message.ID))
 			}
 		}
 		if len(ids) == 0 {
@@ -326,7 +327,7 @@ func sharePublic(messages []devicewire.ShareProjectionMessage, tools bool, names
 			m.Execution = append([]devicewire.ShareExecution(nil), m.Execution...)
 			for i := range m.Execution {
 				if m.Execution[i].ToolID != "" {
-					m.Execution[i].ToolID = shareHash([]byte(namespace + "/" + m.Execution[i].ToolID))[:32]
+					m.Execution[i].ToolID = devicewire.ShareToolID(shareHash([]byte(namespace + "/" + string(m.Execution[i].ToolID)))[:32])
 				}
 			}
 		}
@@ -586,7 +587,7 @@ func (d *Devices) prepareShareCall(ctx context.Context, p devicewire.NodeCall, p
 	result := ""
 	if devicewire.IsSessionStart(p.Method) {
 		switch {
-		case p.Caller == nil || p.Caller.Kind != "device":
+		case p.Caller == nil || p.Caller.Kind != devicewire.CallerKindDevice:
 			result = "caller_not_device"
 		case store == nil:
 			result = "store_unavailable"
@@ -599,7 +600,7 @@ func (d *Devices) prepareShareCall(ctx context.Context, p devicewire.NodeCall, p
 	incarnation := ""
 	session := ""
 	_ = json.Unmarshal(fields["session_id"], &session)
-	if store != nil && p.Caller != nil && p.Authority != nil && p.Caller.Kind == "device" && p.Caller.OwnerSubject != "" {
+	if store != nil && p.Caller != nil && p.Authority != nil && p.Caller.Kind == devicewire.CallerKindDevice && p.Caller.OwnerSubject != "" {
 		if devicewire.IsSessionStart(p.Method) {
 			result = "authority_stale"
 		}
@@ -641,10 +642,10 @@ func (d *Devices) prepareShareCall(ctx context.Context, p devicewire.NodeCall, p
 		}
 	}
 	receipt := ""
-	if store != nil && incarnation != "" && p.Submission != nil && p.Submission.Kind == "human_input" && p.Submission.ID != "" {
+	if store != nil && incarnation != "" && p.Submission != nil && p.Submission.Kind == devicewire.SubmissionKindHumanInput && p.Submission.ID != "" {
 		clean, err := transcript.SanitizeShareText(p.Submission.OriginalText)
 		if err == nil {
-			receipt = p.Submission.ID
+			receipt = string(p.Submission.ID)
 			if err = store.PutShareSubmission(ctx, receipt, p.MachineID, session, incarnation, shareHash([]byte(p.Submission.OriginalText)), transcript.ShareDisplayText(clean)); err != nil {
 				return nil, "", "prepare_error", err
 			}

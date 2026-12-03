@@ -748,7 +748,7 @@ func (d *Devices) heldStartDeliver(ctx context.Context, raw json.RawMessage, lan
 	defer cancel()
 	credID := call.Principal.ID
 	if call.Caller != nil && call.Caller.CredentialID != "" {
-		credID = call.Caller.CredentialID
+		credID = string(call.Caller.CredentialID)
 	}
 	if credID != "" {
 		d.heldStarts.mu.Lock()

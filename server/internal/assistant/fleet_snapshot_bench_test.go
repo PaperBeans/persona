@@ -81,7 +81,7 @@ func TestFleetSnapshotMutedSpace(t *testing.T) {
 	st := ft.s.fleetSnapshot()
 	var ids []string
 	for _, it := range st.Items {
-		ids = append(ids, it.ID)
+		ids = append(ids, string(it.ID))
 	}
 	slices.Sort(ids)
 	if !slices.Equal(ids, []string{"mac/s2", "mac/s3"}) {

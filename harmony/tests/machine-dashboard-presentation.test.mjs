@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {registerHooks, stripTypeScriptTypes} from 'node:module';
 import test from 'node:test';
+import { WorkingPeerOrder } from '../entry/src/main/ets/core/WorkingPeerOrder.ts';
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -82,6 +83,21 @@ test('machine previews use the paged Hub order within each priority and preserve
     row('b','working','2026-01-02T00:00:00.001002Z'),row('unknown','working','')];
   assert.deepEqual(machineAgents(rows,true).map(a=>a.row.id),['newer','older','a','z','b','unknown']);
   assert.deepEqual(machineAgents(rows,false).map(a=>a.row.id),['older','newer','z','a','b','unknown']);
+});
+
+test('refresh keeps running agents in place in machine details while new work and attention update', () => {
+  const row = (id, state, day) => ResourceRow.from({session_id:id, machine_id:'machine', state,
+    updated_at: '2026-01-0'+day+'T00:00:00Z'}, 'session');
+  for (const paged of [true, false]) {
+    let order;
+    const refresh = rows => {
+      order = new WorkingPeerOrder('machine-scope', order);
+      return machineAgents(rows, paged, order).map(a => a.row.id);
+    };
+    assert.deepEqual(refresh([row('a','working',3), row('b','working',2)]), ['a','b']);
+    assert.deepEqual(refresh([row('c','working',5), row('b','working',4), row('a','working',3)]), ['a','b','c']);
+    assert.deepEqual(refresh([row('c','needs_you',6), row('b','working',5), row('a','working',3)]), ['c','a','b']);
+  }
 });
 
 test('plots use bucket timestamps and memory percentages, retain gaps, separate upload and download and never draw missing values as zero',()=>{

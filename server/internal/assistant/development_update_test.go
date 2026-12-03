@@ -72,21 +72,21 @@ func TestPublishedManagerFollowsVerifiedPackageAfterLocalRedeploy(t *testing.T) 
 	d.Configure(devicewire.Config{HubVersion: target.Version, PublishedTarget: &target})
 	dir := t.TempDir()
 	idle := func(context.Context) (bool, string) { return true, "" }
-	if image, err := prepareDevelopmentManager(t.Context(), dir, target, d, idle); image != nil || err != nil {
+	if image, err := prepareDevelopmentManager(t.Context(), dir, target, d, idle, nil, nil); image != nil || err != nil {
 		t.Fatalf("auto-update opted out: %v, %v", image, err)
 	}
 	localRedeploy := func(bool) bool { return true }
 	wrongEdition.Store(true)
-	if image, err := prepareDevelopmentManager(t.Context(), dir, target, d, idle, localRedeploy); image != nil || err == nil || !strings.Contains(err.Error(), "edition") {
+	if image, err := prepareDevelopmentManager(t.Context(), dir, target, d, idle, localRedeploy, nil); image != nil || err == nil || !strings.Contains(err.Error(), "edition") {
 		t.Fatalf("full index served to a Core Manager: %v, %v", image, err)
 	}
 	wrongEdition.Store(false)
 	tampered.Store(true)
-	if image, err := prepareDevelopmentManager(t.Context(), dir, target, d, idle, localRedeploy); image != nil || err == nil {
+	if image, err := prepareDevelopmentManager(t.Context(), dir, target, d, idle, localRedeploy, nil); image != nil || err == nil {
 		t.Fatalf("tampered package: %v, %v", image, err)
 	}
 	tampered.Store(false)
-	image, err := prepareDevelopmentManager(t.Context(), dir, target, d, idle, localRedeploy)
+	image, err := prepareDevelopmentManager(t.Context(), dir, target, d, idle, localRedeploy, nil)
 	if err != nil || image == nil || image.Target != target || image.SHA256 != digest || image.FromGeneration != 1 {
 		t.Fatalf("verified package after local Redeploy: %v, %v", image, err)
 	}
@@ -150,19 +150,19 @@ func TestDevelopmentManagerChecksPolicyActivityAndConfirmedTarget(t *testing.T) 
 			d.Configure(cfg)
 			dir := t.TempDir()
 			idle := func(context.Context) (bool, string) { return true, "" }
-			if image, err := prepareDevelopmentManager(t.Context(), dir, target, d, idle); image != nil || err != nil {
+			if image, err := prepareDevelopmentManager(t.Context(), dir, target, d, idle, nil, nil); image != nil || err != nil {
 				t.Fatal("disabled fleet updates", image, err)
 			}
 			cfg.AutoUpdateNodes = true
 			d.Configure(cfg)
-			if image, err := prepareDevelopmentManager(t.Context(), dir, target, d, func(context.Context) (bool, string) { return false, "active" }); image != nil || err != nil || requests.Load() != 0 {
+			if image, err := prepareDevelopmentManager(t.Context(), dir, target, d, func(context.Context) (bool, string) { return false, "active" }, nil, nil); image != nil || err != nil || requests.Load() != 0 {
 				t.Fatal("busy manager fetched a program", err)
 			}
 			checks := 0
 			if image, err := prepareDevelopmentManager(t.Context(), dir, target, d, func(context.Context) (bool, string) {
 				checks++
 				return checks == 1, ""
-			}); err != nil || image != nil || checks != 2 {
+			}, nil, nil); err != nil || image != nil || checks != 2 {
 				t.Fatal("manager became busy during download", err, checks)
 			}
 			checks = 0
@@ -172,11 +172,11 @@ func TestDevelopmentManagerChecksPolicyActivityAndConfirmedTarget(t *testing.T) 
 					gone.Store(true)
 				}
 				return true, ""
-			}); err == nil || image != nil {
+			}, nil, nil); err == nil || image != nil {
 				t.Fatal("withdrawn target restarted after an idle wait", err)
 			}
 			gone.Store(false)
-			image, err := prepareDevelopmentManager(t.Context(), dir, target, d, idle)
+			image, err := prepareDevelopmentManager(t.Context(), dir, target, d, idle, nil, nil)
 			if err != nil || image == nil || image.Target != target || image.SHA256 != f.BinarySHA256 {
 				t.Fatal("confirmed idle manager could not stage its program", image, err)
 			}

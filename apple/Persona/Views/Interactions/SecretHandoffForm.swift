@@ -16,6 +16,13 @@ struct SecretHandoffForm: View {
             Text(lead(request))
                 .font(Theme.Font.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if request.isAppFill, !request.appID.isEmpty {
+                Text(verbatim: request.appID)
+                    .font(Theme.Font.code)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("secret-handoff.app-id")
+            }
             if let starts = starts(request) {
                 Text(verbatim: starts)
                     .font(Theme.Font.caption)
@@ -84,9 +91,13 @@ struct SecretHandoffForm: View {
         .padding(.bottom, Theme.Space.xxs)
     }
 
-    /// Who gets the values, where, and for how long; for a browser fill, which website (#20352).
+    /// Who gets the values, where, and for how long; for a browser fill which website, for an app's fill which app (#20352).
     private func lead(_ r: SecretHandoffRequest) -> String {
         if r.isStore { return interaction.summary ?? "" }
+        if r.isAppFill {
+            return r.machine.isEmpty ? String(localized: "These go into the app “\(r.app)”:")
+                : String(localized: "\(r.machine) fills these into the app “\(r.app)”:")
+        }
         if r.isFill {
             return r.machine.isEmpty ? String(localized: "The browser fills these into \(r.site):")
                 : String(localized: "The browser on \(r.machine) fills these into \(r.site):")

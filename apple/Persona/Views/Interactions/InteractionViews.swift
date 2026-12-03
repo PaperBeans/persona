@@ -35,7 +35,11 @@ extension Interaction {
     func title(session: Session?) -> String {
         if toolName == "ask_user" { return String(localized: "Persona Has a Question") }
         if isSecretRun { return secretRunTitle }
-        if isSecretHandoff, SecretHandoffRequest(toolInput).isFill { return String(localized: "Fill Passwords Into a Website?") }
+        if isSecretHandoff {
+            let request = SecretHandoffRequest(toolInput)
+            if request.isAppFill { return String(localized: "Fill Passwords Into an App?") }
+            if request.isFill { return String(localized: "Fill Passwords Into a Website?") }
+        }
         if kind == .elicitation {
             return elicitation?.isURL == true ? String(localized: "MCP Link Needs You") : String(localized: "MCP Form Needs You")
         }

@@ -13,12 +13,15 @@ ROOT = Path(__file__).resolve().parents[2]
 class HubDeployAdmissionTest(unittest.TestCase):
     def test_staged_candidate_gates_database_and_rollback_files(self):
         source = (ROOT / "scripts/deploy/deploy.sh").read_text()
+        guard = "hub_program_recovery_guard=" + source.split("hub_program_recovery_guard=", 1)[1].split("\n# Run the candidate", 1)[0] + "\n"
         check = "check_hub_upgrade() {" + source.split("check_hub_upgrade() {", 1)[1].split("\n}\n", 1)[0] + "\n}\n"
         hub_steps = "hub_plat=$(machine_platform" + source.split('"$HUB")\n      hub_plat=$(machine_platform', 1)[1].split(
             '\n      for p in persona-hub', 1
         )[0]
-        for verdict, code in (("direct_start", 0), ("requires_controlled_update", 1), ("unknown", 1)):
-            with self.subTest(verdict=verdict), tempfile.TemporaryDirectory() as temporary:
+        for verdict, code, marker in (("direct_start", 0, ""), ("requires_controlled_update", 1, ""),
+                                      ("unknown", 1, ""), ("direct_start", 0, "pending.json"),
+                                      ("direct_start", 0, "pending.json.watch")):
+            with self.subTest(verdict=verdict, marker=marker), tempfile.TemporaryDirectory() as temporary:
                 directory = Path(temporary)
                 state = directory / "state with spaces"
                 (state / "bin").mkdir(parents=True)
@@ -26,6 +29,9 @@ class HubDeployAdmissionTest(unittest.TestCase):
                 previous = state / "bin/personad.prev"
                 installed.write_text("old binary without upgrade check\n")
                 previous.write_text("saved preimage\n")
+                if marker:
+                    (state / "update").mkdir()
+                    (state / "update" / marker).write_text("{}\n")
                 (directory / "bin").mkdir()
                 (directory / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
                 work = directory / "server"
@@ -57,16 +63,21 @@ install_bin() {
     printf 'install\n' >> "$TRACE"
     cp "$PERSONA_HOME/bin/personad" "$PERSONA_HOME/bin/personad.prev"
 }
-''' + check + hub_steps
+''' + guard + check + hub_steps
                 result = subprocess.run(
                     ["bash", "-c", sh], cwd=work, text=True, capture_output=True, timeout=10,
                     env=dict(os.environ, PERSONA_HOME=str(state), TRACE=str(trace), TMPDIR=temporary),
                 )
-                self.assertEqual(result.returncode, code, result.stderr)
-                self.assertIn(verdict, result.stdout)
-                self.assertEqual(trace.read_text().splitlines(), ["check", "db", "install"] if code == 0 else ["check"])
-                self.assertEqual(previous.read_text(), installed.read_text() if code == 0 else "saved preimage\n")
-                self.assertEqual(set(directory.iterdir()), {state, directory / "bin", directory / "scripts", work, trace})
+                self.assertEqual(result.returncode, 1 if marker else code, result.stderr)
+                expected = {state, directory / "bin", directory / "scripts", work}
+                if marker:
+                    self.assertIn("a Hub update is still pending", result.stderr)
+                else:
+                    expected.add(trace)
+                    self.assertIn(verdict, result.stdout)
+                    self.assertEqual(trace.read_text().splitlines(), ["check", "db", "install"] if code == 0 else ["check"])
+                self.assertEqual(previous.read_text(), installed.read_text() if code == 0 and not marker else "saved preimage\n")
+                self.assertEqual(set(directory.iterdir()), expected)
 
 
 if __name__ == "__main__":

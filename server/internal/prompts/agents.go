@@ -375,3 +375,13 @@ type AgentCloseoutBrief struct {
 func RenderAgentCloseoutBrief(c AgentCloseoutBrief) string {
 	return render("agents/closeout_brief", c)
 }
+
+// AgentWaitUnscheduled retains the Agent's report and asks its supervisor to own an unbound wait.
+type AgentWaitUnscheduled struct {
+	Lang string
+	Text string
+}
+
+func RenderAgentWaitUnscheduled(w AgentWaitUnscheduled) string {
+	return render("agents/wait_unscheduled", w)
+}

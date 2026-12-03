@@ -100,7 +100,7 @@ func runCutoverFixture() (int, bool) {
 		}
 		state := installState(filepath.Dir(os.Args[2]))
 		err = update.Watch(ctx, &http.Client{Timeout: time.Second}, p, os.Args[2], time.Now().Add(30*time.Second),
-			100*time.Millisecond, func() error {
+			100*time.Millisecond, func() error { return state.CheckRollback(p.ControlledAttempt) }, func() error {
 				return state.RollbackPrograms(p.ControlledAttempt, func() error { return update.RestoreAll(p) })
 			},
 			func() error { return errors.New("the candidate failed to confirm in the reference drill") })
@@ -543,7 +543,11 @@ func readDrillManifest(t *testing.T, root string) (drillManifest, string) {
 	for _, file := range m.Files {
 		path := filepath.Join(destination, file.Path)
 		info, err := os.Stat(path)
-		if err != nil || info.Mode().Perm() != 0o600 {
+		mode := os.FileMode(0o600)
+		if strings.HasPrefix(file.Path, "programs/") {
+			mode = 0o700
+		}
+		if err != nil || info.Mode().Perm() != mode || file.Mode != uint32(mode) {
 			t.Fatalf("backup material permissions: %s: %v %v", file.Path, info, err)
 		}
 		data, err := os.ReadFile(path)
@@ -604,7 +608,7 @@ func restoreDrill(t *testing.T, base, root, target, destination string, m drillM
 			}
 		}
 	}
-	if len(m.Previous) != 1 || m.Previous[0] != target+".prev" {
+	if len(m.Previous) != 1 || filepath.Dir(m.Previous[0]) != filepath.Join(destination, "programs") {
 		t.Fatalf("unexpected previous program paths: %v", m.Previous)
 	}
 	if err := update.Restore(target, m.Previous[0]); err != nil {

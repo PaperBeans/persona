@@ -62,10 +62,16 @@ fun RemoteScreenWindow(
     val state by controller.state.collectAsState()
     // Keep boundMachineId strict so switching hubs never retargets machine A's window to machine B.
     val target = if (boundMachineId != null) {
-        state.remoteScreenTargets[boundMachineId]
+        state.remoteScreenTargetFor(boundMachineId)
     } else {
         state.remoteScreenTarget
     }
+    // A bound window whose machine has not reached this client yet (cold-start deep link, reconnect) waits for it;
+    // once the hub has listed its computers and this one is not among them, it says so instead of waiting forever.
+    val waitingForMachine = target == null && boundMachineId != null &&
+        state.remoteScreenCredentials != null && state.machines.isEmpty()
+    val unknownMachine = target == null && boundMachineId != null &&
+        state.remoteScreenCredentials != null && state.machines.isNotEmpty()
     var reloadNonce by remember { mutableIntStateOf(0) }
 
     Column(
@@ -122,7 +128,13 @@ fun RemoteScreenWindow(
         if (target == null) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                 Text(
-                    text = stringResource(R.string.spacepro_remote_screen_empty),
+                    text = stringResource(
+                        when {
+                            waitingForMachine -> R.string.spacepro_remote_screen_waiting_machine
+                            unknownMachine -> R.string.spacepro_remote_screen_unknown_machine
+                            else -> R.string.spacepro_remote_screen_empty
+                        },
+                    ),
                     style = spatialBodyStyle(),
                     color = PicoTheme.colorScheme.labelSecondary,
                 )

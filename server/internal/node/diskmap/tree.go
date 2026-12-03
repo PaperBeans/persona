@@ -46,7 +46,7 @@ func (b *builder) folderNode(f *folder) proto.StorageUsageNode {
 
 // children are f's children as nodes, the most largest of them and one "other" for the rest; with prefetch, each
 // folder among them carries what is known of its own children.
-func (b *builder) children(f *folder, most int, parentID string, prefetch bool) []proto.StorageUsageNode {
+func (b *builder) children(f *folder, most int, parentID proto.StorageNodeID, prefetch bool) []proto.StorageUsageNode {
 	nodes := b.itemNodes(f, prefetch)
 	return limitNodes(nodes, most, parentID, b.m.rules.category(f.path), f.otherBytes, f.otherItems, f.otherUsedAt)
 }
@@ -79,7 +79,7 @@ func (b *builder) itemNodes(f *folder, prefetch bool) []proto.StorageUsageNode {
 
 // limitNodes sorts nodes largest first and keeps most of them; the rest, and what was already summed (otherBytes of
 // otherItems), become one "other" box.
-func limitNodes(nodes []proto.StorageUsageNode, most int, parentID, category string, otherBytes int64, otherItems int, otherUsed int64) []proto.StorageUsageNode {
+func limitNodes(nodes []proto.StorageUsageNode, most int, parentID proto.StorageNodeID, category string, otherBytes int64, otherItems int, otherUsed int64) []proto.StorageUsageNode {
 	slices.SortStableFunc(nodes, func(a, b proto.StorageUsageNode) int {
 		return cmp.Or(cmp.Compare(b.Bytes, a.Bytes), cmp.Compare(a.Name, b.Name))
 	})
@@ -92,7 +92,7 @@ func limitNodes(nodes []proto.StorageUsageNode, most int, parentID, category str
 		nodes = nodes[:most]
 	}
 	if otherBytes > 0 {
-		nodes = append(nodes, proto.StorageUsageNode{ID: "group:other:" + parentID, Key: proto.UsageKeyOther, Kind: proto.UsageKindOther,
+		nodes = append(nodes, proto.StorageUsageNode{ID: proto.StorageNodeID("group:other:" + string(parentID)), Key: proto.UsageKeyOther, Kind: proto.UsageKindOther,
 			Category: category, Bytes: otherBytes, Items: otherItems, UsedAt: otherUsed})
 	}
 	return nodes
@@ -101,7 +101,7 @@ func limitNodes(nodes []proto.StorageUsageNode, most int, parentID, category str
 // pathNode is one box that is exactly one path, with the rules' answer for it.
 func (b *builder) pathNode(it item) proto.StorageUsageNode {
 	r := b.m.rules
-	n := proto.StorageUsageNode{ID: it.path, Name: it.name, Path: it.path, Display: r.display(it.path), Kind: proto.UsageKindDir,
+	n := proto.StorageUsageNode{ID: proto.StorageNodeID(it.path), Name: it.name, Path: it.path, Display: r.display(it.path), Kind: proto.UsageKindDir,
 		Category: r.category(it.path), Bytes: it.bytes, UsedAt: it.usedAt, Partial: it.partial, HasChildren: true}
 	f := facts{exists: true, dir: it.kind != kindFile, regular: it.kind == kindFile, mount: it.kind == kindMount}
 	switch it.kind {
@@ -114,7 +114,7 @@ func (b *builder) pathNode(it item) proto.StorageUsageNode {
 		n.Kind = proto.UsageKindApp
 		n.Name = strings.TrimSuffix(it.name, filepath.Ext(it.name))
 		if info := b.m.apps.get(it.path); info.bundleID != "" {
-			n.App = &proto.StorageUsageApp{BundleID: info.bundleID, Version: info.version}
+			n.App = &proto.StorageUsageApp{BundleID: proto.StorageBundleID(info.bundleID), Version: info.version}
 		}
 	}
 	b.flag(&n, f)
@@ -128,7 +128,7 @@ func (b *builder) flag(n *proto.StorageUsageNode, f facts) {
 	n.CanTrash = n.Refusal == ""
 	n.CanOffload = r.refusal(n.Path, proto.StoragePurposeOffload, f) == ""
 	if id := r.cacheAt(r.norm(n.Path)); id != "" {
-		n.CacheID = id
+		n.CacheID = proto.StorageCacheID(id)
 		n.Category = proto.UsageCategoryCache
 		if b.inUse == nil {
 			b.inUse = b.m.cachesInUse(b.ctx)
@@ -138,8 +138,8 @@ func (b *builder) flag(n *proto.StorageUsageNode, f facts) {
 }
 
 // group is a fixed box that is no one path: the sum of its children.
-func group(key, kind, category string, children []proto.StorageUsageNode) proto.StorageUsageNode {
-	n := proto.StorageUsageNode{ID: "group:" + key, Key: key, Kind: kind, Category: category, Children: children,
+func group(key string, kind proto.StorageUsageKind, category string, children []proto.StorageUsageNode) proto.StorageUsageNode {
+	n := proto.StorageUsageNode{ID: proto.StorageNodeID("group:" + key), Key: key, Kind: kind, Category: category, Children: children,
 		HasChildren: len(children) > 0}
 	for _, c := range children {
 		n.Bytes += c.Bytes

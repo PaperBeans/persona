@@ -130,7 +130,7 @@ func TestInteractionsQueue(t *testing.T) {
 	for _, b := range ft.toldOf(assistantwire.EventFleetResolved) {
 		var p assistantwire.FleetResolved
 		_ = json.Unmarshal(b, &p)
-		saw = saw || p.ID == ix.ID && p.AnsweredBy == proto.AnsweredByAssistant
+		saw = saw || string(p.ID) == ix.ID && p.AnsweredBy == proto.AnsweredByAssistant
 	}
 	if !saw {
 		t.Fatal("the hub was not told the assistant answered")

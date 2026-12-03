@@ -224,6 +224,17 @@ func Dir() string {
 func PendingPath(dir string) string    { return filepath.Join(dir, "pending.json") }
 func RolledBackPath(dir string) string { return filepath.Join(dir, "rolledback.json") }
 
+// HasPendingRecovery protects the saved preimages, including while the watchdog owns the record.
+func HasPendingRecovery(dir string) bool {
+	path := PendingPath(dir)
+	for _, marker := range []string{path, claimedPath(path)} {
+		if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+	}
+	return false
+}
+
 // Load reads a marker; ok is false when there is none.
 func Load(path string, v any) (bool, error) {
 	b, err := os.ReadFile(path)

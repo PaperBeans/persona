@@ -80,6 +80,8 @@
   "change_main_supervises_own_tasks": "“The main chat supervises its own tasks”: {before} → {after}",
   "title_background_supervisor_keeps_context": "The background supervisor keeps every round in context",
   "change_background_supervisor_keeps_context": "“The background supervisor keeps every round in context”: {before} → {after}",
+  "title_main_handoff_skips_background": "A new main chat carries over only my own conversation",
+  "change_main_handoff_skips_background": "“A new main chat carries over only my own conversation”: {before} → {after}",
   "title_chat_reply_relay": "Tell chats where it wrote as me about new replies",
   "change_chat_reply_relay": "“Tell chats where it wrote as me about new replies”: {before} → {after}",
   "title_chat_reply_relay_muted_chats": "Muted chats for reply relays",

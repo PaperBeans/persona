@@ -10,8 +10,9 @@ import persona.spacepro.REMOTE_SCREEN_WINDOW_ID
 import persona.spacepro.VOICE_ORB_WINDOW_ID
 
 /**
- * Safe, read-only and UI-navigation hooks bridging Persona with PICO OS 6 App Functions,
- * system QR controls, spatial multi-window routing, and `pico-cli` automation.
+ * Safe, read-only and UI-navigation hooks bridging Persona with PICO OS 6 system intents,
+ * system QR controls and spatial multi-window routing. [declaredFunctions] documents the intent actions; it is not
+ * registered as an Android App Functions service yet (that needs compileSdk 36, a later phase of #21529).
  */
 object PicoOsHooks {
     const val ACTION_OPEN_ASSISTANT = "persona.spacepro.ACTION_OPEN_ASSISTANT"

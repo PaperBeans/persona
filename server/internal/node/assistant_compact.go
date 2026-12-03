@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -308,10 +309,11 @@ type Handoff struct {
 }
 
 // assistantHandoff reads what a new main conversation should know of conversation id (docs/assistant/assistant.md
-// "New main chat").
-func (n *Node) assistantHandoff(ctx context.Context, id string) (Handoff, error) {
+// "New main chat"); without the recent messages of its background rounds when skipBackground
+// (assistant.main_handoff_skips_background).
+func (n *Node) assistantHandoff(ctx context.Context, id string, skipBackground bool) (Handoff, error) {
 	if n.runtimeAssistant(id) {
-		return n.assistantHandoffRuntime(ctx, id)
+		return n.assistantHandoffRuntime(ctx, id, skipBackground)
 	}
 	if !validID(id) {
 		return Handoff{}, errors.New("invalid session id")
@@ -332,7 +334,7 @@ func (n *Node) assistantHandoff(ctx context.Context, id string) (Handoff, error)
 	}
 	n.refresh(id, f)
 	page, _, _ := f.Page(0, handoffPageLimit)
-	return Handoff{Summary: clipHandoff(summary, handoffSummaryMax), Recent: recentTurns(page, at)}, nil
+	return Handoff{Summary: clipHandoff(summary, handoffSummaryMax), Recent: recentTurns(page, at, skipBackground)}, nil
 }
 
 // lastCompactSummary is the summary of a transcript's last compaction (Claude Code's JSONL or a Codex rollout) and
@@ -349,10 +351,16 @@ func lastCompactSummary(r io.Reader) (summary string, at int) {
 }
 
 // recentTurns are the text of the user's and the assistant's messages after line `after`, the newest last, within
-// handoffTurns messages and handoffRecentMax characters.
-func recentTurns(items []proto.Item, after int) []HandoffTurn {
+// handoffTurns messages and handoffRecentMax characters. With skipBackground, the messages of background rounds
+// (prompts.BackgroundRounds: supervision, follow-ups, patrols, other conversations' messages, task notices, and the
+// replies to them) are left out, so only the owner's own exchanges are carried.
+func recentTurns(items []proto.Item, after int, skipBackground bool) []HandoffTurn {
 	out := []HandoffTurn{}
+	var rounds prompts.BackgroundRounds
 	for _, it := range items {
+		if background := rounds.In(it); skipBackground && background {
+			continue
+		}
 		if it.Seq <= after || it.Kind != proto.KindText || (it.Role != "user" && it.Role != "assistant") {
 			continue
 		}

@@ -233,10 +233,12 @@ func (e *edge) switchTo(r switchReq) error {
 		return e.ctx.Err()
 	}
 	green.send(Msg{T: MsgActivate})
-	if err := e.await(green, MsgReady, e.activationWait(m.Controlled)); err != nil {
-		e.kill(green)
+	if err := e.awaitActivation(green, m.Controlled); err != nil {
 		if e.ctx.Err() != nil {
 			return e.ctx.Err()
+		}
+		if errors.Is(err, errUpdateRecovery) {
+			return err
 		}
 		back := m.Prev
 		if m.Kind == KindUpdate && e.o.RestoreUpdate != nil {

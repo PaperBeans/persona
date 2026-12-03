@@ -13,19 +13,20 @@ const reportedBlockRecheck = time.Hour
 
 // taskRuntimeBlock is saved with the task runtime so a restart keeps its deadline.
 type taskRuntimeBlock struct {
-	Agent   SessionRef `json:"agent"`
-	Reason  string     `json:"reason"`
-	Target  string     `json:"target,omitempty"`
-	Since   time.Time  `json:"since"`
-	Due     time.Time  `json:"due,omitzero"`
-	Recheck bool       `json:"recheck,omitempty"` // unsupported target, subject to the default timeout
+	Agent    SessionRef `json:"agent"`
+	Reason   string     `json:"reason"`
+	Target   string     `json:"target,omitempty"`
+	Since    time.Time  `json:"since"`
+	Due      time.Time  `json:"due,omitzero"`
+	Closeout bool       `json:"closeout,omitempty"` // Since identifies the recovered native stop, not a tool report.
+	Recheck  bool       `json:"recheck,omitempty"`  // unsupported target, subject to the default timeout
 }
 
 func sameRuntimeBlock(a, b *taskRuntimeBlock) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return a.sameWait(*b) && a.Reason == b.Reason && a.Since.Equal(b.Since) && a.Due.Equal(b.Due)
+	return a.sameWait(*b) && a.Reason == b.Reason && a.Since.Equal(b.Since) && a.Due.Equal(b.Due) && a.Closeout == b.Closeout
 }
 
 func (b taskRuntimeBlock) sameWait(other taskRuntimeBlock) bool {
@@ -53,6 +54,10 @@ func newTaskRuntimeBlock(t Todo, a SessionRef, w *assistantwire.TaskWaitState, p
 	if w.WaitingOn == assistantwire.WaitUser {
 		b.Due = time.Time{}
 		return b, true
+	}
+	if runtimeDeploymentWait(w) != nil {
+		b.Due = time.Time{}
+		return b, false // The existing serving-commit observer supplies the event.
 	}
 	ref, checksTab := runtimeWaitPR(w.Target.Ref)
 	if w.WaitingOn == assistantwire.WaitExternal && (runtimeWaitSource(t, w) != "" || sameReplyPR(pr, ref)) {

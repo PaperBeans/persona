@@ -121,6 +121,81 @@ func TestReleaseJournalsAllProgramsBeforeReplacingThem(t *testing.T) {
 	}
 }
 
+func TestReleaseRetryPreservesPendingProgramRecovery(t *testing.T) {
+	for _, suffix := range []string{"", ".watch"} {
+		t.Run("pending.json"+suffix, func(t *testing.T) {
+			pub := splitRelease(t, "persona-hub")
+			h, _, target, execs := updatingHub(t, pub, "release")
+			self := runningAs(t, h, target, "persona-hub")
+			u := h.upd
+			r, err := u.check(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			u.installCandidate(t.Context(), false, r)
+			path := update.PendingPath(u.dir)
+			if suffix != "" {
+				if err := os.Rename(path, path+suffix); err != nil {
+					t.Fatal(err)
+				}
+				path += suffix
+			}
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			u.installCandidate(t.Context(), false, r)
+			if len(execs()) != 1 {
+				t.Fatal("retried an unresolved installation")
+			}
+			if after, err := os.ReadFile(path); err != nil || string(after) != string(before) {
+				t.Fatalf("recovery record changed: %v", err)
+			}
+			for path, want := range map[string]string{target + ".prev": "#!/bin/sh\necho old\n", self + ".prev": "#!/bin/sh\necho old persona-hub\n"} {
+				if b, err := os.ReadFile(path); err != nil || string(b) != want {
+					t.Fatalf("preimage %s = %q, %v", filepath.Base(path), b, err)
+				}
+			}
+		})
+	}
+}
+
+func TestPreviousBuildFinishesCompleteProgramRollback(t *testing.T) {
+	u := newTestHub(t).upd
+	dir := t.TempDir()
+	target, companion := filepath.Join(dir, "personad"), filepath.Join(dir, "persona-hub")
+	p := update.Pending{FromBuild: u.h.build.Number, ToBuild: u.h.build.Number + 1,
+		Target: target, Prev: target + ".prev", Programs: []update.Swapped{{Target: companion, Prev: companion + ".prev"}},
+		RecoveryReady: true, InstallComplete: true}
+	for path, body := range map[string]string{target: "old hub", p.Prev: "old hub", companion: "new companion"} {
+		if err := os.WriteFile(path, []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := update.PendingPath(u.dir)
+	if err := update.Save(path, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.boot(); err == nil {
+		t.Fatal("boot accepted a partial restore")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("lost pending recovery: %v", err)
+	}
+	if err := os.WriteFile(companion+".prev", []byte("old companion"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := u.boot(); err != nil || pending {
+		t.Fatalf("boot after repairing recovery: pending=%t, err=%v", pending, err)
+	}
+	if b, err := os.ReadFile(companion); err != nil || string(b) != "old companion" {
+		t.Fatalf("companion after recovery = %q, %v", b, err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("complete restore did not close pending: %v", err)
+	}
+}
+
 // Behind the edge the update hands over to the hub's own program too.
 func TestUpdateHandsOverToPersonaHub(t *testing.T) {
 	p := splitRelease(t, "persona-hub", "persona-manager")

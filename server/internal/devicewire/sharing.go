@@ -3,27 +3,94 @@ package devicewire
 import (
 	"context"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/wireids"
 )
+
+// CallerKind says how the hub authenticated a Caller: a paired device, a manager
+// (system), an admin session or an anonymous public reader. A kind a newer peer
+// made up decodes without error, keeps its raw string and is not Valid (#15397).
+type CallerKind string
+
+const (
+	CallerKindDevice    CallerKind = "device"
+	CallerKindSystem    CallerKind = "system"
+	CallerKindAdmin     CallerKind = "admin"
+	CallerKindAnonymous CallerKind = "anonymous"
+)
+
+// Valid reports whether k is a defined CallerKind value.
+func (k CallerKind) Valid() bool {
+	switch k {
+	case CallerKindDevice, CallerKindSystem, CallerKindAdmin, CallerKindAnonymous:
+		return true
+	default:
+		return false
+	}
+}
+
+// CredentialID is the device credential the caller authenticated with. The zero
+// value marks a caller without device credentials (system, anonymous).
+type CredentialID string
+
+// Valid reports whether id is an assigned credential ID (non-empty).
+func (id CredentialID) Valid() bool { return id != "" }
+
+// AdmissionID identifies one admission the hub issued for this request. The zero
+// value marks a caller that was not admitted by the hub.
+type AdmissionID string
+
+// Valid reports whether id is an assigned admission ID (non-empty).
+func (id AdmissionID) Valid() bool { return id != "" }
 
 // Caller is installed only by the authenticated hub transport. A display name,
 // native transcript role, or client-supplied header never establishes ownership.
 type Caller struct {
-	Kind            string `json:"kind"`
-	Issuer          string `json:"issuer,omitempty"`
-	CredentialID    string `json:"credential_id,omitempty"`
-	OwnerSubject    string `json:"owner_subject,omitempty"`
-	BindingRevision int64  `json:"binding_revision,omitempty"`
-	AdmissionID     string `json:"admission_id,omitempty"`
+	Kind            CallerKind   `json:"kind"`
+	Issuer          string       `json:"issuer,omitempty"`
+	CredentialID    CredentialID `json:"credential_id,omitempty"`
+	OwnerSubject    string       `json:"owner_subject,omitempty"`
+	BindingRevision int64        `json:"binding_revision,omitempty"`
+	AdmissionID     AdmissionID  `json:"admission_id,omitempty"`
 }
+
+// SubmissionID identifies one submitted input in the share receipts. The zero
+// value marks a submission that has no receipt.
+type SubmissionID string
+
+// Valid reports whether id is an assigned submission ID (non-empty).
+func (id SubmissionID) Valid() bool { return id != "" }
+
+// SubmissionKind is the provenance of a Submission: authenticated human input, a
+// relayed message, an owner answer, or an approval clarification. A kind a newer
+// peer made up decodes without error, keeps its raw string and is not Valid.
+type SubmissionKind string
+
+const (
+	SubmissionKindHumanInput SubmissionKind = "human_input"
+	SubmissionKindRelay      SubmissionKind = "relay"
+	SubmissionKindOwner      SubmissionKind = "owner"
+)
+
+// Valid reports whether k is a defined SubmissionKind value.
+func (k SubmissionKind) Valid() bool {
+	switch k {
+	case SubmissionKindHumanInput, SubmissionKindRelay, SubmissionKindOwner, SubmissionApprovalClarification:
+		return true
+	default:
+		return false
+	}
+}
+
 type Submission struct {
-	ID           string `json:"submission_id"`
-	Kind         string `json:"kind"`
-	OriginalText string `json:"original_text"`
+	ID           SubmissionID   `json:"submission_id"`
+	Kind         SubmissionKind `json:"kind"`
+	OriginalText string         `json:"original_text"`
 }
 
 // SubmissionApprovalClarification is created only by the hub after consuming a
 // one-time proof bound to an authenticated question on a prepared approval.
-const SubmissionApprovalClarification = "approval_clarification"
+const SubmissionApprovalClarification SubmissionKind = "approval_clarification"
 
 type ShareAuthority struct {
 	Issuer     string `json:"issuing_authority"`
@@ -84,18 +151,51 @@ const ProjectionMethod = "session.share_projection"
 const ProjectionCapability = "share_projection.v1"
 const CreationCapability = "creation_receipt.v1"
 
+// ShareMessageID names one projected message a ShareSelection selects, as the
+// catalog and preview list it. Publishing re-hashes it into a
+// PublicShareMessageID, so a selection ID never becomes a public page ID. The
+// zero value selects nothing.
+type ShareMessageID string
+
+// Valid reports whether id is an assigned selection message ID (non-empty).
+func (id ShareMessageID) Valid() bool { return id != "" }
+
 type ShareSelection struct {
-	Mode          string   `json:"mode"`
-	FromMessageID string   `json:"from_message_id,omitempty"`
-	MessageIDs    []string `json:"message_ids,omitempty"`
+	Mode          string           `json:"mode"`
+	FromMessageID ShareMessageID   `json:"from_message_id,omitempty"`
+	MessageIDs    []ShareMessageID `json:"message_ids,omitempty"`
 }
+
+// ShareExecutionKind is the shape of one ShareExecution: native transcript text
+// or a tool call. A kind a newer peer made up decodes without error, keeps its
+// raw string and is not Valid.
+type ShareExecutionKind string
+
+const (
+	ShareExecutionKindText ShareExecutionKind = "text"
+	ShareExecutionKindTool ShareExecutionKind = "tool"
+)
+
+// Valid reports whether k is a defined ShareExecutionKind value.
+func (k ShareExecutionKind) Valid() bool {
+	return k == ShareExecutionKindText || k == ShareExecutionKindTool
+}
+
+// ShareToolID identifies the tool call a ShareExecution renders. Publishing
+// re-hashes it per share namespace, like the message IDs. The zero value marks
+// an execution with no tool call.
+type ShareToolID string
+
+// Valid reports whether id is an assigned tool ID (non-empty).
+func (id ShareToolID) Valid() bool { return id != "" }
+
 type ShareExecution struct {
-	Kind      string        `json:"kind"`
-	Text      string        `json:"text,omitempty"`
-	ToolID    string        `json:"tool_id,omitempty"`
-	Name      string        `json:"name,omitempty"`
-	Arguments string        `json:"arguments,omitempty"`
-	Results   []ShareResult `json:"results,omitempty"`
+	Kind      ShareExecutionKind `json:"kind"`
+	Text      string             `json:"text,omitempty"`
+	ToolID    ShareToolID        `json:"tool_id,omitempty"`
+	Name      string             `json:"name,omitempty"`
+	Arguments string             `json:"arguments,omitempty"`
+	Results   []ShareResult      `json:"results,omitempty"`
 }
 type ShareResult struct {
 	Text string `json:"text"`
@@ -146,10 +246,10 @@ type ShareFrontier struct {
 	FirstSeen          map[string]int64 `json:"first_seen"`
 }
 type ShareProjectionRequest struct {
-	Inspect     bool           `json:"inspect,omitempty"`
-	SessionID   string         `json:"session_id"`
-	Incarnation string         `json:"incarnation"`
-	Previous    *ShareFrontier `json:"previous,omitempty"`
+	Inspect     bool              `json:"inspect,omitempty"`
+	SessionID   wireids.SessionID `json:"session_id"`
+	Incarnation string            `json:"incarnation"`
+	Previous    *ShareFrontier    `json:"previous,omitempty"`
 }
 type ShareProjectionMessage struct {
 	Submission bool   `json:"submission,omitempty"`

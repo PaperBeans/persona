@@ -80,6 +80,8 @@
   "change_main_supervises_own_tasks": "「メインチャットが自分のタスクを監督する」：{before} → {after}",
   "title_background_supervisor_keeps_context": "バックグラウンド監督が過去のラウンドをすべて保持する",
   "change_background_supervisor_keeps_context": "「バックグラウンド監督が過去のラウンドをすべて保持する」：{before} → {after}",
+  "title_main_handoff_skips_background": "新しいメインチャットには自分の会話だけを引き継ぐ",
+  "change_main_handoff_skips_background": "「新しいメインチャットには自分の会話だけを引き継ぐ」：{before} → {after}",
   "title_chat_reply_relay": "自分名義で書いたチャットの新しい返信を会話へ転送",
   "change_chat_reply_relay": "「自分名義で書いたチャットの新しい返信を会話へ転送」：{before} → {after}",
   "title_chat_reply_relay_muted_chats": "返信転送を停止するチャット",

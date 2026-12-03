@@ -1,5 +1,6 @@
 import { i18n } from '@kit.LocalizationKit';
 import { relativeActivityDate } from '../core/PhoneDate';
+import { WorkingPeerOrder } from '../core/WorkingPeerOrder';
 import { LengthMetrics } from '@kit.ArkUI';
 import { Colors } from '../design/Colors';
 import { PhoneStyle } from '../design/PhoneStyle';
@@ -91,14 +92,14 @@ class ComputerCard {
   readonly priority: number;
   readonly tokens: number;
   readonly stamp: string;
-  constructor(row:ResourceRow, sessions:ResourceRow[], sample?:MachineReading,pagedOrder:boolean=false) {
+  constructor(row:ResourceRow, sessions:ResourceRow[], sample?:MachineReading, pagedOrder: boolean = false, order?: WorkingPeerOrder) {
     this.row = row; this.raw = row.data(); this.sample = sample;
     this.key = machineKey(row.group,row.manager,row.id);
     this.system = sample && Object.keys(sample.system).length ? sample.system : Wire.object(this.raw,'system');
     this.online = machineOnline(row); this.pending = machinePending(this.raw);
     this.family = osFamily(this.system, Wire.text(this.raw,'os'));
     this.avatarSymbol = machineAvatarSymbol(Wire.text(this.raw,'icon'));
-    this.agents = machineAgents(sessions,pagedOrder); this.alerts = this.online ? machineAlerts(sample,this.system) : [];
+    this.agents = machineAgents(sessions, pagedOrder, order); this.alerts = this.online ? machineAlerts(sample,this.system) : [];
     this.needs = this.agents.filter((a:MachineAgent) => a.counted === 'needs_you').length;
     this.working = this.agents.filter((a:MachineAgent) => a.counted === 'working').length;
     this.idle = this.agents.length - this.needs - this.working;
@@ -268,7 +269,9 @@ export struct MachineDirectory {
       return !profile.manager || (!this.settingsScope && this.model.managers.length <= 1) || r.manager === profile.manager;
     });
   }
+  private workingAgentOrder?: WorkingPeerOrder;
   @Computed get cards(): ComputerCard[] {
+    this.workingAgentOrder = this.selected ? new WorkingPeerOrder(this.selected.key(), this.workingAgentOrder) : undefined;
     const sessions = new Map<string,ResourceRow[]>();
     for (const s of this.model.directorySessions) {
       const key = machineKey(s.group,s.manager,s.machine);
@@ -278,7 +281,8 @@ export struct MachineDirectory {
     return this.visibleRows.map((r:ResourceRow) => {
       const key = machineKey(r.group,r.manager,r.id);
       const owner=this.model.directoryOwnerFor(r);
-      return new ComputerCard(r,sessions.get(key) || [],this.selected ? this.detailSample : this.readings.get(key),owner?.features.includes('sessions_list')===true);
+      return new ComputerCard(r,sessions.get(key) || [],this.selected ? this.detailSample : this.readings.get(key),
+        owner?.features.includes('sessions_list')===true, this.workingAgentOrder);
     }).sort((a:ComputerCard,b:ComputerCard) => a.priority-b.priority);
   }
   @Computed get shares(): ComputerCard[] {

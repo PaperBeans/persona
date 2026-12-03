@@ -596,8 +596,49 @@ type todoForwardMatch struct {
 	wait         bool
 }
 
-// match finds the unique open to-do bound to one of the item's canonical GitHub PR/Issue URLs,
-// preferring exact PR matches over Issue matches. Ambiguous matches (>1 open to-dos) return false.
+// matchWait considers only explicitly registered waits, including current notification text.
+func (idx *inboxForwardTodoIndex) matchWait(it *InboxItem) (todoForwardMatch, bool, bool) {
+	links := inboxForwardSourceLinks(it)
+	// A platform notification may carry the exact awaited object link only in its text. Use those links solely
+	// for explicit waits, never as a general inferred task assignment or as proof that the event succeeded.
+	waitLinks := slices.Clone(links)
+	texts := []string{it.Title, it.Preview, it.Body}
+	if it.Source == "larkcli" {
+		// CLI context includes older chat history. Only the newest source messages may wake an explicit wait.
+		_, current, ok := strings.Cut(it.Context, larkCurrentMessages)
+		if ok {
+			current, _, _ = strings.Cut(current, larkBackground)
+			positions := larkContextMessageLine.FindAllStringIndex(current, -1)
+			for i, pos := range positions {
+				end := len(current)
+				if i+1 < len(positions) {
+					end = positions[i+1][0]
+				}
+				message := current[pos[0]:end]
+				if strings.HasPrefix(message, "["+it.UpdatedAt.UTC().Format(time.RFC3339)+"] ") {
+					texts = append(texts, message)
+				}
+			}
+		}
+	} else if it.Mail != nil {
+		if it.BodyOf == it.Last && it.Last != "" {
+			texts = append(texts, it.Context) // readMailBody pins this context to the newest message
+		}
+	} else if it.Lark == nil && !strings.HasPrefix(it.Source, "lark") {
+		texts = append(texts, it.Context)
+	}
+	for _, text := range texts {
+		for _, raw := range inboxTaskURL.FindAllString(text, -1) {
+			if key := inboxForwardLink(raw); key != "" && !slices.Contains(waitLinks, key) {
+				waitLinks = append(waitLinks, key)
+			}
+		}
+	}
+	return idx.matchCandidates(waitLinks, idx.waiting, todoForwardMatchLink)
+}
+
+// match prefers registered task links, then explicit waits, before inferred forge hints.
+// Ambiguous matches do not select a task.
 func (idx *inboxForwardTodoIndex) match(it *InboxItem) (todoForwardMatch, bool) {
 	links := inboxForwardSourceLinks(it)
 	if m, found, ambiguous := idx.matchCandidates(links, idx.registered, todoForwardMatchLink); found {
@@ -605,7 +646,7 @@ func (idx *inboxForwardTodoIndex) match(it *InboxItem) (todoForwardMatch, bool) 
 	} else if ambiguous {
 		return todoForwardMatch{}, false
 	}
-	if m, found, ambiguous := idx.matchCandidates(links, idx.waiting, todoForwardMatchLink); found {
+	if m, found, ambiguous := idx.matchWait(it); found {
 		_, since := inboxForwardWait(m.todo)
 		if !it.UpdatedAt.IsZero() && !it.UpdatedAt.Before(since) {
 			m.wait = true
@@ -1131,13 +1172,24 @@ func (s *Service) forwardInboxToTodos(ctx context.Context) {
 		}
 	}
 	for _, it := range b.items {
-		if it.VisibilityExcluded || !it.open() || it.externallyRouted() {
+		if it.VisibilityExcluded || (!it.open() && it.nowKey() != NowDoneMuted) || it.externallyRouted() {
 			continue
 		}
 		if isSelfAuthoredInboxItem(it, owner, ownEmails) {
 			continue
 		}
 		m, ok := idx.match(it)
+		if !it.open() {
+			// A mute still files the ordinary notification. Only its exact current wait may notify supervision.
+			var ambiguous bool
+			m, ok, ambiguous = idx.matchWait(it)
+			if !ok || ambiguous {
+				continue
+			}
+			_, since := inboxForwardWait(m.todo)
+			ok = !it.UpdatedAt.IsZero() && !it.UpdatedAt.Before(since)
+			m.wait = true
+		}
 		if !ok {
 			continue
 		}
@@ -1187,7 +1239,8 @@ type todoForwardDelivery struct {
 func (s *Service) forwardOneInboxItemToTodo(ctx context.Context, it *InboxItem, snap InboxItem, m todoForwardMatch) {
 	b := &s.inbox
 	b.mu.Lock()
-	stillLegacy := b.items[snap.ID] == it && it.Last == snap.Last && !it.externallyRouted()
+	stillLegacy := b.items[snap.ID] == it && it.Last == snap.Last && !it.externallyRouted() &&
+		(snap.nowKey() != NowDoneMuted || m.wait && it.nowKey() == NowDoneMuted)
 	b.mu.Unlock()
 	if !stillLegacy {
 		return
@@ -1466,6 +1519,11 @@ func (s *Service) deliverInboxForwardToTodo(ctx context.Context, it *InboxItem, 
 
 	if pending != nil && pending.MachineID != "" && pending.SessionID != "" {
 		return s.retryUncertainInboxForward(ctx, t, canonicalURL, envelope, *pending, clientMsgID)
+	}
+
+	// An event is evidence for the supervisor to verify, not authorization to restart a parked worker.
+	if it.nowKey() == NowDoneMuted || t.Supervision != nil && t.Supervision.parking() != nil {
+		return s.fallbackInboxForwardToSupervisor(ctx, it, t, canonicalURL, envelope, reviewParked)
 	}
 
 	resolved := s.resolveLatestBoundAgent(ctx, t)

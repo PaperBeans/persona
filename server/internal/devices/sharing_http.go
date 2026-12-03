@@ -27,7 +27,7 @@ func (d *Devices) shareRoutes(mux *http.ServeMux) {
 			c := devicewire.CallerOf(r.Context())
 			public := strings.HasPrefix(r.URL.Path, "/api/public/agent-shares/")
 			admin := strings.HasPrefix(r.URL.Path, "/api/v1/admin/sessions/")
-			if (public && c.Kind != "anonymous") || (admin && (c.Kind != "admin" || c.Issuer == "" || c.AdmissionID == "")) || (!public && !admin && (c.Kind != "device" || c.Issuer == "" || c.OwnerSubject == "" || c.BindingRevision < 1 || c.AdmissionID == "")) {
+			if (public && c.Kind != devicewire.CallerKindAnonymous) || (admin && (c.Kind != devicewire.CallerKindAdmin || c.Issuer == "" || c.AdmissionID == "")) || (!public && !admin && (c.Kind != devicewire.CallerKindDevice || c.Issuer == "" || c.OwnerSubject == "" || c.BindingRevision < 1 || c.AdmissionID == "")) {
 				shareError(w, shareFault{403, "owner_enrollment_required"})
 				return
 			}
@@ -846,11 +846,11 @@ func (d *Devices) shareInspect(w http.ResponseWriter, r *http.Request) error {
 	snap.Version = shareValueHash(snap)
 	var inspectionPage []devicewire.PublicShareMessage
 	err = d.shareDB().ShareTransaction(r.Context(), func(t *db.ShareTx) error {
-		if err := t.PutObject(id, "inspection", c.Issuer+"/"+c.CredentialID, snap.Expires, shareInspection{snap, c.CredentialID, id}); err != nil {
+		if err := t.PutObject(id, "inspection", c.Issuer+"/"+string(c.CredentialID), snap.Expires, shareInspection{snap, string(c.CredentialID), id}); err != nil {
 			return err
 		}
 		var err error
-		inspectionPage, _, err = sharePage(t, r, c.Issuer+"/"+c.CredentialID, id, snap.Version, sharePublic(p.Messages, false, id))
+		inspectionPage, _, err = sharePage(t, r, c.Issuer+"/"+string(c.CredentialID), id, snap.Version, sharePublic(p.Messages, false, id))
 		return err
 	})
 	if err != nil {
@@ -883,13 +883,13 @@ func (d *Devices) shareAttribute(w http.ResponseWriter, r *http.Request) error {
 	}
 	var inspection shareInspection
 	err := d.shareDB().ShareTransaction(r.Context(), func(t *db.ShareTx) error {
-		return t.Object(req.ID, "inspection", c.Issuer+"/"+c.CredentialID, &inspection)
+		return t.Object(req.ID, "inspection", c.Issuer+"/"+string(c.CredentialID), &inspection)
 	})
 	if err != nil {
 		return shareFail("inspection_changed")
 	}
 	snap := inspection.Snapshot
-	if snap.Version != req.Version || snap.Machine != r.PathValue("mid") || snap.Session != r.PathValue("sid") || inspection.Admin != c.CredentialID {
+	if snap.Version != req.Version || snap.Machine != r.PathValue("mid") || snap.Session != r.PathValue("sid") || inspection.Admin != string(c.CredentialID) {
 		return shareFail("inspection_changed")
 	}
 	p, err := d.projectShare(r.Context(), snap.Owner, &snap.Projection.Frontier)
@@ -898,7 +898,7 @@ func (d *Devices) shareAttribute(w http.ResponseWriter, r *http.Request) error {
 	}
 	o := snap.Owner
 	o.Subject = req.Subject
-	o, err = d.shareDB().AttributeSession(r.Context(), o, c.CredentialID, req.Reason, shareValueHash(p.Frontier))
+	o, err = d.shareDB().AttributeSession(r.Context(), o, string(c.CredentialID), req.Reason, shareValueHash(p.Frontier))
 	if err != nil {
 		return shareFail("ownership_conflict")
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/operations/backup"
+	"github.com/nwverse/persona/server/internal/update"
 )
 
 // CutoverPlan binds each predecessor generation to the identity of its active database.
@@ -130,7 +131,7 @@ const minimumCommitBudget = 30 * time.Second
 // the fence and recovery material, including when more than one database participates in the cutover.
 func (s InstallState) ExecuteCutover(ctx context.Context, id AttemptID, registry Registry,
 	compatibility func(db.MigrationTrack) db.CompatibilityPolicy, targets CutoverTargets,
-	archive backup.ControlledBackup, progress func(int), mayCommit func(), logf func(string, ...any)) error {
+	archive backup.ControlledBackup, programs []update.Swapped, progress func(int), mayCommit func(), logf func(string, ...any)) error {
 	// Use a separate lock from the journal: a rolling-back supervisor must be able to claim the attempt while
 	// a backup is in flight, and a second candidate must never publish or commit the same attempt concurrently.
 	if err := backup.PrepareControlledBackupRoot(s.BackupRoot()); err != nil {
@@ -165,10 +166,21 @@ func (s InstallState) ExecuteCutover(ctx context.Context, id AttemptID, registry
 		databases = append(databases, backup.NewControlledDatabase(target, change.Identity, change.From, change.From+1))
 	}
 	destination, _, previous := status.Intent().RecoveryMaterial()
-	if filepath.Dir(destination) != s.BackupRoot() {
+	var sources []string
+	var archivePrograms []backup.ControlledProgram
+	for _, program := range programs {
+		if !filepath.IsAbs(program.Target) {
+			return ErrInstallState
+		}
+		if program.Prev != "" {
+			sources = append(sources, program.Prev)
+		}
+		archivePrograms = append(archivePrograms, backup.NewControlledProgram(program.Target, program.Prev))
+	}
+	if filepath.Dir(destination) != s.BackupRoot() || !slices.Equal(previous, sources) {
 		return ErrInstallState
 	}
-	if err := archive.Save(ctx, destination, previous, databases, progress); err != nil {
+	if err := archive.Save(ctx, destination, archivePrograms, databases, progress); err != nil {
 		return err
 	}
 	if err := backup.RotateControlledBackups(s.BackupRoot()); err != nil && logf != nil {

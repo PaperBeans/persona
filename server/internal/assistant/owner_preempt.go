@@ -42,7 +42,7 @@ const backgroundRoundKeep = 24 * time.Hour
 const backgroundRoundStartWait = time.Minute
 
 // roundNotice is the mark's kind for a task's notice, which carries no message source of its own.
-const roundNotice = "notice"
+const roundNotice = proto.SourceNotice
 
 // backgroundRound is one conversation's mark.
 type backgroundRound struct {
@@ -58,26 +58,10 @@ type preemptBook struct {
 	rounds map[string]backgroundRound // by conversation id
 }
 
-// backgroundRoundKind is the kind of round text with source starts when it is one the owner did not start, else "".
-// Persona continuing the owner's own work (a usage limit that reset or moved it to a backup launcher, a wake for what
-// it waits on: prompts.ContinuesOwnWork) is not one, as it is no background round in the apps ("Background rounds").
+// backgroundRoundKind is the kind of round text with source starts when it is one the owner did not start, else ""
+// (prompts.BackgroundRoundKind, which the main chat's handoff shares; a task's notice is roundNotice).
 func backgroundRoundKind(text string, source *proto.MessageSource) string {
-	if source == nil {
-		if in := prompts.ParseInjected(text); in != nil && in.Kind == proto.InjectedTaskNotice {
-			return roundNotice
-		}
-		return ""
-	}
-	switch source.Kind {
-	case proto.SourceSupervision, proto.SourceConversation, proto.SourcePatrol:
-		return source.Kind
-	case proto.SourceFollowup:
-		if prompts.ContinuesOwnWork(prompts.ParseInjected(text)) {
-			return ""
-		}
-		return source.Kind
-	}
-	return ""
+	return prompts.BackgroundRoundKind(text, source)
 }
 
 // roundStart is an assistant.send read before it is sent: of kind ("" when it is no background message) to

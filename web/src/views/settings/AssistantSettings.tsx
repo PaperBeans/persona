@@ -185,7 +185,7 @@ const ADVANCED_AUTOMATION_ANCHORS = new Set([
   "advanced-automation", "main-supervises", "auto-supervision-mode", "supervision-triage",
   "delivery-gate", "orchestration-policy", "claude-interactive", "cache-keepalive", "work-guide",
 ]);
-const CACHE_KEEPALIVE_DEFAULTS = { cache_keepalive: true, cache_keepalive_minutes: 55, cache_keepalive_max: 24 } as const;
+const CACHE_KEEPALIVE_DEFAULTS = { cache_keepalive: false, cache_keepalive_minutes: 55, cache_keepalive_max: 24 } as const;
 const ROTATION_LIMITS = [
   { field: "idle_auto_rotate_minutes", max: 10080 },
   { field: "idle_auto_rotate_turns", max: 10000 },
@@ -733,7 +733,7 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
     typeof info?.meeting_transcription_extension === "string" || Array.isArray(info?.meeting_glossary) ||
     (typeof info?.recording_text_days === "number" && typeof info.recording_audio_days === "number") ||
     typeof info?.recording_days === "number";
-  const cacheKeepaliveCustomized = info?.cache_keepalive === false ||
+  const cacheKeepaliveCustomized = info?.cache_keepalive === true ||
     (typeof info?.cache_keepalive_minutes === "number" && info.cache_keepalive_minutes !== CACHE_KEEPALIVE_DEFAULTS.cache_keepalive_minutes) ||
     (typeof info?.cache_keepalive_max === "number" && info.cache_keepalive_max !== CACHE_KEEPALIVE_DEFAULTS.cache_keepalive_max);
   const workGuideCustomized = info?.work_guide === false;
@@ -1026,7 +1026,7 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
               )}
               {cacheKeepaliveCustomized && (
                 <Row anchor="cache-keepalive" label={t("settings-assistantsettings.cache_keepalive")}
-                  hint={t("settings-assistantsettings.cache_keepalive_current", {
+                  hint={t("settings-assistantsettings.cache_keepalive_warning") + " " + t("settings-assistantsettings.cache_keepalive_current", {
                     state: t(info.cache_keepalive === false ? "settings-configuration.off" : "settings-configuration.on"),
                     minutes: info.cache_keepalive_minutes ?? CACHE_KEEPALIVE_DEFAULTS.cache_keepalive_minutes,
                     max: info.cache_keepalive_max ?? CACHE_KEEPALIVE_DEFAULTS.cache_keepalive_max,

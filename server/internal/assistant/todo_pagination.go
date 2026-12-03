@@ -48,9 +48,11 @@ type todoPageCursor struct {
 
 // todoPage is GET /api/v1/todos's answer with ?limit or ?cursor: the page, the list's counts, and how to continue.
 // HasMore is always present in this mode; NextCursor only while HasMore. Oversized marks a page holding one row that
-// alone is larger than todoPageBudgetBytes: it is complete, never truncated.
+// alone is larger than todoPageBudgetBytes: it is complete, never truncated. Todos keeps each row's already-encoded
+// bytes from the byte-budget pass, so writing the answer does not marshal every row a second time; the bytes are
+// exactly what marshalling the rows inside this envelope would have produced.
 type todoPage struct {
-	Todos          []listedTodo                      `json:"todos"`
+	Todos          []json.RawMessage                 `json:"todos"`
 	Counts         assistantwire.TodoCounts          `json:"counts"`
 	SharedBlockers []assistantwire.TodoSharedBlocker `json:"shared_blockers,omitempty"`
 	assistantwire.TodoPageMetadata
@@ -140,13 +142,14 @@ func todoAfterCursor(row listedTodo, c todoPageCursor) bool {
 
 // todoPageOf cuts one page of list, which is already in the list's order. It answers the cursor of the last row while
 // more rows remain. A first row larger than the budget is the page's only row and is flagged oversized: the row is
-// never truncated and the next page still follows.
-func todoPageOf(list []listedTodo, limit int, after *todoPageCursor) (page []listedTodo, next string, hasMore, oversized bool) {
+// never truncated and the next page still follows. The page holds the rows' encoded bytes from the budget pass; those
+// bytes are the answer's "todos" as-is, with no second marshal.
+func todoPageOf(list []listedTodo, limit int, after *todoPageCursor) (page []json.RawMessage, next string, hasMore, oversized bool) {
 	start := 0
 	if after != nil {
 		start = sort.Search(len(list), func(i int) bool { return todoAfterCursor(list[i], *after) })
 	}
-	page = make([]listedTodo, 0, min(limit, len(list)-start))
+	page = make([]json.RawMessage, 0, min(limit, len(list)-start))
 	used := 0
 	for i := start; i < len(list); i++ {
 		if len(page) == limit {
@@ -160,7 +163,7 @@ func todoPageOf(list []listedTodo, limit int, after *todoPageCursor) (page []lis
 		if len(page) > 0 && used+size > todoPageBudgetBytes {
 			break
 		}
-		page = append(page, list[i])
+		page = append(page, raw)
 		used += size
 		if len(page) == 1 && size > todoPageBudgetBytes {
 			oversized = true
@@ -171,7 +174,7 @@ func todoPageOf(list []listedTodo, limit int, after *todoPageCursor) (page []lis
 	}
 	hasMore = start+len(page) < len(list)
 	if hasMore {
-		next = encodeTodoPageCursor(page[len(page)-1])
+		next = encodeTodoPageCursor(list[start+len(page)-1])
 	}
 	return page, next, hasMore, oversized
 }

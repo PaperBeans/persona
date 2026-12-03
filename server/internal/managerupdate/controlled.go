@@ -42,47 +42,58 @@ func managerInstallState(dir string) upgrade.InstallState {
 
 // selectManagerCutover is only used for an opted-in package or guardian. It binds the active, private database
 // before the switch and checks the prerequisites again through ExecuteCutover after writers have stopped.
-func selectManagerCutover(ctx context.Context, dir string, from int64, activeDatabase string) (upgrade.CutoverPlan, error) {
+func selectManagerCutover(ctx context.Context, dir string, from int64, activeDatabase string) (upgrade.CutoverPlan, backup.Target, error) {
 	var plan upgrade.CutoverPlan
+	var target backup.Target
 	if from == 0 {
-		return plan, nil
+		return plan, target, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	raw, err := os.ReadFile(filepath.Join(dir, "manager.json"))
 	if err != nil {
-		return plan, err
+		return plan, target, err
 	}
 	var cfg struct {
 		DatabaseURL string `json:"database_url"`
 	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return plan, err
+		return plan, target, err
 	}
-	target, err := backup.ControlledTarget("manager", cfg.DatabaseURL)
+	target, err = backup.ControlledTarget("manager", cfg.DatabaseURL)
 	if err != nil {
-		return plan, err
+		return plan, target, err
 	}
 	database, err := db.Attach(ctx, target.URL, db.ManagerSet)
 	if err != nil {
-		return plan, err
+		return plan, target, err
 	}
 	defer database.Close()
 	if activeDatabase != "" {
 		current, err := database.Identity(ctx)
 		if err != nil || current != activeDatabase {
-			return plan, errors.Join(errors.New("configured database changed while the previous Manager was serving"), err)
+			return plan, target, errors.Join(errors.New("configured database changed while the previous Manager was serving"), err)
 		}
 	}
 	ledger, err := db.ReadMigrationLedger(ctx, database)
 	if err != nil {
-		return plan, err
+		return plan, target, err
 	}
 	if err := plan.Select(ctx, database, ledger, db.ManagerMigrationTrack(), from); err != nil || plan.Empty() {
-		return plan, err
+		return plan, target, err
 	}
 	if shared, err := database.HasHubTables(ctx); err != nil || shared {
-		return plan, errors.Join(errors.New("controlled Manager upgrades require a separate database"), err)
+		return plan, target, errors.Join(errors.New("controlled Manager upgrades require a separate database"), err)
+	}
+	return plan, target, nil
+}
+
+func preflightManagerCutover(ctx context.Context, dir string, from int64, activeDatabase, program string) (upgrade.CutoverPlan, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	plan, target, err := selectManagerCutover(ctx, dir, from, activeDatabase)
+	if err != nil || plan.Empty() {
+		return plan, err
 	}
 	if err := backup.CheckControlledClients(); err != nil {
 		return plan, err
@@ -91,20 +102,49 @@ func selectManagerCutover(ctx context.Context, dir string, from int64, activeDat
 	if err != nil {
 		return plan, err
 	}
-	if !backup.ControlledBackupSpace(managerInstallState(dir).BackupRoot(), budget) {
+	info, err := os.Stat(program)
+	if err != nil {
+		return plan, err
+	}
+	if !backup.ControlledBackupSpace(managerInstallState(dir).BackupRoot(), budget+info.Size()) {
 		return plan, errors.New("insufficient space or permissions for the controlled Manager backup")
 	}
-	return plan, nil
+	return plan, backup.CheckControlledSubscriptions(ctx, target)
 }
 
-func beginManagerCutover(dir string, plan upgrade.CutoverPlan, build update.Build, from, path, sum, previous string) (upgrade.AttemptID, error) {
+// PreflightStandalone checks the candidate's selected database and backup prerequisites before the Manager stops.
+func (i *DevelopmentImage) PreflightStandalone(ctx context.Context, dir string, active *db.DB) error {
+	if i.FromGeneration == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	identity, err := active.Identity(ctx)
+	if err != nil {
+		return err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if runtime.GOOS == "linux" {
+		exe = "/proc/self/exe" // the program running now, even if the launcher changed on disk
+	}
+	if _, err := preflightManagerCutover(ctx, dir, i.FromGeneration, identity, exe); err != nil {
+		return err
+	}
+	i.ActiveDatabase = identity
+	return nil
+}
+
+func beginManagerCutover(dir string, plan upgrade.CutoverPlan, build update.Build, from, path, sum string, previous update.Swapped) (upgrade.AttemptID, error) {
 	state := managerInstallState(dir)
 	candidate := upgrade.NewCandidateID()
-	intent, err := upgrade.NewSwitchIntent(candidate, state.BackupPath(candidate, time.Now()), plan.Parts(), []string{previous})
+	intent, err := upgrade.NewSwitchIntent(candidate, state.BackupPath(candidate, time.Now()), plan.Parts(), []string{previous.Prev})
 	if err != nil {
 		return upgrade.AttemptID{}, err
 	}
-	return state.Begin(intent.WithCutover(plan, build.Number).WithStandaloneManager(from, build, path, sum))
+	return state.Begin(intent.WithCutover(plan, build.Number).WithStandaloneManager(from, build, path, sum, previous.Target))
 }
 
 func executableMatchesManager(build update.Build, intent upgrade.SwitchIntent) bool {
@@ -146,11 +186,24 @@ func AdmitManagerStartup(ctx context.Context, dir string, build update.Build, ur
 		return false, err
 	}
 	targets := func(part string) (backup.Target, error) { return backup.ControlledTarget(part, url) }
+	_, _, previous := status.Intent().RecoveryMaterial()
+	if len(previous) != 1 {
+		return false, state.ManagerRecoveryError()
+	}
+	target := status.Intent().ManagerPreviousTarget()
+	if target == "" {
+		if privateManagerCandidate(dir, status.Intent()) {
+			// Older package intents omitted the installed launcher's path. Its supervisor can safely roll back.
+			return false, state.ManagerRecoveryError()
+		}
+		target = status.Intent().ManagerProgramPath()
+	}
+	programs := []update.Swapped{{Target: target, Prev: previous[0]}}
 	// The cutover belongs to the candidate process, beyond the request and Hub connection that authorized the
 	// package. Its supervisor can still stop it and claim rollback before it acquires may_commit.
 	ctx, cancel := context.WithTimeout(ctx, controlledStartupWait-upgrade.CutoverStartupReserve)
 	defer cancel()
-	if err := state.ExecuteCutover(ctx, status.AttemptID(), standaloneRegistry(), standaloneCompatibility, targets, archive, nil, nil, nil); err != nil {
+	if err := state.ExecuteCutover(ctx, status.AttemptID(), standaloneRegistry(), standaloneCompatibility, targets, archive, programs, nil, nil, nil); err != nil {
 		return false, fmt.Errorf("standalone Manager cutover: %w", err)
 	}
 	return true, nil
@@ -180,7 +233,7 @@ func prepareDevelopmentCutover(ctx context.Context, dir string, launcher update.
 	if candidate.ActiveDatabase == "" {
 		return cutover, errors.New("package cutover requires the active Manager database identity")
 	}
-	plan, err := selectManagerCutover(ctx, dir, candidate.FromGeneration, candidate.ActiveDatabase)
+	plan, _, err := selectManagerCutover(ctx, dir, candidate.FromGeneration, candidate.ActiveDatabase)
 	if err != nil || plan.Empty() {
 		return cutover, err
 	}
@@ -196,12 +249,13 @@ func prepareDevelopmentCutover(ctx context.Context, dir string, launcher update.
 		return cutover, err
 	}
 	from := launcher.Version
-	var previous string
+	var previous update.Swapped
 	if current := s.Current; current != nil {
 		if err := current.check(dir); err != nil {
 			return cutover, err
 		}
-		from, previous = current.Target.Version, current.binary(dir)
+		from = current.Target.Version
+		previous = update.Swapped{Target: current.binary(dir), Prev: current.binary(dir)}
 	} else {
 		exe, replaced, err := installedManagerPreimage(ctx, launcher)
 		if err != nil {
@@ -225,14 +279,18 @@ func prepareDevelopmentCutover(ctx context.Context, dir string, launcher update.
 			if err := writeJSON(developmentStatePath(dir), s); err != nil {
 				return cutover, err
 			}
-			previous = s.Current.binary(dir)
+			previous = update.Swapped{Target: s.Current.binary(dir), Prev: s.Current.binary(dir)}
 		} else {
+			installed, err := os.Executable()
+			if err != nil {
+				return cutover, err
+			}
 			preimage, err := os.MkdirTemp(filepath.Dir(candidate.binary(dir)), "previous-")
 			if err != nil {
 				return cutover, err
 			}
-			previous = filepath.Join(preimage, "persona-manager")
-			if err := copyExclusive(exe, previous); err != nil {
+			previous = update.Swapped{Target: installed, Prev: filepath.Join(preimage, "persona-manager")}
+			if err := copyExclusive(exe, previous.Prev); err != nil {
 				return cutover, err
 			}
 			if err := secretkey.SyncDir(filepath.Dir(preimage)); err != nil {

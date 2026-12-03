@@ -1,11 +1,12 @@
 import XCTest
 
-/// The hand-off card (secret_handoff) as a browser fill (#20352) and as an Agent's hand-off through a launcher script
-/// or a shell function (#20563), in each language and appearance, for review shots:
-///   PORT=<port> MOCK_SECRET_HANDOFF=fill|script|function python3 scripts/mock/mock_hub.py &
+/// The hand-off card (secret_handoff) as a browser fill or an app's fill (#20352) and as an Agent's hand-off through a
+/// launcher script or a shell function (#20563), in each language and appearance, for review shots:
+///   PORT=<port> MOCK_SECRET_HANDOFF=fill|app|script|function python3 scripts/mock/mock_hub.py &
 ///   TEST_RUNNER_PERSONA_SECRET_HANDOFF_HUB=http://127.0.0.1:<port> TEST_RUNNER_PERSONA_SHOTS=<dir> xcodebuild test …
 ///     -only-testing:PersonaUITests/SecretHandoffShotsUITests
-/// It checks the card's words (a fill names the website and no directory; an Agent's card names what starts) and writes
+/// It checks the card's words (a fill names the website and no directory, an app's fill the app and its bundle id; an
+/// Agent's card names what starts) and writes
 /// one image per language and appearance only when PERSONA_SHOTS is set. Without the mock it skips, as other mock suites do.
 final class SecretHandoffShotsUITests: XCTestCase {
     /// The mock's main Persona conversation.
@@ -14,7 +15,7 @@ final class SecretHandoffShotsUITests: XCTestCase {
     @MainActor func testTheCardSaysWhatItFillsOrStarts() throws {
         let env = ProcessInfo.processInfo.environment
         guard let hub = env["PERSONA_SECRET_HANDOFF_HUB"] else {
-            throw XCTSkip("needs MOCK_SECRET_HANDOFF=fill|script|function scripts/mock/mock_hub.py (PERSONA_SECRET_HANDOFF_HUB)")
+            throw XCTSkip("needs MOCK_SECRET_HANDOFF=fill|app|script|function scripts/mock/mock_hub.py (PERSONA_SECRET_HANDOFF_HUB)")
         }
         let kind = try cardKind(hub)
         let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
@@ -38,6 +39,12 @@ final class SecretHandoffShotsUITests: XCTestCase {
                                   "the fill card does not name the website")
                     XCTAssertFalse(launcher.exists, "a fill card names a launcher")
                     XCTAssertFalse(app.staticTexts["https://login.example.com"].exists, "a fill card shows its directory")
+                case "app":
+                    let appID = app.descendants(matching: .any)["secret-handoff.app-id"]
+                    XCTAssertTrue(appID.waitForExistence(timeout: 5) && appID.label == "com.example.signin", "the card does not name the bundle id")
+                    XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Example Sign In'")).firstMatch.exists,
+                                  "the app fill card does not name the app")
+                    XCTAssertFalse(launcher.exists, "an app fill card names a launcher")
                 default:
                     XCTAssertTrue(launcher.waitForExistence(timeout: 5), "the card does not say what starts")
                     XCTAssertTrue(launcher.label.contains(kind == "script" ? "~/.local/bin/claude-work" : "cw"), launcher.label)
@@ -51,7 +58,7 @@ final class SecretHandoffShotsUITests: XCTestCase {
         }
     }
 
-    /// Which card the mock serves: fill, script or function.
+    /// Which card the mock serves: fill, app, script or function.
     private func cardKind(_ hub: String) throws -> String {
         guard let url = URL(string: hub + "/api/v1/interactions"),
               let data = try? Data(contentsOf: url),
@@ -62,8 +69,9 @@ final class SecretHandoffShotsUITests: XCTestCase {
             throw XCTSkip("the mock serves no hand-off card")
         }
         if input["site"] as? String != nil { return "fill" }
+        if input["app"] as? String != nil { return "app" }
         if let kind = input["launcher_kind"] as? String { return kind }
-        throw XCTSkip("the mock's hand-off card is neither a fill nor a launcher's (MOCK_SECRET_HANDOFF=fill|script|function)")
+        throw XCTSkip("the mock's hand-off card is neither a fill nor a launcher's (MOCK_SECRET_HANDOFF=fill|app|script|function)")
     }
 
     private func shot(_ app: XCUIApplication, kind: String, language: String, appearance: String) {

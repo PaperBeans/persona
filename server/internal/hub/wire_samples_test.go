@@ -511,7 +511,7 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 	unread.Loop = nil
 	// The fleet as the manager works it out (assistant/fleet_live.go buildFleet) from these three agents and the first card.
 	fleet := FleetState{Phase: "needsYou", NeedsYou: 1, Working: 1, Unread: 1, WorkingSince: float64(now.Unix()), Details: true, Items: []FleetItem{
-		{ID: "m1/s1", Title: sessions[0].Title, Place: "示例电脑 · 示例空间 › 示例任务", Kind: ixs[0].Kind, Detail: ixs[0].Questions[0].Question,
+		{ID: "m1/s1", Title: sessions[0].Title, Place: "示例电脑 · 示例空间 › 示例任务", Kind: assistantwire.FleetItemKind(ixs[0].Kind), Detail: ixs[0].Questions[0].Question,
 			Interaction: ixs[0].ID, Since: float64(ixs[0].CreatedAt.Unix())},
 		{ID: "m1/s_working", Title: working.Title, Place: "示例电脑 · 示例空间 › 示例任务", Kind: "working", Since: float64(now.Unix())},
 		{ID: "m1/s_unread", Title: unread.Title, Place: "示例电脑 · 示例空间 › 示例任务", Kind: "unread", Since: float64(unread.UpdatedAt.Unix())},

@@ -71,7 +71,7 @@ func (h *Hub) tryHoldStart(ctx context.Context, w http.ResponseWriter, r *http.R
 	}
 	pr := principalOf(r.Context())
 	var caller *devicewire.Caller
-	if c := devicewire.CallerOf(r.Context()); c.Kind == "device" {
+	if c := devicewire.CallerOf(r.Context()); c.Kind == devicewire.CallerKindDevice {
 		cp := c
 		caller = &cp
 	}
@@ -166,7 +166,7 @@ func (h *Hub) busReplayHeldStart(ctx context.Context, c *busConn, req devicewire
 
 	credID := req.Call.Principal.ID
 	if req.Call.Caller != nil && req.Call.Caller.CredentialID != "" {
-		credID = req.Call.Caller.CredentialID
+		credID = string(req.Call.Caller.CredentialID)
 	}
 	if credID != "" && h.isDeviceRevoked(credID) {
 		return devicewire.ReplayHeldStartReply{Outcome: devicewire.ReplayOutcomeSignedOut}, nil

@@ -194,3 +194,20 @@ func TestOptionalNextStep(t *testing.T) {
 		})
 	}
 }
+
+func TestParseForWaitPreservesDeclarationBeyondDisplay(t *testing.T) {
+	waiting := strings.Repeat("Read the deployment evidence; ", 5) + "wait for commit " + strings.Repeat("a", 40)
+	for _, reply := range []string{
+		"<closeout status=\"blocked\">\nwaiting: " + waiting + "\n</closeout>",
+		"### Persona work report\n\n- Status: blocked\n- Merged: no\n- Deployed: no\n- Waiting: " + waiting + "\n---",
+	} {
+		display, _, ok := Parse(reply)
+		if !ok || display.Waiting == waiting || !strings.HasSuffix(display.Waiting, "…") {
+			t.Fatal("the display projection changed its length contract")
+		}
+		scheduled, _, ok := ParseForWait(reply)
+		if !ok || scheduled.Waiting != waiting {
+			t.Fatal("scheduling used the clipped display as authoritative input")
+		}
+	}
+}

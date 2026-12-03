@@ -307,6 +307,27 @@ func parkDueKey(r *TaskReview) string {
 	return parkKey(r) + "#resend=" + strconv.Itoa(r.DueResends+1)
 }
 
+// parkedDueReminder accepts the next reminder or the latest one admitted to the
+// durable relay. Recording queue admission advances the next key before delivery.
+func parkedDueReminder(r *TaskReview, key string) (int, bool) {
+	if r == nil {
+		return 0, false
+	}
+	if key == parkDueKey(r) {
+		return parkedDueResend(r), true
+	}
+	if !r.DueAt.IsZero() {
+		admitted := parkKey(r)
+		if r.DueResends > 0 {
+			admitted += "#resend=" + strconv.Itoa(r.DueResends)
+		}
+		if key == admitted {
+			return r.DueResends, true
+		}
+	}
+	return 0, false
+}
+
 // parkedDueResend is which resend of park r's parked_due its next reminder is: 0 for the first reminder.
 func parkedDueResend(r *TaskReview) int {
 	if r == nil || r.DueAt.IsZero() {

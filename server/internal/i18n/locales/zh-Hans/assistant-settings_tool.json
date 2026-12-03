@@ -80,6 +80,8 @@
   "change_main_supervises_own_tasks": "「主对话自己督办它派出的任务」：{before} → {after}",
   "title_background_supervisor_keeps_context": "后台督办对话保留之前每一轮",
   "change_background_supervisor_keeps_context": "「后台督办对话保留之前每一轮」：{before} → {after}",
+  "title_main_handoff_skips_background": "新主对话只带上我自己的对话",
+  "change_main_handoff_skips_background": "「新主对话只带上我自己的对话」：{before} → {after}",
   "title_chat_reply_relay": "把我发过消息的飞书聊天里的新回复转给对话",
   "change_chat_reply_relay": "「把我发过消息的飞书聊天里的新回复转给对话」：{before} → {after}",
   "title_chat_reply_relay_muted_chats": "停止转发回复的飞书聊天",

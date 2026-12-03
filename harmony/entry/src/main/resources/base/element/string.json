@@ -13325,6 +13325,18 @@
       "value": "{n} running"
     },
     {
+      "name": "agent_interrupt",
+      "value": "Interrupt"
+    },
+    {
+      "name": "agent_collapse_all",
+      "value": "Collapse all"
+    },
+    {
+      "name": "agent_expand_all",
+      "value": "Expand all"
+    },
+    {
       "name": "plan_before_last_message",
       "value": "Plan from before your last message"
     },

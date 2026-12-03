@@ -58,7 +58,8 @@ export type HandoffLauncherKind = "provider" | "claude" | "script" | "function" 
 const launcherKinds: readonly string[] = ["provider", "claude", "script", "function", "alias", "shell"];
 
 /** A hand-off card's variables, the Agent, the computer, where it runs and the start of what it is asked; for a browser
- *  fill (#20352) the website (`site`), and for an Agent what it starts through (`launcher`, `launcherKind`). */
+ *  fill (#20352) the website (`site`), for an app's fill the app (`app`, its bundle id `appId`), and for an Agent what
+ *  it starts through (`launcher`, `launcherKind`). */
 export function secretHandoffInput(input: Record<string, unknown> | undefined): {
   variables: HandoffVariable[];
   store: boolean;
@@ -67,6 +68,8 @@ export function secretHandoffInput(input: Record<string, unknown> | undefined): 
   cwd: string;
   prompt: string;
   site: string;
+  app: string;
+  appId: string;
   launcher: string;
   launcherKind: HandoffLauncherKind | "";
 } {
@@ -81,7 +84,7 @@ export function secretHandoffInput(input: Record<string, unknown> | undefined): 
   const launcher = s(input?.launcher);
   return {
     variables, store: input?.store_operation === "create" || input?.store_operation === "edit", agent: s(input?.agent), machine: s(input?.machine_name),
-    cwd: s(input?.cwd), prompt: s(input?.prompt), site: s(input?.site), launcher,
+    cwd: s(input?.cwd), prompt: s(input?.prompt), site: s(input?.site), app: s(input?.app), appId: s(input?.app_id), launcher,
     launcherKind: launcher && launcherKinds.includes(kind) ? (kind as HandoffLauncherKind) : "",
   };
 }

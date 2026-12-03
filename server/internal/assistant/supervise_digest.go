@@ -1312,7 +1312,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		}
 		g.Detail = current[idx].Detail
 	case sigParkedDue:
-		if r := v.parking(); st != reviewParked || r == nil || parkDueKey(r) != g.Key {
+		if _, current := parkedDueReminder(v.parking(), g.Key); st != reviewParked || !current {
 			return prompts.SuperviseEntry{}, false // its agent works again, or it was reviewed again, meanwhile
 		}
 	case sigParkDecided:
@@ -1520,7 +1520,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		e.Detail, e.Parked = "", s.parkedEntry(ctx, v.parking())
 	}
 	if g.Kind == sigParkedDue && e.Parked != nil {
-		e.Parked.Resent = parkedDueResend(v.parking())
+		e.Parked.Resent, _ = parkedDueReminder(v.parking(), g.Key)
 	}
 	if g.Kind == sigParkDecided && st == reviewParked { // parked again before this went: what it waits for now
 		e.Parked = s.parkedEntry(ctx, v.parking())

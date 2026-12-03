@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // ---- the session lists ----
@@ -447,8 +448,12 @@ func (s *Service) publishListAtArchiveMark(machine string, fixed ...uint64) []pr
 // docs/protocol/agent-states.md "Space order"), which the hub merges with every other computer's by their keys. The
 // rows' views are attached; orders are the arrays the order is worked out in (the fleet's, under sentMu, or new ones).
 func (s *Service) toldList(machine string, list []proto.Session, orders *spaceorderadapt.Orders) assistantwire.FleetSessions {
-	return assistantwire.FleetSessions{MachineID: machine, Sessions: list, Muted: s.mutedSessions(machine, list),
-		Spaces: orders.FleetSpaces(machine, list, s.pinsNow())}
+	return assistantwire.FleetSessions{
+		MachineID: wireids.MachineID(machine),
+		Sessions:  list,
+		Muted:     s.mutedSessions(machine, list),
+		Spaces:    orders.FleetSpaces(machine, list, s.pinsNow()),
+	}
 }
 
 // decoratedApart is decorated told apart at mark (archiveApplied.apart): the rows the apps see, folded as the whole
@@ -510,7 +515,10 @@ func (s *Service) tellArchived(machine string, part archivedPart, hide map[[2]st
 	}
 	f.archived[machine] = sent
 	s.attachArchivedViews(machine, rows) // Session.view on the archived rows too (fleet_views.go)
-	s.hub.Tell(assistantwire.EventFleetArchived, assistantwire.FleetArchived{MachineID: machine, Sessions: rows})
+	s.hub.Tell(assistantwire.EventFleetArchived, assistantwire.FleetArchived{
+		MachineID: wireids.MachineID(machine),
+		Sessions:  rows,
+	})
 }
 
 // awaitingReply are the rows of list the reply reminders can pick (replyWaits' first check), copied: only those are read

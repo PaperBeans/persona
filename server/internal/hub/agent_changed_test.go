@@ -93,7 +93,7 @@ func tellCard(t *testing.T, h *Hub, f *guardManager, ix proto.Interaction) {
 
 func endCard(t *testing.T, h *Hub, f *guardManager, id string) {
 	t.Helper()
-	if err := f.peer.Notify(assistantwire.EventFleetResolved, assistantwire.FleetResolved{ID: id}); err != nil {
+	if err := f.peer.Notify(assistantwire.EventFleetResolved, assistantwire.FleetResolved{ID: assistantwire.FleetResolvedID(id)}); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, 5*time.Second, "card "+id+" over", func() bool { _, ok := h.pendingInteraction(id); return !ok })

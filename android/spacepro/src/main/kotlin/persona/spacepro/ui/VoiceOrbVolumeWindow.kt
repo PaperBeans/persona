@@ -11,11 +11,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -26,6 +28,7 @@ import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import persona.spacepro.R
 import persona.spacepro.state.SpatialAppController
+import persona.spacepro.voice.VoiceOrbState
 
 /**
  * Volumetric Spatial Voice Orb container (`Form.Volumetric`, `persona_voice_orb_window`).
@@ -37,6 +40,10 @@ fun VoiceOrbVolumeWindow(
     modifier: Modifier = Modifier,
 ) {
     val state by controller.state.collectAsState()
+    val context = LocalContext.current
+    DisposableEffect(controller) {
+        onDispose { controller.cancelVoice(context) }
+    }
     val statusPrompt = stringResource(R.string.spacepro_voice_prompt_status)
     val summaryPrompt = stringResource(R.string.spacepro_voice_prompt_summary)
 
@@ -77,15 +84,35 @@ fun VoiceOrbVolumeWindow(
                 style = spatialTitleStyle(),
                 color = PicoTheme.colorScheme.labelPrimary,
             )
+            val orb = state.voiceOrb
+            val status = when (orb) {
+                VoiceOrbState.Starting -> stringResource(R.string.spacepro_voice_orb_partial_hint)
+                is VoiceOrbState.Listening -> orb.partial.ifBlank { stringResource(R.string.spacepro_voice_orb_partial_hint) }
+                is VoiceOrbState.Dispatching -> orb.text
+                is VoiceOrbState.Unavailable -> stringResource(
+                    when (orb.reason) {
+                        VoiceOrbState.Reason.Permission -> R.string.spacepro_voice_orb_permission_denied
+                        VoiceOrbState.Reason.NotConnected -> R.string.spacepro_voice_orb_not_connected
+                        VoiceOrbState.Reason.Recognizer -> R.string.spacepro_voice_orb_unavailable
+                    },
+                )
+                is VoiceOrbState.Error -> stringResource(R.string.spacepro_voice_orb_error)
+                VoiceOrbState.Idle -> stringResource(R.string.spacepro_voice_orb_subtitle)
+            }
             Text(
-                text = stringResource(R.string.spacepro_voice_orb_subtitle),
+                text = status,
                 style = spatialMetaStyle(),
-                color = PicoTheme.colorScheme.labelSecondary,
+                color = if (orb is VoiceOrbState.Unavailable || orb is VoiceOrbState.Error) {
+                    SpatialAccents.AttentionAmber
+                } else {
+                    PicoTheme.colorScheme.labelSecondary
+                },
+                maxLines = 3,
             )
 
             // Single primary filled CTA for the Voice Orb volume (CE-010/CE-014)
             Button(
-                onClick = controller::toggleVoiceListening,
+                onClick = { controller.toggleVoiceListening(context) },
                 size = ButtonDefaults.Regular,
                 modifier = Modifier.spatialHitTarget(),
                 colors = ButtonDefaults.buttonColors(
@@ -105,14 +132,14 @@ fun VoiceOrbVolumeWindow(
 
             Row(horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin)) {
                 Button(
-                    onClick = { controller.dispatchVoicePrompt(statusPrompt) },
+                    onClick = { controller.dispatchQuickVoicePrompt(context, statusPrompt) },
                     size = ButtonDefaults.Regular,
                     modifier = Modifier.spatialHitTarget(),
                 ) {
                     Text(text = stringResource(R.string.spacepro_state_needs_you), style = spatialMetaStyle(), maxLines = 1)
                 }
                 Button(
-                    onClick = { controller.dispatchVoicePrompt(summaryPrompt) },
+                    onClick = { controller.dispatchQuickVoicePrompt(context, summaryPrompt) },
                     size = ButtonDefaults.Regular,
                     modifier = Modifier.spatialHitTarget(),
                 ) {

@@ -99,8 +99,6 @@ dependencies {
     implementation(libs.pico.spatial.ui.platform)
     implementation(libs.pico.spatial.ui.foundation)
     implementation(libs.pico.spatial.ui.design)
-    implementation(libs.pico.spatial.sense)
-    implementation(libs.pico.spatial.tracking)
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

@@ -92,12 +92,20 @@ See [External source bindings](../protocol/protocol.md#external-source-bindings)
 
 The Inbox forwarding option is saved as `inbox.todo_forward.enabled` in Assistant settings. Persona first matches a
 connector's exact object link to a registered task link, then to a task's current wait. A comment on a pull request
-or a change from another connector can reach the matched Agent while the task is parked. The next Agent turn ends
-the park. If the Agent has stopped or delivery fails, the matched task's supervisor gets the event. If neither
-delivery can be arranged, the item stays in Needs you. Existing Lark topic links keep their verified topic routing.
+or a change from another connector reaches the supervisor for verification while the matched task is parked.
+It does not restart the worker or end parking. Active work may receive relevant updates directly; a stopped Agent
+or failed delivery falls back to the supervisor. If neither delivery can be arranged, the item stays in Needs you. Existing Lark topic links keep their verified topic routing.
 
 After exact links, forwarding can also use a recent outbound message from a task's Agent in the same Lark chat.
 This follows the chat reply relay setting, mutes, and owner takeover. The Inbox's existing task judge comes last.
+For an explicit external wait, a notification's title or body can supply the same exact object URL when its
+connector metadata does not. A still-parked task's matching event goes to the supervisor with the original untrusted
+evidence; it does not restart the worker, end parking, or count as approval. Existing freshness, ambiguity,
+visibility, self-message and delivery-receipt guards still apply. Bare numbers without a provider/object identity
+are insufficient. Chat background history cannot supply a new event link; only the newest source messages qualify.
+A cached older mail body is not reused for a newer mailbox event. A connector must publish the relevant event into the Inbox before matching can occur; source
+filtering is separate from task routing.
+
 With forwarding enabled, a high-confidence match requires evidence from the task and a quote from the Inbox item.
 A lower-confidence match remains visible as a related task. The judgement belongs to that version of the event.
 

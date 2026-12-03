@@ -262,6 +262,7 @@
   "orchestration_policy_guided": "Guided (default)",
   "orchestration_policy_model_led": "Model-led",
   "orchestration_policy_unconfirmed": "The assistant did not confirm the task orchestration policy. Reload before trying again.",
+  "cache_keepalive_warning": "Off by default. Keepalive resends requests outside Claude Code using the original authentication. Subscription-backed services may put the account at risk of suspension or a ban. Enable only after checking the provider terms and regional availability.",
   "task_workspace_moved_title": "Task Workspace",
   "task_workspace_moved_label": "Workspace naming, directions & repositories",
   "task_workspace_moved_hint": "Managed in Settings › Task Workspace.",

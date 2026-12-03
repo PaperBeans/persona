@@ -17,17 +17,20 @@ import (
 	"github.com/nwverse/persona/server/internal/update"
 )
 
+const managerPackagePoll = 10 * time.Second
+
 // Only the independent assistant uses this loop. The Hub restarts its own child.
 func followDevelopment(ctx context.Context, dir, hostDataDir string, build update.Build, d *devices.Devices, idle Idle, logf func(string, ...any), active *db.DB) *managerupdate.DevelopmentImage {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" || build.Channel == update.Docker {
 		return nil
 	}
-	tick := time.NewTicker(10 * time.Second)
+	tick := time.NewTicker(managerPackagePoll)
 	defer tick.Stop()
 	var lastError string
 	var ready bool
-	// Report readiness immediately. Give a restarted worker one polling interval before it
-	// re-offers a package whose preflight may have failed while the worker was stopped.
+	var blockedDigest string
+	var retryAt time.Time
+	// Report readiness immediately. Give a restarted worker one interval before it checks packages.
 	for checkPackages := false; ; checkPackages = true {
 		t, _ := d.ManagerBuild()
 		if t != nil && t.Version == build.Version && t.Commit == build.Commit && t.Build == build.Number {
@@ -50,12 +53,20 @@ func followDevelopment(ctx context.Context, dir, hostDataDir string, build updat
 				}
 				return automatic || nodeInstalledAt(ctx, hostDataDir, *t, build.Edition)
 			}
-			image, err := prepareDevelopmentManager(ctx, dir, *t, d, idle, eligible)
-			if image != nil && image.FromGeneration != 0 && active != nil {
-				read, cancel := context.WithTimeout(ctx, 10*time.Second)
-				image.ActiveDatabase, err = active.Identity(read)
-				cancel()
+			check := func(image *managerupdate.DevelopmentImage) (bool, error) {
+				if image.FromGeneration == 0 || active == nil {
+					return true, nil
+				}
+				if image.SHA256 == blockedDigest && time.Now().Before(retryAt) {
+					return false, nil
+				}
+				if err := image.PreflightStandalone(ctx, dir, active); err != nil {
+					blockedDigest, retryAt = image.SHA256, time.Now().Add(2*managerPackagePoll)
+					return false, err
+				}
+				return true, nil
 			}
+			image, err := prepareDevelopmentManager(ctx, dir, *t, d, idle, eligible, check)
 			if err != nil && err.Error() != lastError {
 				lastError = err.Error()
 				logf("development manager update: %v", err)
@@ -72,7 +83,8 @@ func followDevelopment(ctx context.Context, dir, hostDataDir string, build updat
 	}
 }
 
-func prepareDevelopmentManager(ctx context.Context, dir string, t devicewire.DevelopmentTarget, d *devices.Devices, idle Idle, local ...func(bool) bool) (*managerupdate.DevelopmentImage, error) {
+func prepareDevelopmentManager(ctx context.Context, dir string, t devicewire.DevelopmentTarget, d *devices.Devices,
+	idle Idle, local func(bool) bool, check func(*managerupdate.DevelopmentImage) (bool, error)) (*managerupdate.DevelopmentImage, error) {
 	tried, err := managerupdate.DevelopmentTried(dir, t)
 	if err != nil || tried {
 		return nil, err
@@ -82,8 +94,8 @@ func prepareDevelopmentManager(ctx context.Context, dir string, t devicewire.Dev
 		if current == nil || *current != t || !d.DevelopmentIdle() {
 			return false
 		}
-		if len(local) > 0 {
-			return local[0](automatic)
+		if local != nil {
+			return local(automatic)
 		}
 		return automatic
 	}
@@ -107,14 +119,19 @@ func prepareDevelopmentManager(ctx context.Context, dir string, t devicewire.Dev
 	if err != nil {
 		return nil, err
 	}
+	image.FromGeneration, err = managerupdate.ManagerCutoverGeneration(declaration)
+	if err != nil {
+		return nil, err
+	}
+	if check != nil {
+		if ok, err := check(image); !ok || err != nil {
+			return nil, err
+		}
+	}
 	if !canStop() {
 		return nil, nil
 	}
 	if err := d.CheckDevelopmentTarget(ctx, &t); err != nil {
-		return nil, err
-	}
-	image.FromGeneration, err = managerupdate.ManagerCutoverGeneration(declaration)
-	if err != nil {
 		return nil, err
 	}
 	return image, nil

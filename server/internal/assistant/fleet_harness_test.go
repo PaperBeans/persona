@@ -767,7 +767,7 @@ func (ft *fleetTest) lastList(machine string) []proto.Session {
 	list := ft.toldOf(assistantwire.EventFleetSessions)
 	for i := len(list) - 1; i >= 0; i-- {
 		var p assistantwire.FleetSessions
-		if json.Unmarshal(list[i], &p) == nil && p.MachineID == machine {
+		if json.Unmarshal(list[i], &p) == nil && string(p.MachineID) == machine {
 			return p.Sessions
 		}
 	}

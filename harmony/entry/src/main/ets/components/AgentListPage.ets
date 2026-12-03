@@ -638,6 +638,23 @@ export struct AgentListPage {
 
   /** All, the states that have agents now, and the chosen one while it empties so it can be left (as iOS). */
 
+
+  /** Folding a group, a family or the idle rows taps, as iOS. */
+  private toggleGroup(id: string): void { Haptics.tap(); this.workspace.toggleFold(id); }
+  private toggleFamilyRow(row: ResourceRow): void { Haptics.tap(); this.workspace.toggleFamily(row); }
+  private toggleIdle(id: string): void { Haptics.tap(); if (id === 'state/idle') this.workspace.toggleFold(id); else this.workspace.toggleIdleRows(id); }
+  private foldAll(fold: boolean): void {
+    if (!this.workspace.canFoldAll(fold, this.taskSections)) return;
+    Haptics.tap(); this.workspace.foldAll(fold, this.taskSections); this.filterSheetOpen = false;
+  }
+
+  /** Interrupt from the row menu (iOS), no confirmation: the turn stops and the session waits for the next message. */
+  private interruptRow(row: ResourceRow): void {
+    this.workspace.interrupt(row).then((done: boolean) => { if (done) Haptics.tap(); }).catch(() => undefined);
+  }
+
+
+
   private machineOptions(): ResourceRow[] {
     return (this.model.directoryReady ? this.model.directoryMachines : this.model.machines)
       .filter((row: ResourceRow) => this.workspace.includesHub(row.group));
@@ -879,6 +896,9 @@ export struct AgentListPage {
       MenuItem({ content: tr(this.workspace.isPinned(row) ? 'agent_unpin' : 'agent_pin') })
         .enabled(this.workspace.rowOnline(row) && !this.workspace.busy)
         .onClick(() => this.workspace.togglePin(row).catch(() => undefined))
+      if (this.workspace.canInterrupt(row)) {
+        MenuItem({ content: tr('agent_interrupt') }).enabled(!this.workspace.busy).onClick(() => this.interruptRow(row))
+      }
       MenuItem({ content: tr(this.workspace.isMuted(row) ? 'unmute' : 'mute') })
         .enabled(this.workspace.rowOnline(row) && !this.workspace.busy)
         .onClick(() => this.workspace.toggleMute(row).catch(() => undefined))
@@ -953,7 +973,7 @@ export struct AgentListPage {
     }.width('100%').constraintSize({minHeight:PhoneStyle.formSize(40.33,47.67,this.environment.fontScale)}).padding(0).backgroundColor(Color.Transparent)
       .accessibilityText(this.groupTitle(binding.value)+' · '+String(binding.value.totalRowCount)+' · '+tr(binding.value.folded?'agent_expand':'agent_collapse'))
       .responseRegion([{x:0,y:-2,width:'100%',height:44},{x:0,y:0,width:'100%',height:'100%'}])
-      .onClick(()=>this.workspace.toggleFold(binding.value.id)).id('agents.group.toggle.'+binding.value.id)
+      .onClick(()=>this.toggleGroup(binding.value.id)).id('agents.group.toggle.'+binding.value.id)
   }
 
   @Builder groupHeader(binding: BoundAgentGroup) {
@@ -991,7 +1011,7 @@ export struct AgentListPage {
        .accessibilityText([this.groupTitle(binding.value),binding.value.subtitle,tr(binding.value.folded ? 'agent_expand' : 'agent_collapse'),
          ...this.appCountKeys(binding.value).map((key:string)=>this.appCountLabel(binding.value,key)),String(binding.value.totalRowCount)]
          .filter((part:string)=>!!part).join(' · '))
-       .onClick(()=>this.workspace.toggleFold(binding.value.id)).id('agents.group.toggle.'+binding.value.id)
+       .onClick(()=>this.toggleGroup(binding.value.id)).id('agents.group.toggle.'+binding.value.id)
     }.width('100%').padding({left:4,right:4})
     else if (this.compactRoot && !this.rail && binding.value.id==='state/needs') Column() {
       this.needsYouHeader(binding)
@@ -1009,7 +1029,7 @@ export struct AgentListPage {
       }.width('100%').padding({ left: 4, right: 5 }).backgroundColor(Color.Transparent)
         .accessibilityText(this.groupTitle(binding.value) + ' · ' +
           String(this.groupHeaderCount(binding.value)) + ' · ' + tr(binding.value.folded ? 'agent_expand' : 'agent_collapse'))
-        .onClick(() => this.workspace.toggleFold(binding.value.id)).id('agents.group.toggle.' + binding.value.id)
+        .onClick(() => this.toggleGroup(binding.value.id)).id('agents.group.toggle.' + binding.value.id)
     }.width('100%').padding({ top: 6 }).alignItems(HorizontalAlign.Start)
   }
   private groupHeaderCount(group: AgentWorkspaceGroup): number {
@@ -1074,6 +1094,13 @@ export struct AgentListPage {
     return String(Math.floor(elapsed / 86400)) + tr('agent_time_day_suffix');
   }
 
+  /** Collapse all / Expand all: side by side, or full width one above the other with large text. */
+  @Builder foldAllButton(fold: boolean, stacked: boolean) {
+    Button(tr(fold ? 'agent_collapse_all' : 'agent_expand_all')).attributeModifier(ButtonStyles.secondary)
+      .width(stacked ? '100%' : 'auto').layoutWeight(stacked ? 0 : 1)
+      .enabled(this.workspace.canFoldAll(fold, this.taskSections)).onClick(() => this.foldAll(fold)).id(fold ? 'agents.collapse_all' : 'agents.expand_all')
+  }
+
   @Builder filterSheet() {
     Column() {
       if (this.model.profiles.length > 1 || this.workspace.currentHubOnly) {
@@ -1108,6 +1135,12 @@ export struct AgentListPage {
           .attributeModifier(SelectStyles.inline).constraintSize({ minHeight: Tokens.touch, maxWidth: '68%' })
           .onSelect((index: number) => this.selectGrouping(index)).id('agents.grouping')
       }.width('100%').constraintSize({ minHeight: Tokens.header }).alignItems(VerticalAlign.Center)
+      Divider().strokeWidth(Tokens.hairline).color(Colors.divider)
+      if (this.environment.fontScale >= 1.5) {
+        Column({ space: Tokens.gap }) { this.foldAllButton(true, true); this.foldAllButton(false, true) }.width('100%').padding({ top: Tokens.gap, bottom: Tokens.gap })
+      } else {
+        Row({ space: Tokens.gap }) { this.foldAllButton(true, false); this.foldAllButton(false, false) }.width('100%').padding({ top: Tokens.gap, bottom: Tokens.gap })
+      }
     }.alignItems(HorizontalAlign.Start).padding({ left: Tokens.page, right: Tokens.page, top: Tokens.gap, bottom: Tokens.page + this.filterInset }).width('100%')
       .id(this.filterNodeId).onAreaChange(() => this.measureFilters())
   }
@@ -1483,7 +1516,7 @@ export struct AgentListPage {
           if (!this.rail && binding.presentation.familySummary) {
             Column() {
               FamilyDisclosureButton({ label:tr(binding.presentation.familyKind), count:binding.presentation.familyCount, summary:binding.presentation.familySummary, expanded:this.workspace.familyExpanded(binding.bound.value),
-                identity:binding.bound.value.key(), owner:this.rowTitle(binding), toggle:() => { Haptics.tap(); this.workspace.toggleFamily(binding.bound.value); } })
+                identity:binding.bound.value.key(), owner:this.rowTitle(binding), toggle:() => this.toggleFamilyRow(binding.bound.value) })
             }.constraintSize({maxWidth:'36%'})
           } else if (!this.rail) SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.tertiary])
         }.width('100%').alignItems(VerticalAlign.Center).justifyContent(this.rail ? FlexAlign.Center : FlexAlign.Start)
@@ -1803,8 +1836,10 @@ export struct AgentListPage {
   }
 
   private confirmMarkAllSeen(): void {
-    const count = this.workspace.unreadShownRows.length;
+    const targets = this.workspace.unreadToMark();
+    const count = targets.length;
     if (!count || this.workspace.busy) return;
+    const admissions = targets.map((row: ResourceRow) => this.workspace.actionTicket(row));
     Haptics.tap();
     this.getUIContext().showAlertDialog({
       title: tr('agent_mark_all_seen'),
@@ -1813,7 +1848,7 @@ export struct AgentListPage {
       secondaryButton: {
         value: tr('agent_mark_all_seen'),
         action: () => {
-          this.workspace.markAllSeen().then((marked: number) => {
+          this.workspace.markAllSeen(targets.filter((_row: ResourceRow, index: number) => admissions[index]())).then((marked: number) => {
             if (marked > 0) {
               Haptics.success();
               toastCenter.success(tr('agents_marked_seen_toast').replace('{count}', String(marked)));
@@ -1867,7 +1902,7 @@ export struct AgentListPage {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
-          Text(String(this.workspace.unreadShownRows.length))
+          Text(String(this.workspace.unreadToMark().length))
             .fontSize(Tokens.typeSize('caption', this.isCompact))
             .minFontScale(Tokens.typeMinScale('caption'))
             .maxFontScale(Tokens.typeMaxScale('caption'))
@@ -1883,7 +1918,7 @@ export struct AgentListPage {
       .shadow(PhoneStyle.cardElevation(this.environment.dark))
       .borderRadius(this.compactRoot && !this.rail ? Tokens.radiusPanel : Tokens.radiusCard)
       .enabled(!this.workspace.busy)
-      .accessibilityText(tr('agent_mark_all_seen') + ' · ' + String(this.workspace.unreadShownRows.length))
+      .accessibilityText(tr('agent_mark_all_seen') + ' · ' + String(this.workspace.unreadToMark().length))
       .onClick(() => this.confirmMarkAllSeen())
       .id('agents.unread.mark_all_seen')
     }.margin({ left: this.floatingStatusCards ? 16 : 4, right: this.floatingStatusCards ? 16 : 4, top: 8, bottom: 4 })
@@ -2232,7 +2267,7 @@ export struct AgentListPage {
           }.width('100%').constraintSize({minHeight:Tokens.touch}).padding({left:Tokens.page,right:Tokens.page,top:4,bottom:4})
         }.width('100%').padding(0).backgroundColor(Color.Transparent)
           .accessibilityText(this.groupTitle(group.value) + ' · ' + group.value.totalRowCount + ' · ' + tr(group.value.folded ? 'agent_expand' : 'agent_collapse'))
-          .onClick(() => this.workspace.toggleFold(group.value.id)).id('agents.group.toggle.' + group.value.id)
+          .onClick(() => this.toggleGroup(group.value.id)).id('agents.group.toggle.' + group.value.id)
       }.width('100%').backgroundColor(Colors.surface)
         .borderRadius({topLeft:first ? PhoneStyle.cardRadius : 0,topRight:first ? PhoneStyle.cardRadius : 0,
           bottomLeft:last && !group.rows.length && !this.hasGroupOverflow(group) ? PhoneStyle.cardRadius : 0,
@@ -2253,7 +2288,7 @@ export struct AgentListPage {
       }.type(ButtonType.Normal).buttonStyle(ButtonStyleMode.TEXTUAL)
           .backgroundColor(quiet ? Colors.surface : Color.Transparent).width('100%')
           .borderRadius({bottomLeft:lastQuiet ? PhoneStyle.cardRadius : 0,bottomRight:lastQuiet ? PhoneStyle.cardRadius : 0})
-        .onClick(() => { if (binding.value.id === 'state/idle') this.workspace.toggleFold(binding.value.id); else this.workspace.toggleIdleRows(binding.value.id); }).id('agents.idle.expand.' + binding.value.id)
+        .onClick(() => this.toggleIdle(binding.value.id)).id('agents.idle.expand.' + binding.value.id)
     }.margin({left:quiet ? 4 : 0,right:quiet ? 4 : 0})
   }
 
@@ -2306,7 +2341,7 @@ export struct AgentListPage {
         } else if ((this.workspace.loading || this.workspace.awaitingSource()) && !this.workspace.hasRows()) ListItem() { LoadingProgress().height(Tokens.touch).width(Tokens.touch).padding(Tokens.page) }
         if (!this.externalSearchControls && shouldShowPersonalAgentsHeading(this.workspace.quickFilter, this.workspace.search, this.personalAgentCount)) this.personalAgentsHeadingRow()
         if (this.workspace.quickFilter === 'unread' && this.workspace.agentIntroducedUnreadCount > 0) this.agentIntroducedUnreadRow()
-        if (this.workspace.quickFilter === 'unread' && this.workspace.unreadShownRows.length > 0) this.markAllSeenRow()
+        if (this.workspace.quickFilter === 'unread' && this.workspace.unreadToMark().length > 0) this.markAllSeenRow()
         if (this.workspace.clearSeenCount() > 0 && (this.workspace.heldSeenCount > 0 || (this.workspace.quickFilter === 'unread' && this.workspace.keepSeenUnread))) this.clearSeenRow()
         if (this.workspace.groupingMode === 'space') {
           Repeat<SpaceListLine>(this.spaceListLines).each((entry: RepeatItem<SpaceListLine>) => {

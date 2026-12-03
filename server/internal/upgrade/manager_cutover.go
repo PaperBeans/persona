@@ -8,22 +8,29 @@ import (
 )
 
 type managerProgram struct {
-	Path        string `json:"path"`
-	SHA256      string `json:"sha256"`
-	Commit      string `json:"commit"`
-	FromVersion string `json:"from_version"`
-	ToVersion   string `json:"to_version"`
+	Path           string `json:"path"`
+	SHA256         string `json:"sha256"`
+	Commit         string `json:"commit"`
+	FromVersion    string `json:"from_version"`
+	ToVersion      string `json:"to_version"`
+	PreviousTarget string `json:"previous_target,omitempty"`
 }
 
 func (m managerProgram) valid() bool {
 	digest, err := hex.DecodeString(m.SHA256)
-	return filepath.IsAbs(m.Path) && err == nil && len(digest) == 32 && m.FromVersion != "" && m.ToVersion != "" && m.Commit != ""
+	return filepath.IsAbs(m.Path) && err == nil && len(digest) == 32 && m.FromVersion != "" && m.ToVersion != "" && m.Commit != "" &&
+		(m.PreviousTarget == "" || filepath.IsAbs(m.PreviousTarget))
 }
 
 // WithStandaloneManager binds the verified Manager executable and the versions needed by its backup manifest.
-func (i SwitchIntent) WithStandaloneManager(fromVersion string, build update.Build, path, sha string) SwitchIntent {
-	i.material.Manager = &managerProgram{path, sha, build.Commit, fromVersion, build.Version}
+func (i SwitchIntent) WithStandaloneManager(fromVersion string, build update.Build, path, sha, previousTarget string) SwitchIntent {
+	i.material.Manager = &managerProgram{path, sha, build.Commit, fromVersion, build.Version, previousTarget}
 	return i
+}
+
+// ManagerPreviousTarget is where the previous program belongs when restoring a standalone snapshot.
+func (i SwitchIntent) ManagerPreviousTarget() string {
+	return i.material.Manager.PreviousTarget
 }
 
 func (i SwitchIntent) ManagerProgramPath() string {

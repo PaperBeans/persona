@@ -406,7 +406,7 @@ func shareCreationHTTPReceiptIntegration(t *testing.T, mode string) {
 	case <-time.After(time.Second):
 		t.Fatal("start envelope absent")
 	}
-	if call.Method != method || call.Caller == nil || call.Caller.Kind != "device" || call.Caller.OwnerSubject != subject.Subject || call.Caller.CredentialID != credential || call.Caller.BindingRevision != 1 || call.Caller.Issuer != issuer || call.Authority == nil || *call.Authority != route.Authority {
+	if call.Method != method || call.Caller == nil || call.Caller.Kind != devicewire.CallerKindDevice || call.Caller.OwnerSubject != subject.Subject || string(call.Caller.CredentialID) != credential || call.Caller.BindingRevision != 1 || call.Caller.Issuer != issuer || call.Authority == nil || *call.Authority != route.Authority {
 		t.Fatal("trusted caller or routing authority mismatch")
 	}
 	var o observation

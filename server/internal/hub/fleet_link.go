@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // What comes from the nodes is the manager's (internal/assistant fleet_*.go; docs/server/machines.md "Who handles computer events"):
@@ -79,10 +80,10 @@ func init() {
 		rest, rows, scanned := proto.ScanSessionList(params)
 		if !scanned || !proto.DecodeChangedSessions {
 			var p assistantwire.FleetSessions
-			if json.Unmarshal(params, &p) != nil || h.ownsMachine(c, p.MachineID) != nil {
+			if json.Unmarshal(params, &p) != nil || h.ownsMachine(c, string(p.MachineID)) != nil {
 				return // only its manager lists a machine's sessions (ownership.go)
 			}
-			if m := h.localMachine(p.MachineID); m != nil {
+			if m := h.localMachine(string(p.MachineID)); m != nil {
 				m.archivedOnlyOf(c.managerID())
 			}
 			h.takeFleetSessions(p)
@@ -91,10 +92,10 @@ func init() {
 		// The list apart from the rest (proto.ScanSessionList): decoded the same, but only its sessions whose bytes
 		// changed since the machine's last list (Machine.lists); what does not decode drops the whole event, as before.
 		var p assistantwire.FleetSessions
-		if json.Unmarshal(rest, &p) != nil || h.ownsMachine(c, p.MachineID) != nil {
+		if json.Unmarshal(rest, &p) != nil || h.ownsMachine(c, string(p.MachineID)) != nil {
 			return
 		}
-		m := h.localMachine(p.MachineID)
+		m := h.localMachine(string(p.MachineID))
 		if m == nil {
 			return
 		}
@@ -110,10 +111,10 @@ func init() {
 	// by session only. They change nothing the apps get, so nothing is pushed.
 	handleBusEvent(assistantwire.EventFleetArchived, func(h *Hub, c *busConn, params json.RawMessage) {
 		var p assistantwire.FleetArchived
-		if json.Unmarshal(params, &p) != nil || h.ownsMachine(c, p.MachineID) != nil {
+		if json.Unmarshal(params, &p) != nil || h.ownsMachine(c, string(p.MachineID)) != nil {
 			return
 		}
-		if m := h.localMachine(p.MachineID); m != nil {
+		if m := h.localMachine(string(p.MachineID)); m != nil {
 			m.setArchived(c.managerID(), p.Sessions)
 		}
 	})
@@ -193,8 +194,9 @@ func init() {
 			return
 		}
 		f := &h.reported
+		id := string(p.ID)
 		f.mu.Lock()
-		current, exists := f.interactions[p.ID]
+		current, exists := f.interactions[id]
 		if exists && current.Manager != c.managerID() {
 			f.mu.Unlock()
 			return // another manager's
@@ -203,16 +205,16 @@ func init() {
 			f.mu.Unlock()
 			return // a delayed resolution for an earlier occurrence
 		}
-		delete(f.interactions, p.ID)
-		resolved := proto.Interaction{ID: p.ID, CreatedAt: p.CreatedAt}
+		delete(f.interactions, id)
+		resolved := proto.Interaction{ID: id, CreatedAt: p.CreatedAt}
 		if exists {
 			resolved = current
 		}
 		ids := []proto.Interaction{resolved}
-		for id, ix := range f.interactions {
-			if ix.MirrorOf == p.ID && ix.Manager == c.managerID() &&
+		for mirrorID, ix := range f.interactions {
+			if ix.MirrorOf == id && ix.Manager == c.managerID() &&
 				(p.CreatedAt.IsZero() || ix.CreatedAt.Equal(p.CreatedAt)) {
-				delete(f.interactions, id)
+				delete(f.interactions, mirrorID)
 				ids = append(ids, ix)
 			}
 		}
@@ -259,7 +261,7 @@ func init() {
 
 // takeFleetSessions keeps a machine's list as the manager reported it and sends it to the apps.
 func (h *Hub) takeFleetSessions(p assistantwire.FleetSessions) {
-	if m := h.localMachine(p.MachineID); m != nil {
+	if m := h.localMachine(string(p.MachineID)); m != nil {
 		h.takeFleetSessionsFrom(m, p, nil)
 	}
 }
@@ -769,7 +771,10 @@ func (h *Hub) fleetClientsRefresh() {
 
 // markSeen tells the manager the user looked at a session (an app's WebSocket seen).
 func (h *Hub) markSeen(machine, session string) {
-	_ = h.notifyBus(h.sessionOwner(machine, session), assistantwire.EventSeen, assistantwire.FleetSeen{MachineID: machine, SessionID: session})
+	_ = h.notifyBus(h.sessionOwner(machine, session), assistantwire.EventSeen, assistantwire.FleetSeen{
+		MachineID: wireids.MachineID(machine),
+		SessionID: wireids.SessionID(session),
+	})
 }
 
 // markInteractionSeen tells the owning manager that a full user app displayed pending interaction id to the user.
@@ -781,7 +786,8 @@ func (h *Hub) markInteractionSeen(id string) {
 	if !ok {
 		return
 	}
-	_ = h.notifyBus(cmp.Or(ix.Manager, assistantwire.AssistantID), assistantwire.EventInteractionSeen, assistantwire.FleetInteractionSeen{InteractionID: id})
+	_ = h.notifyBus(cmp.Or(ix.Manager, assistantwire.AssistantID), assistantwire.EventInteractionSeen,
+		assistantwire.FleetInteractionSeen{InteractionID: wireids.InteractionID(id)})
 }
 
 // mutesChanged tells every manager the muted spaces / agents (the hub's settings mutes) after a change and after a

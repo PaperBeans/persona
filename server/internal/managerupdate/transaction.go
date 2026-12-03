@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/update"
 )
 
 type Receipt struct {
@@ -240,7 +242,7 @@ func (c *Controller) Run(ctx context.Context, p Plan) (Receipt, error) {
 	var cutover managerCutover
 	if r.Controlled {
 		cutover.state = managerInstallState(p.Dir)
-		cutover.id, e = beginManagerCutover(p.Dir, plan, c.Build, fromVersion, p.Binary, p.BinarySHA256, prev)
+		cutover.id, e = beginManagerCutover(p.Dir, plan, c.Build, fromVersion, p.Binary, p.BinarySHA256, update.Swapped{Target: p.Binary, Prev: prev})
 		if e != nil {
 			return c.rollback(ctx, p, e)
 		}

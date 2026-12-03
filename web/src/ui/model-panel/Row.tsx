@@ -1,18 +1,20 @@
 // One row of the model panel's list (#5032, after Cindy's UnifiedModelRow), two lines. The first: the Agent's mark (#5497),
 // the model's name, a star and Customize that show under the pointer (or on keyboard focus, or always on a touch screen),
-// and on the right what a pick applies: the effort and speed. The second: where it comes from (All,
+// its reference price where known and where the row has room left for it ("$4 / $20"), and on the right what a pick
+// applies: the effort and speed. The second: where it comes from (All,
 // Recent, Favorites) or what the model is (a provider's own view). The model that runs now has a whole-row fill and no
 // check mark. Enter or Space picks it, ← or a right-click opens its setup flyout. A name cut short shows the model's whole
 // ID as its second line (a touch screen has no tooltip), and a touch screen adds the full ID to the provider's line.
 import { useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type MouseEvent } from "react";
 import { t } from "../../i18n";
-import { priceTier, shownEffort, speedLabel, type PanelRow } from "../../lib/model-panel";
+import { shownEffort, speedLabel, type PanelRow } from "../../lib/model-panel";
 import { localizeModelDescription, localizeModelName } from "../../lib/model-copy";
 import type { QuotaTone } from "../../lib/quota";
 import { effortTitle } from "../../lib/session-actions";
 import { agentName } from "../../lib/agent-kind";
 import { cx } from "../atoms";
 import { Icon, type IconName } from "../icons";
+import { RowPrice } from "./Price";
 import { ProviderMark } from "./ProviderMark";
 import { SpeedMark } from "./SpeedMark";
 
@@ -56,6 +58,9 @@ interface RowProps {
   /** The panel's middle column (#12315): one tighter line, the effort and Fast left to the columns beside it, a check on
    *  the model that runs, a description kept for the tooltip. */
   dense?: boolean;
+  /** Its reference price at its right, before what a pick applies or its route, where known and where the name and the
+   *  buttons leave room for it (an Agents panel's; Price.tsx). */
+  showPrice?: boolean;
   /** Compact right-aligned engine/quota cue shown in model-first view alongside dense rows. */
   routeTag?: RowRouteTag;
   /** Why it can't be picked (its tooltip); undefined while it can. */
@@ -76,7 +81,7 @@ interface RowProps {
   onForget?: () => void;
 }
 
-export function Row({ row, second, describes, keepSecond, asButton, dense, routeTag, blocked, customizable, flyoutOpen, starred, starRemoves, frozen, onPick, onStar, onCustomize, onCustomizeKey, onForget }: RowProps) {
+export function Row({ row, second, describes, keepSecond, asButton, dense, showPrice, routeTag, blocked, customizable, flyoutOpen, starred, starRemoves, frozen, onPick, onStar, onCustomize, onCustomizeKey, onForget }: RowProps) {
   const { model, provider } = row;
   const saved = row.kind === "favorite" || row.kind === "recent";
   const displayName = localizeModelName(model.name, model.id);
@@ -85,7 +90,6 @@ export function Row({ row, second, describes, keepSecond, asButton, dense, route
   // a typed ID's "Use “…”" and a preset (a setup of the profile's, not a copy of one's own) have no star
   const stars = row.kind !== "typed" && row.kind !== "preset";
   const effort = shownEffort(row.setup, model);
-  const tier = priceTier(model.price);
   // what the right side says, in words: "Claude Code · High · Fast"
   const speed = row.setup.speed && row.setup.speed !== "standard" ? row.setup.speed : undefined;
   const speedName = speed && speedLabel(model.speeds?.find((choice) => choice.id === speed) ?? { id: speed });
@@ -192,11 +196,6 @@ export function Row({ row, second, describes, keepSecond, asButton, dense, route
             {t("ui-modelpanel.current_default")}
           </span>
         )}
-        {tier && (
-          <span data-price-tier={tier} aria-label={t("ui-modelpanel.price_tier", { tier })} title={t("ui-modelpanel.price_tier", { tier })} className="shrink-0 text-[11px] leading-none font-semibold tracking-[0.5px] text-ink-2">
-            {"$".repeat(tier)}
-          </span>
-        )}
         {stars && (
           <RowButton
             icon="star"
@@ -225,6 +224,8 @@ export function Row({ row, second, describes, keepSecond, asButton, dense, route
         {model.custom && row.kind === "model" && onForget && (
           <RowButton icon="x" disabled={frozen} label={t("ui-modelpanel.forget", { id: model.id })} onClick={onForget} className={cx("text-ink-3 hover:text-ink-2", REVEAL)} />
         )}
+        {/* its reference price in figures, input / output per one million tokens, in the room left (Price.tsx) */}
+        {showPrice && <RowPrice model={model} />}
         {dense ? (
           <span className="ml-auto flex shrink-0 items-center gap-1.5">
             {routeTag && (

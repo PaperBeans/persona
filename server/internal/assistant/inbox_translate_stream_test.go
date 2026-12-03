@@ -29,6 +29,8 @@ type streamModel struct {
 	cutAfter  int                          // > 0: the connection drops after this many segments
 	busy      atomic.Int32                 // answers busy (503) this many more times first
 	whole     bool                         // answer one JSON message, not a stream (a server that ignores "stream")
+	effort    string                       // the connection's configured reasoning effort ("" for none)
+	bodies    []map[string]any             // every request as it was sent
 	calls     atomic.Int32
 	mu        sync.Mutex
 	inputs    []string
@@ -74,8 +76,11 @@ func (m *streamModel) serve(t *testing.T, h *inboxHub) {
 			return
 		}
 		input := in.Messages[0].Content
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
 		m.mu.Lock()
 		m.inputs = append(m.inputs, input)
+		m.bodies = append(m.bodies, body)
 		m.mu.Unlock()
 		m.mu.Lock()
 		translate, omit, cutAfter := m.translate, m.omit, m.cutAfter
@@ -136,7 +141,13 @@ func (m *streamModel) serve(t *testing.T, h *inboxHub) {
 	}))
 	t.Cleanup(srv.Close)
 	h.in.mu.Lock()
-	h.in.models[purposeTranslate] = modelAt(t, srv.URL)
+	model := modelAt(t, srv.URL)
+	if m.effort != "" {
+		c := model.Config()
+		c.ReasoningEffort = m.effort
+		model = ai.New(c)
+	}
+	h.in.models[purposeTranslate] = model
 	h.in.mu.Unlock()
 }
 
@@ -540,6 +551,26 @@ func TestStreamTranslationWholeAnswer(t *testing.T) {
 	tr := translateAll(t, h.Service, streamReply, "zh-Hans")
 	if tr.last != "done" || !strings.HasPrefix(tr.inPlace(), "# INSTALL\n\nRUN `npm install`") {
 		t.Fatalf("%s %q", tr.last, tr.inPlace())
+	}
+}
+
+// The model is asked with the Translation row's effort, as text and mail translation are (#21578), not with thinking
+// forced off.
+func TestStreamTranslationUsesTheConfiguredEffort(t *testing.T) {
+	h := newInboxHub(t)
+	m := &streamModel{effort: "low"}
+	m.serve(t, h)
+	tr := translateAll(t, h.Service, streamReply, "zh-Hans")
+	m.mu.Lock()
+	bodies := m.bodies
+	m.mu.Unlock()
+	if tr.last != "done" || len(bodies) != 1 {
+		t.Fatalf("%s, %d model calls", tr.last, len(bodies))
+	}
+	body := bodies[0]
+	config, _ := body["output_config"].(map[string]any)
+	if config["effort"] != "low" || body["thinking"] != nil {
+		t.Fatalf("the model was asked with output_config %v and thinking %v, want effort low as configured", body["output_config"], body["thinking"])
 	}
 }
 

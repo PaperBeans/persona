@@ -1037,7 +1037,7 @@ func (d *Devices) heldDeliver(ctx context.Context, raw json.RawMessage, lang str
 	cctx, cancel := context.WithTimeout(ctx, heldSendTimeout)
 	defer cancel()
 	if p.Caller != nil && p.Caller.CredentialID != "" {
-		id := p.Caller.CredentialID
+		id := string(p.Caller.CredentialID)
 		d.held.mu.Lock()
 		revoked := d.held.revoked[id]
 		d.held.mu.Unlock()
@@ -1667,7 +1667,7 @@ func (d *Devices) heldUnshare(ctx context.Context, r *heldRow, receipt *devicewi
 	if store == nil || receipt == nil {
 		return
 	}
-	_ = store.SettleShareSubmission(ctx, receipt.Submission.ID, receipt.MachineID, r.SessionID, "failed")
+	_ = store.SettleShareSubmission(ctx, string(receipt.Submission.ID), receipt.MachineID, r.SessionID, "failed")
 }
 
 // heldRPCError is a Retry's or Delete's error for the assistant's routes: coded, in ctx's language.

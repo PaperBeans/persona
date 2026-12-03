@@ -120,7 +120,7 @@ func TestBuildFleetBackground(t *testing.T) {
 	st := buildFleetIn("zh-Hans", agents, nil)
 	got := map[string]FleetItem{}
 	for _, it := range st.Items {
-		got[it.ID] = it
+		got[string(it.ID)] = it
 	}
 	if it := got["m/wf"]; !it.Background || it.Detail != "parity-audit · Verify · 169/185" {
 		t.Errorf("workflow: %+v", it)
@@ -348,7 +348,7 @@ func TestBuildFleetOffersNoAllowForACardWithFields(t *testing.T) {
 	}
 	byID := map[string]FleetItem{}
 	for _, it := range st.Items {
-		byID[it.ID] = it
+		byID[string(it.ID)] = it
 	}
 	for _, id := range []string{"m/p", "m/r"} {
 		it := byID[id]

@@ -55,6 +55,19 @@ import PersonaWire
         #expect(try JSONDecoder().decode(Interaction.self, from: raw).title != ix.title)
     }
 
+    @Test func anAppFillNamesTheAppAndItsBundleID() throws {
+        let r = SecretHandoffRequest(try JSONDecoder().decode(JSONValue.self, from: Data(#"""
+        {"variables":[{"name":"password"}],"agent":"Example Sign In","machine_name":"MacBook","app":"Example Sign In","app_id":"com.example.signin"}
+        """#.utf8)))
+        #expect(r.isFill && r.isAppFill && r.app == "Example Sign In" && r.appID == "com.example.signin" && r.site.isEmpty && r.launcherKind == nil)
+        let ix = try JSONDecoder().decode(Interaction.self, from: Data(#"""
+        {"id":"ix_a","machine_id":"server","session_id":"s1","kind":"permission","tool_name":"secret_handoff",
+         "tool_input":{"variables":[{"name":"password"}],"machine_name":"MacBook","app":"Example Sign In","app_id":"com.example.signin"}}
+        """#.utf8))
+        #expect(ix.title == String(localized: "Fill Passwords Into an App?"))
+        #expect(ix.title != String(localized: "Fill Passwords Into a Website?"))
+    }
+
     @Test func onlyTheCardsApprovalCarriesTheFeature() async throws {
         let hub = FakeHub()
         hub.on("POST", "/api/v1/interactions/ix_h/resolve", json: #"{"ok":true}"#)

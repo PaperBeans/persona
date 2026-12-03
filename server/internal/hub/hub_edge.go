@@ -102,9 +102,10 @@ func Serve(ctx context.Context, b update.Build) error {
 	return hubedge.Run(ctx, hubedge.Options{
 		Listeners: lns, Binary: binary, Args: []string{"hub", "slot"},
 		RunDir: edgeRunDir(), Control: ControlPath(), Version: b.Version, Logf: logger.Printf,
-		RestoreUpdate: restoreUpdate,
-		AdmitStart:    func(binary string) (bool, error) { return admitEdgeStart(update.Dir(), binary, 0) },
-		AdmitSwitch:   func(m hubedge.Msg) error { return admitEdgeSwitch(ctx, update.Dir(), m) },
+		RestoreUpdate:           restoreUpdate,
+		AdmitStart:              func(binary string) (bool, error) { return admitEdgeStart(update.Dir(), binary, 0) },
+		AdmitSwitch:             func(m hubedge.Msg) error { return admitEdgeSwitch(ctx, update.Dir(), m) },
+		ClaimActivationRollback: func(build int64, controlled bool) error { return claimEdgeRollback(update.Dir(), build, controlled) },
 	})
 }
 

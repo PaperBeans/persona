@@ -1,6 +1,22 @@
 package persona.spacepro.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.delay
+import persona.core.contracts.api.TerminalSize
+import persona.spacepro.state.TerminalGeometry
+import persona.spacepro.state.TerminalPanelRole
+import persona.spacepro.state.TerminalKeyMapper
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,6 +80,8 @@ fun CompanionSubwindowContent(
     onSwitchTab: (SubwindowTab) -> Unit,
     onPopOutAgent: (SessionKey) -> Unit,
     onSendTerminalKeys: (SessionKey, List<String>, String) -> Unit,
+    onTerminalViewport: (SessionKey, TerminalPanelRole, TerminalSize) -> Unit = { _, _, _ -> },
+    onTerminalPanelGone: (SessionKey, TerminalPanelRole) -> Unit = { _, _ -> },
     onUpdateDraft: (SessionKey, String) -> Unit,
     onSendMessage: (SessionKey, String) -> Unit,
     onToggleToolGroup: (String) -> Unit,
@@ -116,6 +134,8 @@ fun CompanionSubwindowContent(
                 mode = mode,
                 onSwitchTab = onSwitchTab,
                 onSendTerminalKeys = onSendTerminalKeys,
+                onTerminalViewport = onTerminalViewport,
+                onTerminalPanelGone = onTerminalPanelGone,
                 onUpdateDraft = onUpdateDraft,
                 onSendMessage = onSendMessage,
                 onToggleToolGroup = onToggleToolGroup,
@@ -143,6 +163,8 @@ private fun ColumnScope.AgentInspectorSubwindow(
     mode: SubwindowMode.AgentInspector,
     onSwitchTab: (SubwindowTab) -> Unit,
     onSendTerminalKeys: (SessionKey, List<String>, String) -> Unit,
+    onTerminalViewport: (SessionKey, TerminalPanelRole, TerminalSize) -> Unit = { _, _, _ -> },
+    onTerminalPanelGone: (SessionKey, TerminalPanelRole) -> Unit = { _, _ -> },
     onUpdateDraft: (SessionKey, String) -> Unit,
     onSendMessage: (SessionKey, String) -> Unit,
     onToggleToolGroup: (String) -> Unit,
@@ -177,8 +199,11 @@ private fun ColumnScope.AgentInspectorSubwindow(
         when (mode.tab) {
             SubwindowTab.Terminal -> LiveTerminalPanel(
                 sessionKey = mode.sessionKey,
+                role = TerminalPanelRole.Inspector,
                 state = state,
                 onSendTerminalKeys = onSendTerminalKeys,
+                onTerminalViewport = onTerminalViewport,
+                onTerminalPanelGone = onTerminalPanelGone,
             )
             SubwindowTab.Chat -> if (session != null) {
                 ConversationPane(
@@ -223,14 +248,35 @@ private fun SubwindowTabChip(
     }
 }
 
+private val TerminalPanelPadding = 16.dp
+private val TerminalLineSpacing = 6.dp
+private const val TerminalResizeDebounceMs = 150L
+
 @Composable
 fun LiveTerminalPanel(
     sessionKey: SessionKey,
+    role: TerminalPanelRole,
     state: SpatialUiState,
     onSendTerminalKeys: (SessionKey, List<String>, String) -> Unit,
+    onTerminalViewport: (SessionKey, TerminalPanelRole, TerminalSize) -> Unit = { _, _, _ -> },
+    onTerminalPanelGone: (SessionKey, TerminalPanelRole) -> Unit = { _, _ -> },
 ) {
     val snapshot = state.terminalSnapshots[sessionKey]
     var cmdInput by remember(sessionKey) { mutableStateOf("") }
+    val density = LocalDensity.current
+    val focusRequester = remember(sessionKey) { FocusRequester() }
+    var fitted by remember(sessionKey) { mutableStateOf<TerminalSize?>(null) }
+    // Fit the grid to the panel (#21529); re-sent when the hub's frames come back at another size (reconnect).
+    LaunchedEffect(sessionKey, fitted, snapshot?.cols, snapshot?.rows) {
+        val size = fitted ?: return@LaunchedEffect
+        // Debounce: a window being dragged to a new size settles before the hub resizes the terminal.
+        delay(TerminalResizeDebounceMs)
+        onTerminalViewport(sessionKey, role, size)
+    }
+    // Leaving the screen hands the terminal size to the session's other panel, if one is still shown.
+    DisposableEffect(sessionKey, role) {
+        onDispose { onTerminalPanelGone(sessionKey, role) }
+    }
 
     Column(
         modifier = Modifier
@@ -245,6 +291,16 @@ fun LiveTerminalPanel(
             style = spatialMetaStyle(),
             color = if (snapshot?.isLive == true) SpatialAccents.WorkingGreen else SpatialAccents.UnreadBlue,
         )
+        Text(
+            text = stringResource(
+                R.string.spacepro_terminal_size_hint,
+                snapshot?.cols ?: TerminalGeometry.DEFAULT_COLS,
+                snapshot?.rows ?: TerminalGeometry.DEFAULT_ROWS,
+            ),
+            style = spatialMetaStyle(),
+            color = PicoTheme.colorScheme.labelSecondary,
+            maxLines = 1,
+        )
 
         LazyColumn(
             modifier = Modifier
@@ -252,8 +308,54 @@ fun LiveTerminalPanel(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(SpatialTokens.CardRadius))
                 .background(SpatialAccents.TerminalSurface)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .onSizeChanged { px ->
+                    val inner = TerminalPanelPadding.value * 2
+                    val cell = TerminalGeometry.estimateCell(
+                        fontSp = SpatialTokens.MetaFontSize.value,
+                        lineSpacingDp = TerminalLineSpacing.value,
+                        fontScale = density.fontScale,
+                    )
+                    fitted = TerminalGeometry.fit(
+                        widthDp = px.width / density.density - inner,
+                        heightDp = px.height / density.density - inner,
+                        cell = cell,
+                    )
+                }
+                // A hardware keyboard types into the terminal once it is focused (tap the output).
+                .focusRequester(focusRequester)
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val native = event.nativeKeyEvent
+                    val plainMeta = native.metaState and
+                        android.view.KeyEvent.META_CTRL_MASK.inv() and
+                        android.view.KeyEvent.META_ALT_MASK.inv()
+                    if (TerminalKeyMapper.isModifierOnly(native.keyCode)) return@onPreviewKeyEvent true
+                    when (
+                        val input = TerminalKeyMapper.map(
+                            keyCode = native.keyCode,
+                            unicodeChar = native.getUnicodeChar(plainMeta),
+                            ctrl = native.isCtrlPressed,
+                            alt = native.isAltPressed,
+                            shift = native.isShiftPressed,
+                        )
+                    ) {
+                        is TerminalKeyMapper.Input.Named -> {
+                            onSendTerminalKeys(sessionKey, listOf(input.name), "")
+                            true
+                        }
+                        is TerminalKeyMapper.Input.Text -> {
+                            onSendTerminalKeys(sessionKey, emptyList(), input.text)
+                            true
+                        }
+                        null -> false
+                    }
+                }
+                .focusable()
+                .clickable(
+                    onClickLabel = stringResource(R.string.spacepro_terminal_keyboard_hint),
+                ) { focusRequester.requestFocus() }
+                .padding(TerminalPanelPadding),
+            verticalArrangement = Arrangement.spacedBy(TerminalLineSpacing),
         ) {
             val lines = snapshot?.lines.orEmpty()
             items(lines.indices.toList()) { idx ->

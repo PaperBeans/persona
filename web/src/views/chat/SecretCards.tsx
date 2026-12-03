@@ -129,7 +129,7 @@ export function SecretHandoffCard({ ix }: { ix: Interaction }) {
   const [busy, setBusy] = useState<"allow" | "always" | "deny" | null>(null);
   const keys = useCardKeys();
   const tapGuard = useChatCardTapGuard(ix);
-  const { variables, store, agent, machine, cwd, prompt, site, launcher, launcherKind } = secretHandoffInput(ix.tool_input);
+  const { variables, store, agent, machine, cwd, prompt, site, app, appId, launcher, launcherKind } = secretHandoffInput(ix.tool_input);
   // nothing says what would be handed over: only Deny
   const ready = variables.length > 0;
   const go = async (body: Record<string, unknown>, key: "allow" | "always" | "deny") => {
@@ -137,17 +137,24 @@ export function SecretHandoffCard({ ix }: { ix: Interaction }) {
     await resolve(ix, body, { handoffCard: true });
     setBusy(null);
   };
-  // A browser fill (#20352) says the website; an Agent's hand-off what it starts through (#20563), as it is.
-  const lead = site
-    ? machine ? t("chat-interactions.secret_fill_lead", { machine, site }) : t("chat-interactions.secret_fill_lead_bare", { site })
-    : agent
-      ? t("chat-interactions.secret_handoff_lead", { agent, machine })
-      : t("chat-interactions.secret_handoff_lead_unnamed", { machine });
-  const starts = site || !launcherKind ? "" : handoffStarts(launcherKind, launcher);
+  // A browser fill (#20352) says the website, an app's fill the app and its bundle id; an Agent's hand-off what it
+  // starts through (#20563), as it is.
+  const fill = site !== "" || app !== "";
+  const lead = app
+    ? machine ? t("chat-interactions.secret_fill_app_lead", { machine, app }) : t("chat-interactions.secret_fill_app_lead_bare", { app })
+    : site
+      ? machine ? t("chat-interactions.secret_fill_lead", { machine, site }) : t("chat-interactions.secret_fill_lead_bare", { site })
+      : agent
+        ? t("chat-interactions.secret_handoff_lead", { agent, machine })
+        : t("chat-interactions.secret_handoff_lead_unnamed", { machine });
+  const starts = fill || !launcherKind ? "" : handoffStarts(launcherKind, launcher);
+  const title = app
+    ? t("chat-interactions.secret_fill_app_title")
+    : site ? t("chat-interactions.secret_fill_title") : t("chat-interactions.secret_handoff_title");
   return (
     <Card
       kicker={t("chat-interactions.permission_kicker")}
-      title={store ? ix.tool_title || ix.summary || t("chat-interactions.secret_handoff_title") : site ? t("chat-interactions.secret_fill_title") : t("chat-interactions.secret_handoff_title")}
+      title={store ? ix.tool_title || ix.summary || t("chat-interactions.secret_handoff_title") : title}
       cardKeys={keys}
       tapGuard={tapGuard}
       footer={
@@ -169,8 +176,9 @@ export function SecretHandoffCard({ ix }: { ix: Interaction }) {
       }
     >
       <div className="flex flex-col gap-2">
-        <p className="text-meta leading-relaxed text-ink">{store ? ix.summary : machine || site ? lead : t("chat-interactions.secret_handoff_lead_bare")}</p>
+        <p className="text-meta leading-relaxed text-ink">{store ? ix.summary : machine || fill ? lead : t("chat-interactions.secret_handoff_lead_bare")}</p>
         {starts && <p data-handoff-launcher className="text-meta leading-snug break-words text-ink-2">{starts}</p>}
+        {app && appId && <p data-handoff-app-id className="font-mono text-label leading-snug break-all text-ink-2">{appId}</p>}
         <ul className="flex flex-col gap-1">
           {variables.map((v) => (
             <li key={v.name} data-handoff-variable className="flex min-w-0 items-baseline gap-2">
@@ -179,7 +187,7 @@ export function SecretHandoffCard({ ix }: { ix: Interaction }) {
             </li>
           ))}
         </ul>
-        {!site && (cwd || prompt) && (
+        {!fill && (cwd || prompt) && (
           <div className="flex flex-col gap-0.5 text-label leading-snug text-ink-3">
             {cwd && <span data-handoff-cwd className="truncate font-mono">{cwd}</span>}
             {prompt && <span data-handoff-prompt className="line-clamp-2">{prompt}</span>}
