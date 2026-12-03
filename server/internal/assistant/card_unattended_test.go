@@ -14,6 +14,20 @@ import (
 // Match the reported command's executable expansion without private paths or run IDs.
 const unattendedCommand = `timeout 30 journalctl --list-boots; timeout 30 journalctl --user -b -1; O=/opt/tools/orca; [ -x "$O" ] && timeout 30 "$O" automations runs --id example --json | grep status`
 
+// settleOriginsBackfill waits for what the session lists so far started: their SessionsChanged on the fleet's queue and
+// the conversation origins backfill that runs in the background from there. The backfill publishes when it ends, and
+// that publish drops any screen card whose session the list shows as not blocked (syncScreenInteractions). A card
+// raised before it ends, as on one busy CPU, was gone before it could be routed.
+func settleOriginsBackfill(t *testing.T, s *Service) {
+	t.Helper()
+	waitFleetOrder(t, s)
+	waitFor(t, "the conversation origins backfill", func() bool {
+		s.origins.mu.Lock()
+		defer s.origins.mu.Unlock()
+		return !s.origins.running
+	})
+}
+
 func unattendedPermissionEnv(t *testing.T, origin string) (*routeEnv, proto.Interaction) {
 	t.Helper()
 	e := newRouteEnv(t, nil, true)
@@ -32,6 +46,7 @@ func unattendedPermissionEnv(t *testing.T, origin string) (*routeEnv, proto.Inte
 	if origin != "" {
 		e.s.originSet(context.Background(), "server", "scheduled-run", origin, "task_example", "")
 	}
+	settleOriginsBackfill(t, e.s)
 	ix := askPermission("ix_unattended", "scheduled-run")
 	ix.MachineID, ix.SessionTitle = "server", "assistant"
 	ix.ToolInput, _ = json.Marshal(map[string]string{"command": unattendedCommand})

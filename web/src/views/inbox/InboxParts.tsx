@@ -63,7 +63,8 @@ const MONO: CSSProperties[] = [
   { color: "var(--ink-2)", background: "var(--field)" },
 ];
 
-/** A square avatar's corners: 10px at the 36–44px of a detail or a card, 7px at a list row's 28px (R1, 2026-12). */
+/** A tile's corners (a document's, a Moments post's; not an avatar's, which is round): 10px at the 36–44px of a detail
+ *  or a card, 7px at a list row's 28px (R1, 2026-12). */
 const squareRadius = (size: number) => (size <= 28 ? "rounded-[7px]" : "rounded-[10px]");
 
 function hash(s: string) {
@@ -72,15 +73,16 @@ function hash(s: string) {
   return Math.abs(h);
 }
 
-type MonogramProps = { name: string; size?: number; square?: boolean; neutral?: boolean; src?: string; avatarURL?: string; manager?: string };
+type MonogramProps = { name: string; size?: number; neutral?: boolean; src?: string; avatarURL?: string; manager?: string };
 
 function avatarPixels(size: number): number {
   return Math.ceil(size * (globalThis.devicePixelRatio || 1));
 }
 
 /** `manager`: whose item the picture is of (a list row's; inside an item's view, ItemManager tells), so its URL names
- *  that manager (docs/assistant/managers.md "Clients"). */
-export function Monogram({ name, size = 40, square, neutral, src, avatarURL, manager }: MonogramProps) {
+ *  that manager (docs/assistant/managers.md "Clients"). Round, a person's and a group's alike (the owner, 2026-12-03: a
+ *  group's square picture read as a tile, not a face). */
+export function Monogram({ name, size = 40, neutral, src, avatarURL, manager }: MonogramProps) {
   const owner = useItemManager();
   // Feishu paths already name their account; the requested size belongs to the same query.
   const picture = avatarURL?.startsWith("/api/v1/avatars/")
@@ -88,7 +90,7 @@ export function Monogram({ name, size = 40, square, neutral, src, avatarURL, man
     : src;
   const path = picture && withManager(picture, manager ?? owner);
   const [failed, setFailed] = useState<string>();
-  const shape = square ? squareRadius(size) : "rounded-full";
+  const shape = "rounded-full";
   if (path && failed !== path) return <img src={withToken(path)} alt="" width={size} height={size} onError={() => setFailed(path)} className={cx("shrink-0 object-cover shadow-hairline", shape)} style={{ width: size, height: size }} />;
   const first = [...name.trim()][0] ?? "?";
   return (
@@ -136,7 +138,7 @@ export function ItemAvatar({ it, size = 40 }: { it: InboxItem; size?: number }) 
       </span>
     );
   } else if (isLark(it)) {
-    face = <LarkAvatar name={it.title} size={size} square={it.lark?.is_group} avatarURL={it.avatar_url} avatar={it.avatar} account={it.lark?.ol_account ?? it.lark?.account_id} manager={it.manager} />;
+    face = <LarkAvatar name={it.title} size={size} avatarURL={it.avatar_url} avatar={it.avatar} account={it.lark?.ol_account ?? it.lark?.account_id} manager={it.manager} />;
   } else {
     // A connector's thread picture (the other person, a group's own) from the hub's avatars route, asked at the pixels
     // drawn (the route rounds up to the sizes it draws; the browser keeps it, `immutable`); the initial without one or

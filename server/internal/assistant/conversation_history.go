@@ -58,6 +58,10 @@ type conversationHistoryBook struct {
 	changes, checked map[searchKey]uint64
 	probed           map[searchKey]time.Time
 	retry            map[searchKey]historyRetry
+	// settled is, by conversation, the revision at which historySync last found the stored history complete and the
+	// change count then: while both are the same and no probe is due, a sweep does not read the database again for it
+	// (#21969: four round trips a conversation a second, when nothing had changed).
+	settled map[searchKey]historySettled
 	// reads shares one source read among identical page requests in flight (historySharedRead); persisting is the
 	// conversations whose fetched page is being stored behind a reader's answer (historyRememberLater).
 	reads      singleflight.Group
@@ -100,6 +104,12 @@ func (s *Service) historyNow() time.Time {
 
 type historyRetry struct {
 	until    time.Time
+	revision int64
+	change   uint64
+}
+
+// historySettled is a conversation whose stored history was found complete at revision, with change events told of it.
+type historySettled struct {
 	revision int64
 	change   uint64
 }
@@ -1188,6 +1198,7 @@ func (s *Service) historySync(ctx context.Context, st conversationHistoryStore, 
 	dirty := change != s.history.checked[k]
 	probedAt := s.history.probed[k]
 	retry := s.history.retry[k]
+	settled, wasSettled := s.history.settled[k]
 	s.history.mu.Unlock()
 	if retry.revision == c.Rev && retry.change == change && now.Before(retry.until) {
 		return nil
@@ -1200,6 +1211,11 @@ func (s *Service) historySync(ctx context.Context, st conversationHistoryStore, 
 		probeInterval = historyOfflineProbeInterval
 	}
 	force := dirty || probedAt.IsZero() || now.Sub(probedAt) >= probeInterval
+	// Found complete at this revision, nothing told of it since and no probe due: the reads below would find it so
+	// again (the switch, the deletion ledger, the stored history), so they wait for a change or the next probe.
+	if !force && wasSettled && c.Rev > 0 && settled == (historySettled{revision: c.Rev, change: change}) {
+		return nil
+	}
 	for range 8 {
 		if s.historyDB(ctx) == nil {
 			return nil
@@ -1213,6 +1229,12 @@ func (s *Service) historySync(ctx context.Context, st conversationHistoryStore, 
 		}
 		revision := c.Rev
 		if !force && h != nil && revision > 0 && h.Revision == revision && h.TailSeq != nil && conversationlog.Covers(h.Coverage, 0, *h.TailSeq) {
+			s.history.mu.Lock()
+			if s.history.settled == nil {
+				s.history.settled = map[searchKey]historySettled{}
+			}
+			s.history.settled[k] = historySettled{revision: revision, change: change}
+			s.history.mu.Unlock()
 			return nil
 		}
 		after := 0

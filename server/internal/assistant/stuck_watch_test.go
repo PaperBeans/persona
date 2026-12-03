@@ -44,6 +44,9 @@ func autoRetryTask(t *testing.T, s *Service, f *fakeHub, startErr error, fail in
 	}
 	var found Todo
 	waitFor(t, "the task's start to settle", func() bool {
+		if s.taskStarting.Load() != 0 {
+			return false
+		}
 		for _, todo := range s.todosOf(context.Background(), "conv1") {
 			if known[todo.ID] {
 				continue

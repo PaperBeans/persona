@@ -27,6 +27,7 @@ import { segments, type Step } from "../../lib/turns";
 import type { Item } from "../../lib/types";
 import { ChatContext, type ChatContextValue } from "./chat-context";
 import { SegmentView } from "./SegmentView";
+import { setTurnChangesShown } from "../../lib/turn-changes-shown";
 import { editCounts, turnChanges } from "../../lib/turn-changes";
 import { diffStats, editDiffs, lineDiff } from "./ActionRow";
 import shared from "../../../../spec/fixtures/fold-changes/cases.json";
@@ -159,6 +160,8 @@ beforeEach(() => {
   fake.features = [];
   fake.cwd = CWD;
   closePanel();
+  // the card shows only with Settings › Agents › "Changed files after each reply" on (off by default)
+  setTurnChangesShown(true);
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -166,6 +169,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  setTurnChangesShown(false);
 });
 
 const ctx = (lineStyle: ChatContextValue["lineStyle"]): ChatContextValue => ({ tasks: emptyTaskIndex(), subagents: [], scope: "t:", lineStyle });
@@ -188,6 +192,19 @@ const button = (text: string) => [...host.querySelectorAll<HTMLButtonElement>("b
 const five = () => [ask(), ...["a", "b", "c", "d", "e"].flatMap((n) => edit(`${CWD}/src/${n}.ts`, "1", "2")), done()];
 
 describe("the card in the chat", () => {
+  it("is off by default and shows once Settings turns it on, without a reload", async () => {
+    setTurnChangesShown(false);
+    await draw([ask(), ...edit(`${CWD}/a.ts`, "1", "2"), done()]);
+    expect(card()).toBeNull();
+    await act(async () => setTurnChangesShown(true));
+    await act(async () => {
+      await loadPages();
+    });
+    expect(card()).not.toBeNull();
+    await act(async () => setTurnChangesShown(false));
+    expect(card()).toBeNull();
+  });
+
   it("ends a finished Agent exchange, after its last words", async () => {
     await draw([ask(), ...edit(`${CWD}/a.ts`, "1\n2", "1\n3"), ...write(`${CWD}/b.ts`, 2), done()]);
     expect(card()).not.toBeNull();

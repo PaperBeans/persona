@@ -101,7 +101,10 @@ it("searches name/description locally, disambiguates equal names, selects with k
   expect(localStorage.getItem("draft:skill-test") ?? "").toBe("");
   key("ArrowUp");
   expect(text()).toBe("Check review please");
-  expect(picked()[0].attrs?.ref).toBe("a");
+  // #21880 makes a pure ArrowUp recall a transient recall state that is not persisted to the draft storage until the
+  // user edits; the skill identity is still restored in the live editor as the atomic inline token.
+  await vi.waitFor(() => expect(tokens()).toHaveLength(1));
+  expect(tokens()[0]!.title).toBe("project · .");
   key("ArrowDown");
   expect(text()).toBe("");
   expect(getContexts("skill-test")).toHaveLength(0);
@@ -332,7 +335,9 @@ it("selects a slash skill with the keyboard and retains its identity through ret
   expect(onSend.mock.calls[1][0].text).toBe(attempted);
   key("ArrowUp");
   expect(text()).toBe("review Check this");
-  expect(picked()[0].attrs?.ref).toBe("a");
+  // #21880 recall is a transient history state (not persisted as the draft); the skill identity is restored live.
+  await vi.waitFor(() => expect(tokens()).toHaveLength(1));
+  expect(tokens()[0]!.title).toBe("project · .");
 });
 
 it.each([{ name: "Ctrl", modifier: { ctrlKey: true } }, { name: "Cmd", modifier: { metaKey: true } }])("sends the draft on $name+Enter instead of picking the highlighted slash skill", async ({ modifier }) => {

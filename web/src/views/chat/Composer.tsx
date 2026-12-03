@@ -1336,7 +1336,9 @@ export const Composer = memo(function Composer({
           </div>
         )}
         <div className={cx("flex items-center justify-between gap-2 px-2 text-xs text-ink-2", !recall && "sr-only")}>
-          <span role="status">{recall && <>{t("composer.history_list")}{recall.count > 0 && ` · ${recall.position}/${recall.count}`}</>}</span>
+          {recall && (
+            <span role="status">{t("composer.history_list")}{recall.count > 0 && ` · ${recall.position}/${recall.count}`}</span>
+          )}
           {recall && (
             <button type="button" aria-label={t("composer.recall_clear")} onClick={history.clear} onKeyDown={history.dismissOnEscape} className={TOOL}>
               <Icon name="x" size={14} />

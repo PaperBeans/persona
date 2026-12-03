@@ -15,8 +15,7 @@ import (
 // short-lived reachability settings so it cannot outlive a subtest and race their restoration.
 func newDecisionAnswerServiceOn(t *testing.T, st Store) (*Service, *fakeHub, Todo) {
 	t.Helper()
-	s, f := newQuietServiceOn(t, st)
-	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
+	s, f := newQuietServiceTimed(t, st, superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour})
 	f.judge = `{"verdict":"done","reason":"The example change is reviewed."}`
 	args := json.RawMessage(`{"tasks":[{"title":"Fix the example UI","prompt":"Fix the example UI and add regression tests.","machine":"box","cwd":"/code/app","readonly":true,"why":"The example project is on this computer.","done_when":["The change is reviewed","Regression tests pass"],"expect_minutes":30}]}`)
 	if _, err := s.toolTaskPlan(context.Background(), "conv1", args); err != nil {

@@ -3,6 +3,7 @@ import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
 import { refreshAgentsDisplay, retryAgentsDisplay, saveAgentsDisplay, useAgentsDisplay } from "../../lib/agents-display";
 import { href } from "../../lib/router";
+import { setTurnChangesShown, useTurnChangesShown } from "../../lib/turn-changes-shown";
 import { Spinner } from "../../ui/atoms";
 import { Row, RowFailed, SettingsHint, Switch } from "./SettingsParts";
 
@@ -11,8 +12,13 @@ const BotmuxOwnerField = lazy(() => import("./BotmuxOwnerField").then((m) => ({ 
 
 export function AgentsDisplayRow() {
   const { value, saving, error, change } = useAgentsDisplay();
+  const turnChanges = useTurnChangesShown();
   useEffect(() => { void refreshAgentsDisplay(); }, []);
   return <>
+    {/* kept in this browser, not the hub's like the rows under it (lib/turn-changes-shown.ts) */}
+    <Row label={t("settings.turn_changes_card")} hint={t("settings.turn_changes_card_hint")} wrapHint anchor="turn-changes-card">
+      <Switch on={turnChanges} onChange={setTurnChangesShown} label={t("settings.turn_changes_card")} />
+    </Row>
     <Row label={t("settings.show_botmux")} hint={t("settings.show_botmux_hint")} wrapHint anchor="botmux-display">
       {value ? <Switch on={value.show_botmux} disabled={saving} onChange={(on) => void saveAgentsDisplay(on)} label={t("settings.show_botmux")} /> : !error && <Spinner />}
     </Row>

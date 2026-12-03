@@ -319,7 +319,12 @@ describe("what the exchange cost, after the time", () => {
     expect(usageText()?.textContent).toBe("约 $0.35");
     act(() => usageText()!.click());
     expect(card()?.getAttribute("aria-label")).toBe("本条回复的估算费用");
-    expect(cardLines()).toEqual(["本条回复费用约 $0.35（按公开价格估算）"]);
+    // the value large, what it is in plain words, and nothing about tokens or the cache, in a card no wider than that needs
+    const persona = card()!.querySelector("[data-usage-details=persona]")!;
+    expect(persona.querySelector("[data-usage-value]")?.textContent).toBe("约 $0.35");
+    expect(persona.textContent).toBe("本条回复的估算费用约 $0.35按公开价格估算");
+    expect(card()!.querySelector("[data-usage-tokens]")).toBeNull();
+    expect(card()!.style.width).toBe("240px");
     await draw({ actions: { ...chat, assistant: true }, usage: usageKey({ entries: [tokens({ model: "claude-haiku-5-5", out: 10 })] }) });
     expect(usageText()).toBeNull();
   });
@@ -332,7 +337,8 @@ describe("what the exchange cost, after the time", () => {
 
     await draw({ actions: { ...chat, assistant: true }, usage: OPUS_TURN, usageMs: 65_000, ttftMs: 420 });
     act(() => usageText()!.click());
-    expect(cardLines()).toEqual(["本条回复费用约 $0.35（按公开价格估算）"]);
+    expect(card()!.textContent).not.toContain("首字延迟");
+    expect(card()!.querySelector("[data-usage-details=persona]")).not.toBeNull();
   });
 });
 

@@ -139,7 +139,7 @@ function ShareCard({ meta, title, group }: { meta: Meta; title: string; group: b
   return (
     <div className={cx(FRAME, "px-3 py-2.5")} data-testid="lark-share">
       <div className="flex items-center gap-3">
-        <Monogram name={name} size={44} square={group} src={str(meta.imageUrl) || undefined} />
+        <Monogram name={name} size={44} src={str(meta.imageUrl) || undefined} />
         <div className="min-w-0">
           <p className="line-clamp-2 text-[13px] font-semibold text-ink">{name}</p>
           {facts.length > 0 && <p className="truncate text-[11.5px] text-ink-3">{facts.join(" · ")}</p>}

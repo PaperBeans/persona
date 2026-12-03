@@ -52,10 +52,10 @@ func (s *Service) otherBriefingInputsQuiet(ctx context.Context, t Task, at time.
 	s.accept.mu.Lock()
 	acceptReady := s.accept.loaded
 	s.accept.mu.Unlock()
-	if !acceptReady || !s.todosLoaded() || !s.inbox.loaded.Load() {
+	if !acceptReady || !s.todosLoaded() || !s.inboxBookLoaded() {
 		return false
 	}
-	if s.briefingInboxHasUpdates(at.Add(-24 * time.Hour)) {
+	if s.inboxHasBriefingUpdates(at.Add(-24 * time.Hour)) {
 		return false
 	}
 	// The stock prompts can query calendars, messages and mail beyond the fixed snapshot. The connector snapshot
@@ -107,18 +107,6 @@ func (s *Service) otherBriefingInputsQuiet(ctx context.Context, t Task, at time.
 		}
 	}
 	return ctx.Err() == nil
-}
-
-func (s *Service) briefingInboxHasUpdates(since time.Time) bool {
-	s.inbox.mu.Lock()
-	defer s.inbox.mu.Unlock()
-	for _, it := range s.inbox.items {
-		if it.open() && !it.VisibilityExcluded && it.Tier != TierNoise &&
-			(it.Tier == TierAction || !it.UpdatedAt.Before(since)) {
-			return true
-		}
-	}
-	return false
 }
 
 // quietBriefingFloorDue requires three distinct consecutive scheduled weekdays in the owner's time zone.

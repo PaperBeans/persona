@@ -19,6 +19,41 @@ const KINDS = [
   { key: "out", label: "chat-replybar.output", color: "var(--ai)" },
 ] as const;
 
+/** Each model's share of the cost, a bar each, when there were several. */
+function ModelShares({ cost }: { cost: TurnCost }) {
+  return (
+    <ul data-usage-models className="flex flex-col gap-1.5">
+      {cost.models.map((m) => (
+        <li key={m.model} className="flex flex-col gap-1">
+          <span className="flex items-baseline justify-between gap-2">
+            <span className="min-w-0 truncate text-ink-2">{replyModelName(m.model)}</span>
+            <span className="shrink-0 text-ink tabular-nums">{formatCost(m.cost)}</span>
+          </span>
+          <span aria-hidden className="h-1 overflow-hidden rounded-full bg-hover">
+            <span className="block h-full rounded-full bg-accent" style={{ width: `${Math.max(2, (m.cost / cost.total) * 100)}%` }} />
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** A Persona conversation's card (super rules 0 and 4): what the reply cost, large and in plain words, as the Agent card
+ *  leads with it, and each model's share when there were several; nothing about tokens or the cache (a lone sentence
+ *  in the Agent card's 320 px box read as an empty card, the owner 2026-12-04). */
+export function PersonaCostDetails({ cost }: { cost: TurnCost }) {
+  return (
+    <div data-usage-details="persona" className="flex flex-col gap-3 whitespace-normal">
+      <div>
+        <p className="text-submeta font-medium text-ink-3">{t("chat-replybar.persona_title")}</p>
+        <p data-usage-value className="mt-1 text-xl leading-none font-semibold text-ink tabular-nums">{t("chat-replybar.approx", { cost: formatCost(cost.total) })}</p>
+        <p className="mt-1.5 text-ink-3">{t("chat-replybar.persona_basis")}</p>
+      </div>
+      {cost.models.length >= 2 && <ModelShares cost={cost} />}
+    </div>
+  );
+}
+
 export function TurnUsageDetails({ usage, cost, ms, ttftMs }: { usage: UsageSummary; cost: TurnCost; ms?: number; ttftMs?: number }) {
   const s = usageTotals(usage.models);
   const rate = formatPercent(s.hit);
@@ -34,21 +69,7 @@ export function TurnUsageDetails({ usage, cost, ms, ttftMs }: { usage: UsageSumm
         </p>
       </div>
 
-      {shares.length > 0 && (
-        <ul data-usage-models className="flex flex-col gap-1.5">
-          {shares.map((m) => (
-            <li key={m.model} className="flex flex-col gap-1">
-              <span className="flex items-baseline justify-between gap-2">
-                <span className="min-w-0 truncate text-ink-2">{replyModelName(m.model)}</span>
-                <span className="shrink-0 text-ink tabular-nums">{formatCost(m.cost)}</span>
-              </span>
-              <span aria-hidden className="h-1 overflow-hidden rounded-full bg-hover">
-                <span className="block h-full rounded-full bg-accent" style={{ width: `${Math.max(2, (m.cost / cost.total) * 100)}%` }} />
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
+      {shares.length > 0 && <ModelShares cost={cost} />}
 
       <div data-usage-tokens className="flex flex-col gap-2 border-t border-line pt-3">
         <div className="flex items-center justify-between gap-2">
