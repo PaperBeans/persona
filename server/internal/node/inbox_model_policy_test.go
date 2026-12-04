@@ -436,6 +436,25 @@ func TestInboxClaudeSecretReadDenyOverridesBareAllow(t *testing.T) {
 	}
 }
 
+// ownAssistantDir makes and returns n's own assistant directory, in its state directory (PERSONA_HOME for the test),
+// with links resolved so the fake CLI's $PWD matches it. Since #22244 a cold send or recovery resumes a Claude
+// conversation only from a directory the node owns (ownedCodexAssistantDir): a ".persona/assistant" anywhere else is no
+// longer this node's assistant, and session.send refuses it as a stopped Agent.
+func ownAssistantDir(t *testing.T, n *Node) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(n.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.dir = dir
+	t.Setenv("PERSONA_HOME", dir)
+	cwd := filepath.Join(dir, "assistant")
+	if err := os.MkdirAll(cwd, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return cwd
+}
+
 func inboxResumeTranscript(t *testing.T, n *Node, id string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), id+".jsonl")
@@ -491,10 +510,7 @@ func TestInboxSessionSendRestoresDefaultAndRestrictedTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	const id = "11111111-1111-4111-8111-111111111111"
-	cwd := filepath.Join(t.TempDir(), ".persona", "assistant")
-	if err := os.MkdirAll(cwd, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	cwd := ownAssistantDir(t, f.n)
 	f.n.state.put(id, sessionState{Launcher: "claude", Cwd: cwd, AppMode: "plan"})
 	inboxResumeTranscript(t, f.n, id)
 	if _, err := nodeCall(t, f.n, "session.send", map[string]any{"session_id": id, "text": "Continue", "origin": originInbox, "origin_known": true}); err != nil {
@@ -525,10 +541,7 @@ func TestSessionSendWithoutNewAttestationRetainsPersistedInbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	const id = "11111111-1111-4111-8111-111111111116"
-	cwd := filepath.Join(t.TempDir(), ".persona", "assistant")
-	if err := os.MkdirAll(cwd, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	cwd := ownAssistantDir(t, f.n)
 	f.n.state.put(id, sessionState{Launcher: "claude", Cwd: cwd, AppMode: "plan", Origin: originInbox, OriginKnown: true})
 	inboxResumeTranscript(t, f.n, id)
 	if _, err := nodeCallWithoutAttestation(t, f.n, "session.send", map[string]any{"session_id": id, "text": "Continue"}); err != nil {
@@ -548,10 +561,7 @@ func TestSessionSendWithoutNewAttestationRetainsPersistedInbox(t *testing.T) {
 func TestUnattestedOriginCannotOverridePersistedInbox(t *testing.T) {
 	f := cliTest(t)
 	const id = "11111111-1111-4111-8111-111111111118"
-	cwd := filepath.Join(t.TempDir(), ".persona", "assistant")
-	if err := os.MkdirAll(cwd, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	cwd := ownAssistantDir(t, f.n)
 	f.n.state.put(id, sessionState{Launcher: "claude", Cwd: cwd, AppMode: "default", Origin: originInbox, OriginKnown: true})
 	inboxResumeTranscript(t, f.n, id)
 	// An older manager can supply a non-empty origin string, but without origin_known it is not a new decision and
@@ -585,10 +595,7 @@ func TestInboxNodeRecoveryKeepsPersistedOrigin(t *testing.T) {
 				t.Fatal(err)
 			}
 			const id = "11111111-1111-4111-8111-111111111112"
-			cwd := filepath.Join(t.TempDir(), ".persona", "assistant")
-			if err := os.MkdirAll(cwd, 0o700); err != nil {
-				t.Fatal(err)
-			}
+			cwd := ownAssistantDir(t, f.n)
 			inboxResumeTranscript(t, f.n, id)
 			f.fh.mu.Lock()
 			f.fh.state = map[string]db.NodeSession{id: {
@@ -643,10 +650,7 @@ func TestRecoveryWithoutModelAnswerRequiresKnownOrigin(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := cliTest(t)
 			const id = "11111111-1111-4111-8111-111111111113"
-			cwd := filepath.Join(t.TempDir(), ".persona", "assistant")
-			if err := os.MkdirAll(cwd, 0o700); err != nil {
-				t.Fatal(err)
-			}
+			cwd := ownAssistantDir(t, f.n)
 			inboxResumeTranscript(t, f.n, id)
 			f.n.state.put(id, sessionState{Launcher: "claude", Cwd: cwd, AppMode: "default", OriginKnown: tc.originKnown,
 				Tasks: []string{"watch a background task"}})
@@ -682,11 +686,8 @@ func TestRecoveryWithoutModelAnswerPreservesStoredCwd(t *testing.T) {
 				t.Fatal(err)
 			}
 			const id = "11111111-1111-4111-8111-11111111111a"
-			// The fake CLI writes the shell's $PWD, the physical path: macOS's temporary directory is behind a link.
-			cwd := filepath.Join(physicalTempDir(t), ".persona", "assistant")
-			if err := os.MkdirAll(cwd, 0o700); err != nil {
-				t.Fatal(err)
-			}
+			// The fake CLI writes the shell's $PWD, the physical path: ownAssistantDir resolves the temporary directory's link.
+			cwd := ownAssistantDir(t, f.n)
 			f.n.state.put(id, sessionState{Launcher: "claude", Cwd: cwd, AppMode: "default", Origin: origin, OriginKnown: true,
 				Tasks: []string{"watch a background task"}})
 			inboxResumeTranscript(t, f.n, id)
@@ -723,10 +724,7 @@ func TestLegacyManagerSendRequiresExplicitOriginDecision(t *testing.T) {
 			t.Run(method+"/"+tc.name, func(t *testing.T) {
 				f := cliTest(t)
 				const id = "11111111-1111-4111-8111-111111111114"
-				cwd := filepath.Join(t.TempDir(), ".persona", "assistant")
-				if err := os.MkdirAll(cwd, 0o700); err != nil {
-					t.Fatal(err)
-				}
+				cwd := ownAssistantDir(t, f.n)
 				f.n.state.put(id, sessionState{Launcher: "claude", Cwd: cwd, AppMode: "default"})
 				inboxResumeTranscript(t, f.n, id)
 				params := map[string]any{"session_id": id, "text": "Continue"}
