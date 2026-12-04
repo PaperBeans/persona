@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
@@ -473,13 +474,20 @@ const (
 )
 
 type schedule struct {
-	mu     sync.Mutex
-	loaded bool // false after a failed read: nothing is saved over what Postgres has, the next call reads again
-	tasks  []Task
-	runs   []ScheduleRun // newest last
+	mu             sync.Mutex
+	loaded         bool // false after a failed read: nothing is saved over what Postgres has, the next call reads again
+	tasks          []Task
+	tasksRev       int64
+	persistedTasks []Task
+	runs           []ScheduleRun // newest last
+	runsRev        int64
+	persistedRuns  []ScheduleRun
 	// briefFallbacks: routine+due receipts persisted before a fallback is sent, so retries and restarts cannot repeat it.
-	briefFallbacks map[string]time.Time
-	failureNotices failureNoticeBook
+	briefFallbacks   map[string]time.Time
+	fallbacksRev     int64
+	failureNotices   failureNoticeBook
+	noticesRev       int64
+	persistedNotices failureNoticeBook
 	// failureNoticeMu serializes failure-notice settlement and delivery, so an out-of-order outcome cannot race a
 	// delivery for the same sequence. sc.mu is always taken after it.
 	failureNoticeMu sync.Mutex
@@ -489,8 +497,9 @@ type schedule struct {
 	stateDrafts map[string]taskStateDraft
 	// held: by task, until when its due run waits for the owner (runDue, relay_presence.go runHold); in memory only.
 	held map[string]time.Time
-	// inflight: runs runDue started and that have not recorded their result yet.
-	inflight sync.WaitGroup
+	// inflight: runs started by the scheduler that have not recorded their result yet.
+	inflight      sync.WaitGroup
+	inflightCount atomic.Int64
 	// waitTold: by task, the wait on the user its skip was pushed for (tellWaitingSkip, waitKey): a patrol every 30
 	// minutes behind one card is pushed once. Another wait (the old turn answered, then stopped at a new card) is
 	// news again; a skip that finds the conversation no longer waiting, a run going in, or the task deleted clears it.
@@ -590,7 +599,15 @@ func (s *Service) loadSchedule(ctx context.Context) *schedule {
 		return sc
 	}
 	var tasks []Task
-	ok, err := st.Setting(ctx, tasksKey, &tasks)
+	var tasksRev, runsRev, fallbacksRev, noticesRev int64
+	cas, hasCAS := st.(settingRevisionCAS)
+	var ok bool
+	var err error
+	if hasCAS {
+		tasksRev, ok, err = cas.SettingWithRevision(ctx, tasksKey, &tasks)
+	} else {
+		ok, err = st.Setting(ctx, tasksKey, &tasks)
+	}
 	if err != nil {
 		s.logf("load tasks: %v", err)
 		return sc
@@ -614,7 +631,26 @@ func (s *Service) loadSchedule(ctx context.Context) *schedule {
 			return sc
 		}
 		tasks = tasksFrom(routines, fs)
-		if err := st.PutSetting(ctx, tasksKey, tasks); err != nil {
+		if hasCAS {
+			newRev, saved, err := cas.CompareSettingRevision(ctx, tasksKey, tasksRev, tasks)
+			if err != nil {
+				s.observeStoreWriteErr(err)
+				s.logf("save tasks: %v", err)
+				return sc
+			}
+			if saved {
+				tasksRev = newRev
+			} else {
+				// Another manager initialized assistant.tasks concurrently: adopt its committed list.
+				tasks = nil
+				tasksRev, _, err = cas.SettingWithRevision(ctx, tasksKey, &tasks)
+				if err != nil {
+					s.logf("reload tasks after init conflict: %v", err)
+					return sc
+				}
+			}
+		} else if err := st.PutSetting(ctx, tasksKey, tasks); err != nil {
+			s.observeStoreWriteErr(err)
 			s.logf("save tasks: %v", err)
 			return sc
 		}
@@ -626,12 +662,22 @@ func (s *Service) loadSchedule(ctx context.Context) *schedule {
 		s.logf("schedule: %d routines and %d follow-ups moved into one task list", len(routines), len(fs))
 	}
 	var runs []ScheduleRun
-	if _, err := st.Setting(ctx, runsKey, &runs); err != nil {
+	if hasCAS {
+		runsRev, _, err = cas.SettingWithRevision(ctx, runsKey, &runs)
+	} else {
+		_, err = st.Setting(ctx, runsKey, &runs)
+	}
+	if err != nil {
 		s.logf("load schedule runs: %v", err)
 		return sc
 	}
 	var briefFallbacks map[string]time.Time
-	if _, err := st.Setting(ctx, briefFallbacksKey, &briefFallbacks); err != nil {
+	if hasCAS {
+		fallbacksRev, _, err = cas.SettingWithRevision(ctx, briefFallbacksKey, &briefFallbacks)
+	} else {
+		_, err = st.Setting(ctx, briefFallbacksKey, &briefFallbacks)
+	}
+	if err != nil {
 		s.logf("load briefing fallback receipts: %v", err)
 		return sc
 	}
@@ -639,11 +685,20 @@ func (s *Service) loadSchedule(ctx context.Context) *schedule {
 		briefFallbacks = map[string]time.Time{}
 	}
 	var failureNotices failureNoticeBook
-	if _, err := st.Setting(ctx, failureNoticesKey, &failureNotices); err != nil {
+	if hasCAS {
+		noticesRev, _, err = cas.SettingWithRevision(ctx, failureNoticesKey, &failureNotices)
+	} else {
+		_, err = st.Setting(ctx, failureNoticesKey, &failureNotices)
+	}
+	if err != nil {
 		s.logf("load schedule failure notices: %v", err)
 	}
 	failureNotices.init()
-	sc.tasks, sc.runs, sc.briefFallbacks, sc.failureNotices, sc.loaded = tasks, runs, briefFallbacks, failureNotices, true
+	sc.tasks, sc.tasksRev, sc.persistedTasks = tasks, tasksRev, cloneTasks(tasks)
+	sc.runs, sc.runsRev, sc.persistedRuns = runs, runsRev, cloneRuns(runs)
+	sc.briefFallbacks, sc.fallbacksRev = briefFallbacks, fallbacksRev
+	sc.failureNotices, sc.noticesRev, sc.persistedNotices = failureNotices, noticesRev, cloneFailureNoticeBook(failureNotices)
+	sc.loaded = true
 	s.quietRuns.restore(sc.runs) // quiet runs' conversations stay out of Unread across a restart
 	upgraded := slices.Clone(sc.tasks)
 	if upgradeDefaultRoutines(upgraded) {
@@ -719,6 +774,11 @@ func (s *Service) saveScheduleLocked(sc *schedule, tasks []Task, addedRuns []Sch
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	dropEditedTaskGrants(sc.tasks, tasks)
+	if st := s.store(); st != nil {
+		if cas, ok := st.(settingRevisionCAS); ok {
+			return s.saveTasksAndRunsCASLocked(ctx, sc, cas, tasks, addedRuns)
+		}
+	}
 	if len(addedRuns) > 0 {
 		runs := trimRuns(append(slices.Clone(sc.runs), addedRuns...), tasks)
 		st, ok := s.store().(scheduleSkipStore)
@@ -726,18 +786,32 @@ func (s *Service) saveScheduleLocked(sc *schedule, tasks []Task, addedRuns []Sch
 			return errScheduleSave
 		}
 		if err := st.PutSettings(ctx, map[string]any{tasksKey: tasks, runsKey: runs}); err != nil {
+			s.observeStoreWriteErr(err)
 			s.logf("save tasks and intentional skips: %v", err)
-			return errScheduleSave
+			return wrapScheduleSaveErr(err)
 		}
 		sc.runs = runs
+		sc.persistedRuns = cloneRuns(runs)
 	} else if st := s.store(); st != nil {
 		if err := st.PutSetting(ctx, tasksKey, tasks); err != nil {
+			s.observeStoreWriteErr(err)
 			s.logf("save tasks: %v", err)
-			return errScheduleSave
+			return wrapScheduleSaveErr(err)
 		}
 	}
 	sc.tasks = tasks
+	sc.persistedTasks = cloneTasks(tasks)
 	return nil
+}
+
+func (sc *schedule) startInflight() {
+	sc.inflightCount.Add(1)
+	sc.inflight.Add(1)
+}
+
+func (sc *schedule) endInflight() {
+	sc.inflightCount.Add(-1)
+	sc.inflight.Done()
 }
 
 func (sc *schedule) indexLocked(id string) int {
@@ -2354,6 +2428,7 @@ func (s *Service) Run(ctx context.Context) {
 	s.scheduleLoop(ctx)
 	s.todoViewsStop() // the To-dos view's timers (todo_view_push.go)
 	s.stopIdleArchiveAuditRetry()
+	s.drainInflight(s.shutdownDrainBudget())
 }
 
 // scheduleLoop starts due tasks. It sleeps until the next one is due (at most scheduleIdle, so a time zone change is
@@ -2443,6 +2518,9 @@ type dueTask struct {
 }
 
 func (s *Service) runDue(ctx context.Context, now time.Time) {
+	if s.stopping.Load() {
+		return
+	}
 	loc := s.location(ctx)
 	present := s.ownersPresent(now) // read before schedule.mu
 	sc, err := s.lockedSchedule(ctx)
@@ -2628,17 +2706,17 @@ func (s *Service) runDue(ctx context.Context, now time.Time) {
 	}
 	s.broadcastSchedule()
 	for i, d := range due {
-		sc.inflight.Add(1)
+		sc.startInflight()
 		if len(pendingDispatches) > 0 {
 			w := pendingDispatches[i]
 			go func() {
-				defer sc.inflight.Done()
+				defer sc.endInflight()
 				s.runScheduledDispatch(ctx, w, d.t, false)
 			}()
 			continue
 		}
 		go func() {
-			defer sc.inflight.Done()
+			defer sc.endInflight()
 			_, _ = s.runTask(d.t, d.due, now, false, false)
 		}()
 	}
@@ -2687,9 +2765,9 @@ func (s *Service) recordRunResult(r ScheduleRun) (string, bool) {
 	// Work already happened. Keep its outcome and the run ID even when either write fails, so the watcher
 	// can still report the real result. Later writes retry the complete current lists under this lock.
 	_ = s.saveLocked(sc, sc.tasks)
-	if st := s.store(); st != nil { // under the lock: two runs finishing together must not save their lists out of order
+	if s.store() != nil { // under the lock: two runs finishing together must not save their lists out of order
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		if err := st.PutSetting(ctx, runsKey, sc.runs); err != nil {
+		if err := s.saveRunsLocked(ctx, sc); err != nil {
 			s.logf("save schedule runs: %v", err)
 		}
 		cancel()
@@ -2751,9 +2829,9 @@ func (s *Service) updateRunResultMissing(r ScheduleRun, status, errText string, 
 	streakTask, streakN, streak := streakToldLocked(sc, i, wasOK) // a turn that ends in an error is a failed run too (schedule_streak.go)
 	streakRun := sc.runs[i]
 	saveErr := s.saveLocked(sc, sc.tasks)
-	if st := s.store(); st != nil {
+	if s.store() != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		if err := st.PutSetting(ctx, runsKey, sc.runs); err != nil {
+		if err := s.saveRunsLocked(ctx, sc); err != nil {
 			s.logf("save schedule runs: %v", err)
 			if saveErr == nil {
 				saveErr = err
@@ -3260,9 +3338,11 @@ func (s *Service) oneOffNotStarted(ctx context.Context, t Task, run ScheduleRun,
 		cctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		cur, ok := s.retryStillDue(cctx, t.ID, run)
 		cancel()
-		if !ok {
+		if !ok || s.stopping.Load() {
 			return
 		}
+		s.sched.startInflight()
+		defer s.sched.endInflight()
 		if _, err := s.runTask(cur, time.Now(), time.Now(), false, true); err != nil {
 			s.logf("task %s retry: %v", t.ID, err)
 		}
@@ -3650,9 +3730,11 @@ func (s *Service) watchScheduledRun(run ScheduleRun, t Task, m Device, opts ...s
 	rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
 	cur, ok := s.retryStillDue(rctx, t.ID, run)
 	rcancel()
-	if !ok {
+	if !ok || s.stopping.Load() {
 		return
 	}
+	s.sched.startInflight()
+	defer s.sched.endInflight()
 	due := time.Now()
 	if briefing {
 		due = run.Due // one scheduled occurrence keeps its identity across the automatic retry

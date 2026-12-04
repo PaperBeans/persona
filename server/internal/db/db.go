@@ -60,6 +60,8 @@ type DB struct {
 	closeDone chan struct{}
 	// pids are the server processes of this pool's connections (OtherManagers tells them from another process's).
 	pids *pidSet
+	// writerLease, when set on a manager pool, fences all setting writes against the active epoch (writer_lease.go).
+	writerLease atomic.Pointer[ManagerWriterLease]
 }
 
 // QueryRow runs one ordinary read on the existing pool. It carries no manager-owned types.

@@ -256,7 +256,7 @@ Plan multi-step work. Main/lead, readonly, user_requested and preapproved tasks 
           },
           "tier": {
             "type": "string",
-            "description": "preset from 模型档位; launcher/model/effort/speed override it"
+            "description": "preset shortcut; launcher/model/effort/speed override it"
           },
           "speed": {
             "type": "string",

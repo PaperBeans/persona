@@ -195,7 +195,7 @@ export struct UrgentCallScreen {
             .maxFontScale(Tokens.typeMaxScale('cardTitle'))
             .fontWeight(FontWeight.Bold)
             .fontColor(Colors.ink)
-            .maxLines(1)
+            .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .id('urgent.call.title')
           Text(tr(this.urgent.activeReviewId ? 'weekly_review_call_title' : 'urgent_call_badge'))

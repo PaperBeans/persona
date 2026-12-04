@@ -311,7 +311,8 @@ export struct TurnReviewSheet {
                   .minFontScale(Tokens.typeMinScale('caption'))
                   .maxFontScale(Tokens.typeMaxScale('caption'))
                   .fontColor(Colors.ink)
-                  .layoutWeight(1)
+                  .wordBreak(WordBreak.BREAK_WORD)
+                  .flexGrow(1)
               }.width('100%')
 
               if (this.matchingReviewFile(this.currentChangeFile())!.binary) {

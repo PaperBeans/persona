@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import { Colors } from '../design/Colors';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { PersonaStatusPill } from '../design/NormalizedPrimitives';
@@ -224,7 +225,12 @@ export struct TokenCalendarCard {
       .borderRadius(3)
       .clip(true)
 
-      Row({ space: Tokens.spaceS }) {
+      Flex({
+        wrap: FlexWrap.Wrap,
+        alignItems: ItemAlign.Center,
+        alignContent: FlexAlign.Center,
+        space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
+      }) {
         Row({ space: 4 }) {
           Circle().width(6).height(6).fill(Colors.link)
           Text(tr('token_pace_group_development') + ' ' + formatSharePercent(split.developmentShare * 100))
@@ -243,7 +249,6 @@ export struct TokenCalendarCard {
             .fontColor(Colors.secondary)
             .fontFeature(Tokens.tabularNumerals)
         }
-        Blank().layoutWeight(1)
       }
       .width('100%')
     }
@@ -270,7 +275,7 @@ export struct TokenCalendarCard {
                 .fontWeight(FontWeight.Bold)
                 .fontColor(Colors.ink)
                 .fontFeature(Tokens.tabularNumerals)
-                .maxLines(1)
+                .maxLines(2)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
             .layoutWeight(1)

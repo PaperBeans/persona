@@ -320,6 +320,13 @@ type Service struct {
 
 	// running is Run's context: it ends when the service stops (runCtx).
 	running atomic.Pointer[context.Context]
+	// stopping is set once shutdown drain begins so no new scheduled runs or relay drains start.
+	stopping atomic.Bool
+	// shutdownDrain overrides defaultShutdownDrainTimeout in tests (0 uses the default).
+	shutdownDrain time.Duration
+	// onWriterLeaseLost is invoked at most once when a state write observes db.ErrWriterLeaseLost.
+	onWriterLeaseLost   atomic.Pointer[func()]
+	writerLeaseLostOnce sync.Once
 
 	// interrupts: the interrupted receipts re-sent when their tasks change (interruptions.go).
 	interrupts interruptBook

@@ -152,7 +152,7 @@ export struct PostPairingNetworkSheet {
 
   private addressEntries(): HubAddressEntry[] {
     const primary = this.primaryHubUrl();
-    return buildHubAddressEntries(primary, this.candidateUrls(), this.model.connected ? primary : '', this.cfOrigin);
+    return buildHubAddressEntries(primary, this.candidateUrls(), this.model.connected ? primary : '', this.cfConfigured ? this.cfOrigin : '');
   }
 
   private async loadAccessSummary(): Promise<void> {
@@ -371,6 +371,7 @@ export struct PostPairingNetworkSheet {
             .fontWeight(this.activeTab === tab ? FontWeight.Bold : FontWeight.Medium)
             .fontColor(this.activeTab === tab ? Colors.ink : Colors.secondary)
             .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         .layoutWeight(1)
         .constraintSize({ minHeight: Tokens.controlBar })
@@ -409,6 +410,8 @@ export struct PostPairingNetworkSheet {
               .fontFeature(Tokens.tabularNumerals)
               .copyOption(CopyOptions.LocalDevice)
               .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .wordBreak(WordBreak.BREAK_ALL)
               .width('100%')
 
             Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center, space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXs) } }) {
@@ -425,82 +428,91 @@ export struct PostPairingNetworkSheet {
             }
             .width('100%')
 
-            Row({ space: Tokens.spaceXs }) {
-              Button(
-                this.reachabilityMap[entry.url]?.state === 'testing'
-                  ? tr('net_pair_testing')
-                  : tr('net_pair_test_action'),
-                { type: ButtonType.Capsule }
-              )
-                .constraintSize({ minWidth: Tokens.controlBar, minHeight: Tokens.controlBar })
-                .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
-                .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('label'))
-                .maxFontScale(Tokens.typeMaxScale('label'))
-                .fontColor(Colors.link)
-                .backgroundColor(Colors.needsWash)
-                .enabled(this.reachabilityMap[entry.url]?.state !== 'testing')
-                .onClick(() => { void this.testAddress(entry.url); })
-                .id('net.pair.test.' + String(idx))
-
-              if (this.reachabilityMap[entry.url]?.state === 'reachable') {
-                Text(
-                  tr('net_pair_reachable_ms')
-                    .replace('{ms}', String(this.reachabilityMap[entry.url].latencyMs))
+            Flex({
+              wrap: FlexWrap.Wrap,
+              justifyContent: FlexAlign.SpaceBetween,
+              alignItems: ItemAlign.Center,
+              alignContent: FlexAlign.Center,
+              space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXs) }
+            }) {
+              Row({ space: Tokens.spaceXs }) {
+                Button(
+                  this.reachabilityMap[entry.url]?.state === 'testing'
+                    ? tr('net_pair_testing')
+                    : tr('net_pair_test_action'),
+                  { type: ButtonType.Capsule }
                 )
+                  .constraintSize({ minWidth: Tokens.controlBar, minHeight: Tokens.controlBar })
+                  .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
                   .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
                   .minFontScale(Tokens.typeMinScale('label'))
                   .maxFontScale(Tokens.typeMaxScale('label'))
-                  .fontColor(Colors.positive)
-                  .fontFeature(Tokens.tabularNumerals)
-              } else if (this.reachabilityMap[entry.url]?.state === 'unreachable') {
-                Text(tr('net_pair_unreachable'))
-                  .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
-                  .minFontScale(Tokens.typeMinScale('label'))
-                  .maxFontScale(Tokens.typeMaxScale('label'))
-                  .fontColor(Colors.danger)
-              }
+                  .fontColor(Colors.link)
+                  .backgroundColor(Colors.needsWash)
+                  .enabled(this.reachabilityMap[entry.url]?.state !== 'testing')
+                  .onClick(() => { void this.testAddress(entry.url); })
+                  .id('net.pair.test.' + String(idx))
 
-              Blank().layoutWeight(1)
+                if (this.reachabilityMap[entry.url]?.state === 'reachable') {
+                  Text(
+                    tr('net_pair_reachable_ms')
+                      .replace('{ms}', String(this.reachabilityMap[entry.url].latencyMs))
+                  )
+                    .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
+                    .minFontScale(Tokens.typeMinScale('label'))
+                    .maxFontScale(Tokens.typeMaxScale('label'))
+                    .fontColor(Colors.positive)
+                    .fontFeature(Tokens.tabularNumerals)
+                } else if (this.reachabilityMap[entry.url]?.state === 'unreachable') {
+                  Text(tr('net_pair_unreachable'))
+                    .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
+                    .minFontScale(Tokens.typeMinScale('label'))
+                    .maxFontScale(Tokens.typeMaxScale('label'))
+                    .fontColor(Colors.danger)
+                }
+              }
+              .alignItems(VerticalAlign.Center)
 
               if (!entry.isPrimary) {
-                Button({ type: ButtonType.Circle }) {
-                  SymbolGlyph(Symbols.up).fontSize('14vp').fontColor([Colors.ink])
-                }
-                .width(Tokens.controlBar)
-                .height(Tokens.controlBar)
-                .backgroundColor(Colors.control)
-                .accessibilityText(tr('net_pair_move_up'))
-                .enabled(!this.savingAddresses && findAddressIndex(this.candidateUrls(), entry.url) > 0)
-                .onClick(() => { void this.moveCandidate(entry.url, -1); })
+                Row({ space: Tokens.spaceXs }) {
+                  Button({ type: ButtonType.Circle }) {
+                    SymbolGlyph(Symbols.up).fontSize('14vp').fontColor([Colors.ink])
+                  }
+                  .width(Tokens.controlBar)
+                  .height(Tokens.controlBar)
+                  .backgroundColor(Colors.control)
+                  .accessibilityText(tr('net_pair_move_up'))
+                  .enabled(!this.savingAddresses && findAddressIndex(this.candidateUrls(), entry.url) > 0)
+                  .onClick(() => { void this.moveCandidate(entry.url, -1); })
 
-                Button({ type: ButtonType.Circle }) {
-                  SymbolGlyph(Symbols.down).fontSize('14vp').fontColor([Colors.ink])
-                }
-                .width(Tokens.controlBar)
-                .height(Tokens.controlBar)
-                .backgroundColor(Colors.control)
-                .accessibilityText(tr('net_pair_move_down'))
-                .enabled(
-                  !this.savingAddresses &&
-                  findAddressIndex(this.candidateUrls(), entry.url) >= 0 &&
-                  findAddressIndex(this.candidateUrls(), entry.url) < this.candidateUrls().length - 1
-                )
-                .onClick(() => { void this.moveCandidate(entry.url, 1); })
+                  Button({ type: ButtonType.Circle }) {
+                    SymbolGlyph(Symbols.down).fontSize('14vp').fontColor([Colors.ink])
+                  }
+                  .width(Tokens.controlBar)
+                  .height(Tokens.controlBar)
+                  .backgroundColor(Colors.control)
+                  .accessibilityText(tr('net_pair_move_down'))
+                  .enabled(
+                    !this.savingAddresses &&
+                    findAddressIndex(this.candidateUrls(), entry.url) >= 0 &&
+                    findAddressIndex(this.candidateUrls(), entry.url) < this.candidateUrls().length - 1
+                  )
+                  .onClick(() => { void this.moveCandidate(entry.url, 1); })
 
-                Button({ type: ButtonType.Circle }) {
-                  SymbolGlyph($r('sys.symbol.trash')).fontSize('14vp').fontColor([Colors.danger])
+                  Button({ type: ButtonType.Circle }) {
+                    SymbolGlyph($r('sys.symbol.trash')).fontSize('14vp').fontColor([Colors.danger])
+                  }
+                  .width(Tokens.controlBar)
+                  .height(Tokens.controlBar)
+                  .backgroundColor(Colors.dangerWash)
+                  .accessibilityText(tr('net_pair_remove'))
+                  .enabled(!this.savingAddresses)
+                  .onClick(() => { void this.removeCandidate(entry.url); })
                 }
-                .width(Tokens.controlBar)
-                .height(Tokens.controlBar)
-                .backgroundColor(Colors.dangerWash)
-                .accessibilityText(tr('net_pair_remove'))
-                .enabled(!this.savingAddresses)
-                .onClick(() => { void this.removeCandidate(entry.url); })
+                .alignItems(VerticalAlign.Center)
               }
             }
             .width('100%')
-            .alignItems(VerticalAlign.Center)
           }
           .width('100%')
           .padding(Tokens.spaceM)
@@ -797,13 +809,18 @@ export struct PostPairingNetworkSheet {
               .fontFeature(Tokens.tabularNumerals)
               .id('net.pair.qr.countdown')
 
-            Row({ space: Tokens.spaceS }) {
+            Flex({
+              wrap: FlexWrap.Wrap,
+              justifyContent: FlexAlign.SpaceBetween,
+              alignItems: ItemAlign.Center,
+              alignContent: FlexAlign.Center,
+              space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
+            }) {
               Text(tr('net_pair_qr_code_label'))
                 .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
                 .minFontScale(Tokens.typeMinScale('caption'))
                 .maxFontScale(Tokens.typeMaxScale('caption'))
                 .fontColor(Colors.secondary)
-              Blank().layoutWeight(1)
               Text(this.pairCode.token)
                 .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
                 .minFontScale(Tokens.typeMinScale('bodyUi'))

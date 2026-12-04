@@ -473,7 +473,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		return "Cancelled.", nil
 	case "machines_list":
-		return s.toolMachinesList(ctx)
+		return s.toolMachinesListWithArgs(ctx, args)
 	case "machine_redeploy":
 		return s.toolMachineRedeploy(ctx, machine, args)
 	case "agents_list":

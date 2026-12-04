@@ -147,7 +147,7 @@ export struct ComputerScreenPipOverlay {
             } else {
               Column({ space: Tokens.spaceXs }) {
                 SymbolGlyph(Symbols.machine).fontSize('22vp').fontColor([Colors.secondaryGlassInk])
-                Text(tr(this.pip.phase === 'live' ? 'screen_pip_live' : 'connecting'))
+                Text(tr(this.pip.phase === 'live' ? 'screen_pip_live' : 'voice_connecting'))
                   .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
                   .minFontScale(Tokens.typeMinScale('label'))
                   .maxFontScale(Tokens.typeMaxScale('label'))
@@ -197,6 +197,7 @@ export struct ComputerScreenPipOverlay {
                 .maxFontScale(Tokens.typeMaxScale('badge'))
                 .fontColor(Colors.secondary)
                 .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
             .layoutWeight(1)
             .alignItems(HorizontalAlign.Start)

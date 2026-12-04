@@ -242,6 +242,7 @@ export struct MeetingTapesPage {
             .fontWeight(FontWeight.Bold)
             .fontColor(Colors.ink)
             .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
           Text(
             tr('tapes_roll_lines_meta')
               .replace('{lines}', String(summarizeMeetingTape(this.activeTape).lineCount))
@@ -383,6 +384,7 @@ export struct MeetingTapesPage {
 
         Toggle({ type: ToggleType.Switch, isOn: this.soundEnabled })
           .selectedColor(Colors.action)
+          .accessibilityText(tr('tapes_roll_sound_label'))
           .onChange((on: boolean) => {
             Haptics.selection();
             this.soundEnabled = on;
@@ -522,7 +524,7 @@ export struct MeetingTapesPage {
         if (this.importOpen) {
           Column({ space: Tokens.spaceS }) {
             TextArea({ text: this.importDraft, placeholder: tr('tapes_roll_import_placeholder') })
-              .height(110)
+              .constraintSize({ minHeight: 110 })
               .fontFamily('monospace')
               .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('caption'))
@@ -569,7 +571,7 @@ export struct MeetingTapesPage {
                     .maxFontScale(Tokens.typeMaxScale('bodyUi'))
                     .fontWeight(this.activeTape.id === tape.id ? FontWeight.Bold : FontWeight.Medium)
                     .fontColor(Colors.ink)
-                    .maxLines(1)
+                    .maxLines(2)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                   Text(
                     tr('tapes_roll_lines_meta')
@@ -644,7 +646,8 @@ export struct MeetingTapesPage {
                       .minFontScale(Tokens.typeMinScale('bodyUi'))
                       .maxFontScale(Tokens.typeMaxScale('bodyUi'))
                       .fontColor(Colors.ink)
-                      .maxLines(1)
+                      .maxLines(2)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
                     Text(remote.machineName)
                       .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
                       .minFontScale(Tokens.typeMinScale('label'))

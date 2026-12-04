@@ -1,10 +1,10 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import {
-  CalendarSystemEvent,
   calendarEventsForDay,
   dayStartMs,
   formatIsoDayKey
 } from '../core/TodoCalendarDayCard';
+import type { CalendarSystemEvent } from '../core/TodoCalendarDayCard';
 import { lunarFullDateLine } from '../core/TodoCalendarLunar';
 import { Colors } from '../design/Colors';
 import { PersonaSheetHeader } from '../design/NormalizedPrimitives';
@@ -387,6 +387,7 @@ export struct TodoCalendarDayCard {
                 .maxFontScale(Tokens.typeMaxScale('caption'))
                 .fontColor(Colors.secondary)
                 .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
             if (this.leadAgentSummary(todo)) {
               Text('· ' + this.leadAgentSummary(todo))
@@ -395,6 +396,7 @@ export struct TodoCalendarDayCard {
                 .maxFontScale(Tokens.typeMaxScale('caption'))
                 .fontColor(Colors.secondary)
                 .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
           }
           .width('100%')
@@ -454,6 +456,7 @@ export struct TodoCalendarDayCard {
                 .maxFontScale(Tokens.typeMaxScale('caption'))
                 .fontColor(Colors.secondary)
                 .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
           }
           .layoutWeight(1)

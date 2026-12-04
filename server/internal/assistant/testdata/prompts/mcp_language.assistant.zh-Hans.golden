@@ -576,10 +576,20 @@
   },
   {
     "name": "machines_list",
-    "description": "List computers' connection, system, resources, agents, launcher failures and node builds. Samples over 30 seconds old are stale. Nulls have reasons; do not infer or rank.",
+    "description": "List computers' status, resources, agents, launcher failures and builds (over 30s stale; nulls have reasons, do not infer/rank). With detail=\"launch\", returns each online computer's runnable runtimes, channels and models (optional machine_id).",
     "input_schema": {
       "type": "object",
-      "properties": {}
+      "properties": {
+        "detail": {
+          "type": "string",
+          "enum": [
+            "launch"
+          ]
+        },
+        "machine_id": {
+          "type": "string"
+        }
+      }
     },
     "work_guide_tool": true
   },
@@ -1041,7 +1051,7 @@
         },
         "tier": {
           "type": "string",
-          "description": "Agent preset from the 模型档位 line, by kind of work (old names work); picked before approval, shown on the card; explicit launcher/model/effort/speed overrides"
+          "description": "Preset shortcut (old names work); explicit launcher/model/effort/speed override it."
         },
         "host": {
           "type": "string",
@@ -3341,7 +3351,7 @@
               },
               "tier": {
                 "type": "string",
-                "description": "preset from 模型档位; launcher/model/effort/speed override it"
+                "description": "preset shortcut; launcher/model/effort/speed override it"
               },
               "speed": {
                 "type": "string",

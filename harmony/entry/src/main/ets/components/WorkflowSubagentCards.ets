@@ -190,10 +190,11 @@ export struct WorkflowCallCard {
 
   @Builder agentRow(agent: WorkflowAgent) {
     Button({ type: ButtonType.Normal }) {
-      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center, space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXxs) } }) {
+      Row({ space: Tokens.spaceS }) {
         SymbolGlyph(this.agentStatusIcon(agent))
           .fontSize('13vp')
           .fontColor([this.agentStatusColor(agent)])
+          .flexShrink(0)
         Column({ space: 1 }) {
           Text(workflowAgentTitle(agent))
             .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
@@ -214,10 +215,11 @@ export struct WorkflowCallCard {
           }
         }.alignItems(HorizontalAlign.Start).layoutWeight(1)
         if (this.agentTargetSession(agent)) {
-          SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.link])
+          SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.link]).flexShrink(0)
         }
       }
       .width('100%')
+      .alignItems(VerticalAlign.Center)
       .constraintSize({ minHeight: Tokens.controlBar })
       .padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
     }
@@ -244,7 +246,7 @@ export struct WorkflowCallCard {
           .maxFontScale(Tokens.typeMaxScale('caption'))
           .fontWeight(FontWeight.Medium)
           .fontColor(block.current ? Colors.ink : Colors.secondary)
-          .layoutWeight(1)
+          .flexGrow(1)
         Text(String(block.done) + '/' + String(block.started))
           .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('label'))
@@ -296,7 +298,8 @@ export struct WorkflowCallCard {
               .maxFontScale(Tokens.typeMaxScale('secondary'))
               .fontWeight(FontWeight.Medium)
               .fontColor(Colors.ink)
-              .layoutWeight(1)
+              .flexGrow(1)
+              .flexShrink(1)
               .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
             if (workflowCountsLabel(this.run)) {
@@ -467,7 +470,7 @@ export struct SubagentCard {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
           }
-        }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+        }.alignItems(HorizontalAlign.Start).flexGrow(1).flexShrink(1).constraintSize({ minWidth: 160 })
         Row({ space: Tokens.spaceXxs }) {
           Text(tr('subagent_view_transcript'))
             .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))

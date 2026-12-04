@@ -1087,6 +1087,7 @@ export struct StorageUsageSheet {
                   SymbolGlyph($r('sys.symbol.xmark')).fontSize('12vp').fontColor([Colors.secondary])
                 }
                 .width(Tokens.touch).height(Tokens.touch).padding(0).backgroundColor(Color.Transparent)
+                .accessibilityText(tr('dismiss'))
                 .onClick((): void => { this.statusBanner = ''; })
               }
               .width('100%')

@@ -252,6 +252,7 @@ export struct OnboardingChecklist {
             .fontWeight(FontWeight.Medium)
             .fontColor(Colors.onAction)
             .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         .width('100%')
         .constraintSize({ minHeight: Tokens.touch })
@@ -281,6 +282,7 @@ export struct OnboardingChecklist {
               .fontWeight(FontWeight.Medium)
               .fontColor(Colors.ink)
               .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
           .width('100%')
           .constraintSize({ minHeight: Tokens.controlBar })
@@ -436,14 +438,14 @@ export struct ChecklistSettingsRow {
               .maxFontScale(Tokens.typeMaxScale('cardTitle'))
               .fontWeight(600)
               .fontColor(Colors.ink)
-              .maxLines(1)
+              .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
             Text(this.summaryText())
               .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('label'))
               .maxFontScale(Tokens.typeMaxScale('label'))
               .fontColor(Colors.secondary)
-              .maxLines(1)
+              .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
           .layoutWeight(1)

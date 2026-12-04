@@ -578,6 +578,7 @@ export struct BeautifulToolChipGroup {
           .fontWeight(FontWeight.Medium)
           .fontColor(this.chipFailed(step) ? Colors.danger : Colors.ink)
           .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (workTarget(step.use)) {
           Text(workTarget(step.use))
             .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
@@ -1050,7 +1051,13 @@ export struct BeautifulApprovalCard {
   }
 
   @Builder footerBar() {
-    Row({ space: Tokens.spaceS }) {
+    Flex({
+      wrap: FlexWrap.Wrap,
+      justifyContent: FlexAlign.SpaceBetween,
+      alignItems: ItemAlign.Center,
+      alignContent: FlexAlign.Center,
+      space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
+    }) {
       if (this.questions.length > 1) {
         Row({ space: Tokens.spaceXs }) {
           Button({ type: ButtonType.Circle }) {
@@ -1103,70 +1110,72 @@ export struct BeautifulApprovalCard {
         .alignItems(VerticalAlign.Center)
       }
 
-      Blank().layoutWeight(1)
+      Row({ space: Tokens.spaceS }) {
+        if (this.canSkip) {
+          Button({ type: ButtonType.Capsule }) {
+            Text(this.skipLabel || tr('craft_bui_approval_skip'))
+              .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('buttonSecondary'))
+              .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Colors.ink)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .constraintSize({ minHeight: Tokens.controlBar })
+          .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+          .backgroundColor(Colors.beautifulControl)
+          .scale(ButtonStyles.springScale(this.skipPressed))
+          .animation(Motion.release(this.env.reduceMotion))
+          .enabled(this.canRespond && !this.busy)
+          .onTouch((event: TouchEvent) => {
+            ButtonStyles.handlePressTouch(event, (pressed: boolean) => { this.skipPressed = pressed; });
+          })
+          .onClick(() => {
+            this.cancelAutoAdvance();
+            Haptics.tap();
+            this.onSkip();
+          })
+          .id(this.identity + '.skip')
+        }
 
-      if (this.canSkip) {
         Button({ type: ButtonType.Capsule }) {
-          Text(this.skipLabel || tr('craft_bui_approval_skip'))
-            .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('buttonSecondary'))
-            .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
-            .fontWeight(FontWeight.Medium)
-            .fontColor(Colors.ink)
-            .maxLines(1)
+          Row({ space: Tokens.spaceSm }) {
+            if (this.busy && this.isLast) {
+              WorkingArcSpinner({ diameter: 12, tint: Colors.onAction, surface: Color.Transparent, showCoreDot: false })
+            }
+            Text(this.isLast ? (this.sendLabel || tr('craft_bui_approval_send')) : tr('craft_bui_approval_continue'))
+              .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('buttonSecondary'))
+              .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Colors.onAction)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .alignItems(VerticalAlign.Center)
         }
         .constraintSize({ minHeight: Tokens.controlBar })
-        .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
-        .backgroundColor(Colors.beautifulControl)
-        .scale(ButtonStyles.springScale(this.skipPressed))
+        .padding({ left: Tokens.spaceL, right: Tokens.spaceL })
+        .backgroundColor(Colors.action)
+        .border({
+          width: { top: 1 },
+          color: Colors.beautifulCapsuleSpecular,
+          radius: Tokens.radiusCapsule
+        })
+        .opacity(this.canAdvanceOrSend() ? 1 : 0.45)
+        .scale(ButtonStyles.springScale(this.primaryPressed))
         .animation(Motion.release(this.env.reduceMotion))
-        .enabled(this.canRespond && !this.busy)
+        .enabled(this.canAdvanceOrSend())
         .onTouch((event: TouchEvent) => {
-          ButtonStyles.handlePressTouch(event, (pressed: boolean) => { this.skipPressed = pressed; });
+          ButtonStyles.handlePressTouch(event, (pressed: boolean) => { this.primaryPressed = pressed; });
         })
-        .onClick(() => {
-          this.cancelAutoAdvance();
-          Haptics.tap();
-          this.onSkip();
-        })
-        .id(this.identity + '.skip')
+        .onClick(() => this.advanceWith(this.answers))
+        .id(this.isLast ? 'interaction.submit' : this.identity + '.continue')
       }
-
-      Button({ type: ButtonType.Capsule }) {
-        Row({ space: Tokens.spaceSm }) {
-          if (this.busy && this.isLast) {
-            WorkingArcSpinner({ diameter: 12, tint: Colors.onAction, surface: Color.Transparent, showCoreDot: false })
-          }
-          Text(this.isLast ? (this.sendLabel || tr('craft_bui_approval_send')) : tr('craft_bui_approval_continue'))
-            .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('buttonSecondary'))
-            .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
-            .fontWeight(FontWeight.Medium)
-            .fontColor(Colors.onAction)
-            .maxLines(1)
-        }
-        .alignItems(VerticalAlign.Center)
-      }
-      .constraintSize({ minHeight: Tokens.controlBar })
-      .padding({ left: Tokens.spaceL, right: Tokens.spaceL })
-      .backgroundColor(Colors.action)
-      .border({
-        width: { top: 1 },
-        color: Colors.beautifulCapsuleSpecular,
-        radius: Tokens.radiusCapsule
-      })
-      .opacity(this.canAdvanceOrSend() ? 1 : 0.45)
-      .scale(ButtonStyles.springScale(this.primaryPressed))
-      .animation(Motion.release(this.env.reduceMotion))
-      .enabled(this.canAdvanceOrSend())
-      .onTouch((event: TouchEvent) => {
-        ButtonStyles.handlePressTouch(event, (pressed: boolean) => { this.primaryPressed = pressed; });
-      })
-      .onClick(() => this.advanceWith(this.answers))
-      .id(this.isLast ? 'interaction.submit' : this.identity + '.continue')
+      .alignItems(VerticalAlign.Center)
     }
     .width('100%')
-    .alignItems(VerticalAlign.Center)
     .padding({ top: Tokens.spaceS })
   }
 

@@ -269,7 +269,7 @@ func TestTodoPageOfRowsEncodeLikeTheRowsDidBeforeTheRawMessageChange(t *testing.
 		{Todo: Todo{ID: "todo_one", Title: "One", CreatedAt: at, UpdatedAt: at}},
 		{Todo: Todo{ID: "todo_two", Title: "Two", CreatedAt: at.Add(time.Minute), UpdatedAt: at.Add(time.Minute)}},
 	}
-	raw, _, _, _ := todoPageOf(list, len(list), nil)
+	raw, _, _, _ := todoPageOf(list, len(list), nil, false)
 	got, err := json.Marshal(struct {
 		Todos []json.RawMessage `json:"todos"`
 	}{Todos: raw})

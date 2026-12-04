@@ -905,6 +905,10 @@ func (ps *extensions) apply(ctx context.Context, id string) {
 func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom *extension.Extension) (*extension.Extension, *hubExtension) {
 	unlock := ps.lockRuntime(id)
 	defer unlock()
+	return ps.applyRuntimeLocked(ctx, id, rollbackFrom)
+}
+
+func (ps *extensions) applyRuntimeLocked(ctx context.Context, id string, rollbackFrom *extension.Extension) (*extension.Extension, *hubExtension) {
 	ctx = ps.runtimeContext(ctx)
 	var restore *pendingBackup
 	if rollbackFrom != nil {
@@ -981,6 +985,8 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 		hp.status, hp.err = extensionNeedsSetup, i18n.T(l, "hub-extensions.missing", i18n.Args{"fields": strings.Join(missing, i18n.T(l, "hub-extensions.list_separator"))})
 	case p.Manifest.Runtime == nil:
 		hp.status = host.StateRunning // nothing to run: its declarations are in effect
+	case ps.standbyStops(p):
+		hp.status = host.StateStopped
 	default:
 		spec, err := ps.spec(ctx, p, hp)
 		if err != nil {
@@ -1772,15 +1778,71 @@ func hubLocalURL(listen string) string {
 	return "http://" + net.JoinHostPort(host, port)
 }
 
-// roleChanged restarts the plugins that run something for the group's center (connectors, a part of the API): they
-// got this hub's role at initialize (extension.HubInfo.Role), and a member leaves that work to the center.
+// isStandbyStoppedVoice reports whether p is a local voice extension that should not run while this hub is a mesh
+// member in standby: client voice requests on a member hub are forwarded to the center hub, so the local voice process
+// and its health probes serve no client traffic in standby. Extensions that also contribute connectors or APIs keep
+// the role-change restart path instead.
+func isStandbyStoppedVoice(p *extension.Extension) bool {
+	if p == nil || p.Manifest == nil || p.Manifest.Runtime == nil {
+		return false
+	}
+	if len(p.Manifest.Connectors()) > 0 || len(p.Manifest.APIs()) > 0 {
+		return false
+	}
+	if c, ok := p.Legacy.(ExtensionConfig); ok {
+		return c.Kind == "" || c.Kind == "voice"
+	}
+	m := p.Full
+	if m == nil {
+		m = p.Manifest
+	}
+	return len(m.Items("voice")) > 0 || m.Kind() == "voice"
+}
+
+func (ps *extensions) standbyStops(p *extension.Extension) bool {
+	return ps != nil && ps.h != nil && ps.h.isMember() && isStandbyStoppedVoice(p)
+}
+
+func (ps *extensions) reconcileStandbyVoice(ctx context.Context, id string) {
+	unlock := ps.lockRuntime(id)
+	defer unlock()
+	p := ps.reg.SnapshotExact(id)
+	if !isStandbyStoppedVoice(p) || !p.Record.Enabled || p.Problem != "" {
+		return
+	}
+	hp := ps.runtimeAt(id)
+	if ps.standbyStops(p) {
+		if hp == nil || hp.proc == nil {
+			return
+		}
+		ps.logf("plugin %s: stopped for the hub's standby role in its group", id)
+		ps.applyRuntimeLocked(ctx, id, nil)
+		return
+	}
+	if hp == nil || hp.proc != nil || hp.status != host.StateStopped {
+		return
+	}
+	ps.logf("plugin %s: started for the hub's active role in its group", id)
+	ps.applyRuntimeLocked(ctx, id, nil)
+}
+
+// roleChanged reconciles plugins whose runtime depends on this hub's role in its group:
+//   - plugins with connectors or APIs restart so initialize receives the new extension.HubInfo.Role;
+//   - local voice extensions stop while this hub is a member in standby and start again when it returns from standby.
 func (ps *extensions) roleChanged(ctx context.Context) {
 	if ps == nil {
 		return
 	}
 	runCtx := ps.runtimeContext(ctx)
 	for _, p := range ps.reg.List() {
-		if !p.Record.Enabled || p.Problem != "" || len(p.Manifest.Connectors()) == 0 && len(p.Manifest.APIs()) == 0 {
+		if !p.Record.Enabled || p.Problem != "" {
+			continue
+		}
+		if isStandbyStoppedVoice(p) {
+			ps.reconcileStandbyVoice(runCtx, p.Record.ID)
+			continue
+		}
+		if len(p.Manifest.Connectors()) == 0 && len(p.Manifest.APIs()) == 0 {
 			continue
 		}
 		if hp := ps.get(p.Record.ID); hp != nil && hp.proc != nil {

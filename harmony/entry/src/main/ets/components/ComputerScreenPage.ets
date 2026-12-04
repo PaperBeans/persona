@@ -802,6 +802,7 @@ export struct ComputerScreenPage {
           .fontWeight(FontWeight.Medium)
           .fontColor(Colors.ink)
           .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(this.fromSession?.title || tr('screen_handback_hint'))
           .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('label'))

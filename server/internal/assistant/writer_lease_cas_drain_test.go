@@ -1,0 +1,821 @@
+package assistant
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+// blockingSendHub wraps Hub to pause specific assistant.send RPCs on channels (no fixed sleeps).
+type blockingSendHub struct {
+	Hub
+	mu     sync.Mutex
+	onSend func(ctx context.Context, sessionID string)
+}
+
+func (b *blockingSendHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+	if p.Method == DeviceAssistantSend {
+		var args map[string]any
+		_ = json.Unmarshal(p.Params, &args)
+		sid, _ := args["session_id"].(string)
+		b.mu.Lock()
+		fn := b.onSend
+		b.mu.Unlock()
+		if fn != nil {
+			fn(ctx, sid)
+		}
+	}
+	return b.Hub.DeviceCall(ctx, p)
+}
+
+type testWriterLeaseState struct {
+	epoch     int64
+	holder    string
+	token     string
+	expiresAt time.Time
+	released  bool
+}
+
+// casTestStore wraps memStore with row-level setting revision tracking and single-writer epoch lease
+// semantics matching *db.DB so concurrent writers and stale-epoch fencing can be verified deterministically.
+type casTestStore struct {
+	memStore
+	revs  map[string]int64
+	lease *testWriterLeaseState
+	now   func() time.Time
+}
+
+func newCASTestStore() *casTestStore {
+	return &casTestStore{revs: map[string]int64{}, now: time.Now}
+}
+
+func (s *casTestStore) currentTime() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+func (s *casTestStore) bumpLocked(key string) int64 {
+	if s.revs == nil {
+		s.revs = map[string]int64{}
+	}
+	s.revs[key]++
+	return s.revs[key]
+}
+
+func (s *casTestStore) checkLeaseLocked(l *db.ManagerWriterLease) error {
+	if l == nil {
+		return nil
+	}
+	if s.lease == nil || s.lease.released || !s.lease.expiresAt.After(s.currentTime()) ||
+		s.lease.holder != l.Holder || s.lease.token != l.Token || s.lease.epoch != l.Epoch {
+		return db.ErrWriterLeaseLost
+	}
+	return nil
+}
+
+func (s *casTestStore) client() *casTestClient {
+	return &casTestClient{casTestStore: s}
+}
+
+// casTestClient gives each simulated manager process its own bound writer lease over the shared casTestStore.
+type casTestClient struct {
+	*casTestStore
+	leaseMu sync.Mutex
+	bound   *db.ManagerWriterLease
+}
+
+func (c *casTestClient) SetWriterLease(l *db.ManagerWriterLease) {
+	c.leaseMu.Lock()
+	defer c.leaseMu.Unlock()
+	if l == nil {
+		c.bound = nil
+		return
+	}
+	cp := *l
+	c.bound = &cp
+}
+
+func (c *casTestClient) boundLease() *db.ManagerWriterLease {
+	c.leaseMu.Lock()
+	defer c.leaseMu.Unlock()
+	if c.bound == nil {
+		return nil
+	}
+	cp := *c.bound
+	return &cp
+}
+
+func (c *casTestClient) AcquireManagerWriterLease(_ context.Context, holder string, ttl time.Duration) (*db.ManagerWriterLease, error) {
+	return c.acquireLease(holder, ttl, false)
+}
+
+func (c *casTestClient) TakeoverManagerWriterLease(_ context.Context, holder string, ttl time.Duration) (*db.ManagerWriterLease, error) {
+	return c.acquireLease(holder, ttl, true)
+}
+
+func (c *casTestClient) acquireLease(holder string, ttl time.Duration, force bool) (*db.ManagerWriterLease, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.currentTime()
+	if !force && c.lease != nil && !c.lease.released && c.lease.expiresAt.After(now) && c.lease.holder != holder {
+		return nil, nil
+	}
+	var nextEpoch int64 = 1
+	if c.lease != nil {
+		nextEpoch = c.lease.epoch + 1
+	}
+	tok := randomHex(16)
+	exp := now.Add(ttl)
+	c.lease = &testWriterLeaseState{epoch: nextEpoch, holder: holder, token: tok, expiresAt: exp}
+	return &db.ManagerWriterLease{Holder: holder, Token: tok, Epoch: nextEpoch, ExpiresAt: exp}, nil
+}
+
+func (c *casTestClient) RenewManagerWriterLease(_ context.Context, l *db.ManagerWriterLease, ttl time.Duration) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.checkLeaseLocked(l); err != nil {
+		return err
+	}
+	exp := c.currentTime().Add(ttl)
+	c.lease.expiresAt = exp
+	l.ExpiresAt = exp
+	return nil
+}
+
+func (c *casTestClient) ReleaseManagerWriterLease(_ context.Context, l *db.ManagerWriterLease) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if l != nil && c.lease != nil && c.lease.holder == l.Holder && c.lease.token == l.Token && c.lease.epoch == l.Epoch {
+		c.lease.released = true
+	}
+	return nil
+}
+
+func (c *casTestClient) PutSetting(_ context.Context, key string, v any) error {
+	return c.putSettingWithLease(c.boundLease(), key, v)
+}
+
+func (c *casTestClient) PutSettings(ctx context.Context, values map[string]any) error {
+	return c.putSettingsWithLease(ctx, c.boundLease(), values)
+}
+
+func (c *casTestClient) CompareSettingRevision(_ context.Context, key string, expectedRev int64, v any) (int64, bool, error) {
+	return c.compareSettingRevisionWithLease(c.boundLease(), key, expectedRev, v)
+}
+
+func (c *casTestClient) CompareSettingsRevisions(ctx context.Context, expected map[string]int64, values map[string]any) (map[string]int64, bool, error) {
+	return c.compareSettingsRevisionsWithLease(ctx, c.boundLease(), expected, values)
+}
+
+func (s *casTestStore) PutSetting(_ context.Context, key string, v any) error {
+	return s.putSettingWithLease(nil, key, v)
+}
+
+func (s *casTestStore) putSettingWithLease(l *db.ManagerWriterLease, key string, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkLeaseLocked(l); err != nil {
+		return err
+	}
+	if s.failPut != nil {
+		return s.failPut
+	}
+	if s.vals == nil {
+		s.vals = map[string][]byte{}
+	}
+	s.vals[key] = b
+	s.bumpLocked(key)
+	s.puts++
+	return nil
+}
+
+func (s *casTestStore) PutSettings(ctx context.Context, values map[string]any) error {
+	return s.putSettingsWithLease(ctx, nil, values)
+}
+
+func (s *casTestStore) putSettingsWithLease(ctx context.Context, l *db.ManagerWriterLease, values map[string]any) error {
+	encoded := make(map[string][]byte, len(values))
+	for k, v := range values {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
+		encoded[k] = b
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := s.checkLeaseLocked(l); err != nil {
+		return err
+	}
+	if s.failPut != nil {
+		return s.failPut
+	}
+	if s.vals == nil {
+		s.vals = map[string][]byte{}
+	}
+	for k, b := range encoded {
+		s.vals[k] = b
+		s.bumpLocked(k)
+	}
+	s.puts += len(encoded)
+	return nil
+}
+
+func (s *casTestStore) SettingWithRevision(_ context.Context, key string, out any) (int64, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failSetting != nil {
+		return 0, false, s.failSetting
+	}
+	if err := s.failKeys[key]; err != nil {
+		return 0, false, err
+	}
+	raw, ok := s.vals[key]
+	if !ok {
+		return 0, false, nil
+	}
+	return s.revs[key], true, json.Unmarshal(raw, out)
+}
+
+func (s *casTestStore) CompareSettingRevision(_ context.Context, key string, expectedRev int64, v any) (int64, bool, error) {
+	return s.compareSettingRevisionWithLease(nil, key, expectedRev, v)
+}
+
+func (s *casTestStore) compareSettingRevisionWithLease(l *db.ManagerWriterLease, key string, expectedRev int64, v any) (int64, bool, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return 0, false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkLeaseLocked(l); err != nil {
+		return 0, false, err
+	}
+	if s.failPut != nil {
+		return 0, false, s.failPut
+	}
+	if s.vals == nil {
+		s.vals = map[string][]byte{}
+	}
+	if s.revs[key] != expectedRev {
+		return 0, false, nil
+	}
+	s.vals[key] = b
+	newRev := s.bumpLocked(key)
+	s.puts++
+	return newRev, true, nil
+}
+
+func (s *casTestStore) CompareSettingsRevisions(ctx context.Context, expected map[string]int64, values map[string]any) (map[string]int64, bool, error) {
+	return s.compareSettingsRevisionsWithLease(ctx, nil, expected, values)
+}
+
+func (s *casTestStore) compareSettingsRevisionsWithLease(ctx context.Context, l *db.ManagerWriterLease, expected map[string]int64, values map[string]any) (map[string]int64, bool, error) {
+	encoded := make(map[string][]byte, len(values))
+	for k, v := range values {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return nil, false, err
+		}
+		encoded[k] = b
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	if err := s.checkLeaseLocked(l); err != nil {
+		return nil, false, err
+	}
+	if s.failPut != nil {
+		return nil, false, s.failPut
+	}
+	for k, want := range expected {
+		if want >= 0 && s.revs[k] != want {
+			return nil, false, nil
+		}
+	}
+	if s.vals == nil {
+		s.vals = map[string][]byte{}
+	}
+	out := make(map[string]int64, len(encoded))
+	for k, b := range encoded {
+		s.vals[k] = b
+		out[k] = s.bumpLocked(k)
+	}
+	s.puts += len(encoded)
+	return out, true, nil
+}
+
+func TestConcurrentScheduleWritersPreserveIndependentTaskEdits(t *testing.T) {
+	st := newCASTestStore()
+	seed := []Task{
+		{ID: "task-a", Title: "Alpha v1", Prompt: "Prompt A", Repeat: repeatDaily, Time: "09:00", Weekdays: []int{1, 2, 3, 4, 5}, Enabled: true},
+		{ID: "task-b", Title: "Beta v1", Prompt: "Prompt B", Repeat: repeatDaily, Time: "18:00", Weekdays: []int{1, 2, 3, 4, 5}, Enabled: true},
+	}
+	if err := st.PutSetting(t.Context(), tasksKey, seed); err != nil {
+		t.Fatal(err)
+	}
+
+	s1 := newServiceOn(t, readyHub(), st)
+	s2 := newServiceOn(t, readyHub(), st)
+	s1.loadSchedule(t.Context())
+	s2.loadSchedule(t.Context())
+
+	w1 := scheduleRequest(s1, http.MethodPut, "tasks/task-a", `{"title":"Alpha v2","prompt":"Prompt A2","repeat":"daily","time":"09:30","weekdays":[1,2,3,4,5],"enabled":true}`)
+	if w1.Code != http.StatusOK {
+		t.Fatalf("writer 1 edit task-a failed: %d %s", w1.Code, w1.Body.String())
+	}
+
+	w2 := scheduleRequest(s2, http.MethodPut, "tasks/task-b", `{"title":"Beta v2","prompt":"Prompt B2","repeat":"daily","time":"19:00","weekdays":[1,2,3,4,5],"enabled":true}`)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("writer 2 edit task-b failed: %d %s", w2.Code, w2.Body.String())
+	}
+
+	var stored []Task
+	if ok, err := st.Setting(t.Context(), tasksKey, &stored); err != nil || !ok {
+		t.Fatalf("read stored tasks: ok=%v err=%v", ok, err)
+	}
+	idxA := slices.IndexFunc(stored, func(x Task) bool { return x.ID == "task-a" })
+	idxB := slices.IndexFunc(stored, func(x Task) bool { return x.ID == "task-b" })
+	if idxA < 0 || idxB < 0 {
+		t.Fatalf("missing tasks in stored state: %+v", stored)
+	}
+	if stored[idxA].Title != "Alpha v2" || stored[idxA].Time != "09:30" {
+		t.Fatalf("writer 1 edit to task-a was clobbered: got title=%q time=%q", stored[idxA].Title, stored[idxA].Time)
+	}
+	if stored[idxB].Title != "Beta v2" || stored[idxB].Time != "19:00" {
+		t.Fatalf("writer 2 edit to task-b was lost: got title=%q time=%q", stored[idxB].Title, stored[idxB].Time)
+	}
+}
+
+func TestConcurrentScheduleRunRecordersPreserveBothRuns(t *testing.T) {
+	st := newCASTestStore()
+	seed := []Task{
+		{ID: "task-a", Title: "Alpha", Prompt: "A", Repeat: repeatDaily, Time: "09:00", Enabled: true},
+		{ID: "task-b", Title: "Beta", Prompt: "B", Repeat: repeatDaily, Time: "10:00", Enabled: true},
+	}
+	if err := st.PutSetting(t.Context(), tasksKey, seed); err != nil {
+		t.Fatal(err)
+	}
+
+	s1 := newServiceOn(t, readyHub(), st)
+	s2 := newServiceOn(t, readyHub(), st)
+	s1.loadSchedule(t.Context())
+	s2.loadSchedule(t.Context())
+
+	now := time.Now().UTC()
+	s1.recordRun(ScheduleRun{ID: "run-a", Kind: "routine", RefID: "task-a", Title: "Alpha", At: now, Status: runOK})
+	s2.recordRun(ScheduleRun{ID: "run-b", Kind: "routine", RefID: "task-b", Title: "Beta", At: now.Add(time.Second), Status: runOK})
+
+	var stored []ScheduleRun
+	if ok, err := st.Setting(t.Context(), runsKey, &stored); err != nil || !ok {
+		t.Fatalf("read stored runs: ok=%v err=%v", ok, err)
+	}
+	hasA := slices.ContainsFunc(stored, func(r ScheduleRun) bool { return r.ID == "run-a" })
+	hasB := slices.ContainsFunc(stored, func(r ScheduleRun) bool { return r.ID == "run-b" })
+	if !hasA || !hasB {
+		t.Fatalf("expected both run-a and run-b to survive concurrent writes, got %+v", stored)
+	}
+}
+
+func TestConcurrentScheduleSameTaskFieldMergeAndFallbackReceiptIdempotency(t *testing.T) {
+	st := newCASTestStore()
+	seed := []Task{
+		{ID: "task-a", Title: "Alpha v1", Prompt: "Prompt A", Repeat: repeatDaily, Time: "09:00", Weekdays: []int{1, 2, 3, 4, 5}, Enabled: true},
+	}
+	if err := st.PutSetting(t.Context(), tasksKey, seed); err != nil {
+		t.Fatal(err)
+	}
+
+	s1 := newServiceOn(t, readyHub(), st)
+	s2 := newServiceOn(t, readyHub(), st)
+	s1.loadSchedule(t.Context())
+	s2.loadSchedule(t.Context())
+
+	// Writer 1 updates Title/Time while Writer 2 (on stale snapshot) records a run outcome for the same task.
+	w1 := scheduleRequest(s1, http.MethodPut, "tasks/task-a", `{"title":"Alpha v2","prompt":"Prompt A","repeat":"daily","time":"10:15","weekdays":[1,2,3,4,5],"enabled":true}`)
+	if w1.Code != http.StatusOK {
+		t.Fatalf("writer 1 edit failed: %d %s", w1.Code, w1.Body.String())
+	}
+	now := time.Now().UTC()
+	s2.recordRun(ScheduleRun{ID: "run-same", Kind: "routine", RefID: "task-a", Title: "Alpha v1", At: now, Status: runOK, SessionID: "sess-1", of: now})
+
+	var stored []Task
+	if ok, err := st.Setting(t.Context(), tasksKey, &stored); err != nil || !ok || len(stored) != 1 {
+		t.Fatalf("read stored tasks: ok=%v err=%v tasks=%+v", ok, err, stored)
+	}
+	if stored[0].Title != "Alpha v2" || stored[0].Time != "10:15" {
+		t.Fatalf("title/time edit lost during same-task run outcome replay: %+v", stored[0])
+	}
+	if stored[0].LastStatus != runOK || stored[0].LastSessionID != "sess-1" {
+		t.Fatalf("run outcome lost during same-task replay: %+v", stored[0])
+	}
+
+	// Fallback receipt claim must remain idempotent across stale concurrent managers.
+	p1 := briefSchedulePort{s: s1}
+	p2 := briefSchedulePort{s: s2}
+	if !p1.ClaimFallbackReceipt(t.Context(), "morning:2026-12-04") {
+		t.Fatal("first fallback receipt claim should succeed")
+	}
+	if p2.ClaimFallbackReceipt(t.Context(), "morning:2026-12-04") {
+		t.Fatal("second concurrent fallback receipt claim on stale snapshot should be rejected after CAS conflict re-read")
+	}
+}
+
+func TestConcurrentRelayWritersPreserveIndependentQueues(t *testing.T) {
+	st := newCASTestStore()
+	s1 := newServiceOn(t, readyHub(), st)
+	s2 := newServiceOn(t, readyHub(), st)
+
+	s1.relays.mu.Lock()
+	if !s1.relayLocked(t.Context()) {
+		s1.relays.mu.Unlock()
+		t.Fatal("s1 failed to load relay")
+	}
+	s1.relays.mu.Unlock()
+	s2.relays.mu.Lock()
+	if !s2.relayLocked(t.Context()) {
+		s2.relays.mu.Unlock()
+		t.Fatal("s2 failed to load relay")
+	}
+	s2.relays.mu.Unlock()
+
+	now := time.Now().UTC()
+	if _, err := s1.queueRelayDurable("conv-1", relayMsg{From: "src-1", Tool: "conversation_send", Text: "msg-1", At: now}); err != nil {
+		t.Fatalf("s1 queueRelayDurable: %v", err)
+	}
+	if _, err := s2.queueRelayDurable("conv-2", relayMsg{From: "src-2", Tool: "conversation_send", Text: "msg-2", At: now}); err != nil {
+		t.Fatalf("s2 queueRelayDurable: %v", err)
+	}
+
+	var stored relayState
+	if ok, err := st.Setting(t.Context(), relayKey, &stored); err != nil || !ok {
+		t.Fatalf("read stored relay: ok=%v err=%v", ok, err)
+	}
+	if len(stored.Queue["conv-1"]) != 1 || stored.Queue["conv-1"][0].Text != "msg-1" {
+		t.Fatalf("writer 1 relay queue for conv-1 was clobbered: %+v", stored.Queue)
+	}
+	if len(stored.Queue["conv-2"]) != 1 || stored.Queue["conv-2"][0].Text != "msg-2" {
+		t.Fatalf("writer 2 relay queue for conv-2 was lost: %+v", stored.Queue)
+	}
+}
+
+func TestConcurrentRelayWritersSameConversationPreserveBothMessages(t *testing.T) {
+	st := newCASTestStore()
+	s1 := newServiceOn(t, readyHub(), st)
+	s2 := newServiceOn(t, readyHub(), st)
+
+	s1.relays.mu.Lock()
+	if !s1.relayLocked(t.Context()) {
+		s1.relays.mu.Unlock()
+		t.Fatal("s1 failed to load relay")
+	}
+	s1.relays.mu.Unlock()
+	s2.relays.mu.Lock()
+	if !s2.relayLocked(t.Context()) {
+		s2.relays.mu.Unlock()
+		t.Fatal("s2 failed to load relay")
+	}
+	s2.relays.mu.Unlock()
+
+	now := time.Now().UTC()
+	if _, err := s1.queueRelayDurable("conv-shared", relayMsg{OnceID: "once-1", From: "src-1", Tool: "conversation_send", Text: "first", At: now}); err != nil {
+		t.Fatalf("s1 queueRelayDurable: %v", err)
+	}
+	if _, err := s2.queueRelayDurable("conv-shared", relayMsg{OnceID: "once-2", From: "src-2", Tool: "conversation_send", Text: "second", At: now.Add(time.Second)}); err != nil {
+		t.Fatalf("s2 queueRelayDurable: %v", err)
+	}
+
+	var stored relayState
+	if ok, err := st.Setting(t.Context(), relayKey, &stored); err != nil || !ok {
+		t.Fatalf("read stored relay: ok=%v err=%v", ok, err)
+	}
+	q := stored.Queue["conv-shared"]
+	if len(q) != 2 {
+		t.Fatalf("expected both messages queued to conv-shared, got %+v", q)
+	}
+	hasFirst := slices.ContainsFunc(q, func(m relayMsg) bool { return m.OnceID == "once-1" && m.Text == "first" })
+	hasSecond := slices.ContainsFunc(q, func(m relayMsg) bool { return m.OnceID == "once-2" && m.Text == "second" })
+	if !hasFirst || !hasSecond {
+		t.Fatalf("missing message after same-conversation relay CAS replay: %+v", q)
+	}
+}
+
+func TestWriterLeaseTakeoverFencesStaleManagerAndCancelsRun(t *testing.T) {
+	base := newCASTestStore()
+	c1 := base.client()
+	c2 := base.client()
+
+	seed := []Task{{ID: "task-a", Title: "Initial", Prompt: "P", Repeat: repeatDaily, Time: "09:00", Weekdays: []int{1, 2, 3, 4, 5}, Enabled: true}}
+	if err := base.PutSetting(t.Context(), tasksKey, seed); err != nil {
+		t.Fatal(err)
+	}
+
+	// Manager 1 acquires epoch 1.
+	l1, err := acquireManagerWriterLease(t.Context(), c1, "mgr-1", 5*time.Second, 20*time.Millisecond, nil)
+	if err != nil || l1 == nil || l1.Epoch != 1 {
+		t.Fatalf("manager 1 acquire: lease=%+v err=%v", l1, err)
+	}
+
+	// While manager 1's lease is live, non-preemptive acquire from manager 2 returns (nil, nil).
+	if got, err := c2.AcquireManagerWriterLease(t.Context(), "mgr-2", 5*time.Second); err != nil || got != nil {
+		t.Fatalf("expected manager 2 acquire to be blocked by live lease, got lease=%+v err=%v", got, err)
+	}
+
+	s1 := newServiceOn(t, readyHub(), c1)
+	s2 := newServiceOn(t, readyHub(), c2)
+	s1.loadSchedule(t.Context())
+	s1.relays.mu.Lock()
+	_ = s1.relayLocked(t.Context())
+	s1.relays.mu.Unlock()
+
+	leaseLostCh := make(chan struct{})
+	var lostOnce sync.Once
+	s1.setWriterLeaseLostHandler(func() { lostOnce.Do(func() { close(leaseLostCh) }) })
+
+	// Start manager 1 renewal loop (50ms interval with short TTL for fast verification).
+	renewCtx, cancelRenew := context.WithCancel(t.Context())
+	t.Cleanup(cancelRenew)
+	renewLostCh := make(chan struct{})
+	var renewLostOnce sync.Once
+	stopRenew := startWriterLeaseRenewal(renewCtx, c1, l1, 150*time.Millisecond, func() {
+		renewLostOnce.Do(func() { close(renewLostCh) })
+	}, nil)
+	t.Cleanup(stopRenew)
+
+	// Manager 2 takes over with epoch 2.
+	l2, err := c2.TakeoverManagerWriterLease(t.Context(), "mgr-2", 5*time.Second)
+	if err != nil || l2 == nil || l2.Epoch != 2 {
+		t.Fatalf("manager 2 takeover: lease=%+v err=%v", l2, err)
+	}
+	c2.SetWriterLease(l2)
+	s2.loadSchedule(t.Context())
+
+	// Manager 2 writes a valid update under epoch 2.
+	w2 := scheduleRequest(s2, http.MethodPut, "tasks/task-a", `{"title":"Manager 2","prompt":"P2","repeat":"daily","time":"11:00","weekdays":[1,2,3,4,5],"enabled":true}`)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("manager 2 write failed: %d %s", w2.Code, w2.Body.String())
+	}
+
+	// Stale Manager 1 attempts to write assistant.tasks and assistant.relay: both must be rejected by epoch fence.
+	w1 := scheduleRequest(s1, http.MethodPut, "tasks/task-a", `{"title":"Stale Manager 1","prompt":"Stale","repeat":"daily","time":"08:00","weekdays":[1,2,3,4,5],"enabled":true}`)
+	if w1.Code == http.StatusOK {
+		t.Fatalf("expected stale manager 1 task write to be rejected, got 200")
+	}
+	if _, err := s1.queueRelayDurable("conv-stale", relayMsg{From: "src", Tool: "conversation_send", Text: "stale", At: time.Now().UTC()}); !errors.Is(err, db.ErrWriterLeaseLost) {
+		t.Fatalf("expected stale manager 1 relay write to fail with ErrWriterLeaseLost, got %v", err)
+	}
+
+	// Both the write-time lease-loss callback and the renewal loop must observe loss.
+	select {
+	case <-leaseLostCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stale manager write did not trigger writer lease lost handler")
+	}
+	select {
+	case <-renewLostCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stale manager renewal loop did not detect superseded epoch")
+	}
+
+	// Manager 2's committed state remains completely intact.
+	var storedTasks []Task
+	if ok, err := base.Setting(t.Context(), tasksKey, &storedTasks); err != nil || !ok || len(storedTasks) != 1 || storedTasks[0].Title != "Manager 2" {
+		t.Fatalf("manager 2 task state was corrupted by stale manager 1: %+v", storedTasks)
+	}
+	var storedRelay relayState
+	if _, err := base.Setting(t.Context(), relayKey, &storedRelay); err != nil {
+		t.Fatal(err)
+	}
+	if len(storedRelay.Queue["conv-stale"]) != 0 {
+		t.Fatalf("stale manager 1 relay write leaked into store: %+v", storedRelay.Queue)
+	}
+
+	// Graceful release by manager 2 lets a waiting manager 3 acquire epoch 3 immediately (strictly monotonic).
+	c3 := base.client()
+	acquired3 := make(chan *db.ManagerWriterLease, 1)
+	go func() {
+		l, err := acquireManagerWriterLease(t.Context(), c3, "mgr-3", 5*time.Second, 20*time.Millisecond, nil)
+		if err != nil {
+			t.Errorf("manager 3 acquire: %v", err)
+			return
+		}
+		acquired3 <- l
+	}()
+	releaseManagerWriterLease(c2, l2, nil)
+	select {
+	case l3 := <-acquired3:
+		if l3 == nil || l3.Epoch != 3 {
+			t.Fatalf("expected manager 3 epoch 3 after manager 2 release, got %+v", l3)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("waiting manager 3 did not acquire lease after manager 2 released it")
+	}
+}
+
+func TestShutdownDrainsInflightScheduledAndRelayWork(t *testing.T) {
+	st := newCASTestStore()
+	baseHub := readyHub()
+	baseHub.setSessions("server",
+		proto.Session{SessionID: "conv-sched", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
+		proto.Session{SessionID: "conv-relay", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
+	)
+	baseHub.known["conv-sched"] = true
+	baseHub.known["conv-relay"] = true
+
+	schedEntered, releaseSched := make(chan struct{}), make(chan struct{})
+	relayEntered, releaseRelay := make(chan struct{}), make(chan struct{})
+	var schedOnce, relayOnce sync.Once
+	var releaseSchedOnce, releaseRelayOnce sync.Once
+	t.Cleanup(func() {
+		releaseSchedOnce.Do(func() { close(releaseSched) })
+		releaseRelayOnce.Do(func() { close(releaseRelay) })
+	})
+
+	hub := &blockingSendHub{
+		Hub: baseHub,
+		onSend: func(_ context.Context, sid string) {
+			switch sid {
+			case "conv-sched":
+				schedOnce.Do(func() { close(schedEntered) })
+				<-releaseSched
+			case "conv-relay":
+				relayOnce.Do(func() { close(relayEntered) })
+				<-releaseRelay
+			}
+		},
+	}
+
+	past := time.Now().Add(-time.Minute).UTC()
+	if err := st.PutSetting(t.Context(), tasksKey, []Task{{
+		ID: "due-1", Title: "Due task", Prompt: "Check status", Repeat: repeatOnce, At: past, Enabled: true,
+		MachineID: "server", SessionID: "conv-sched",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	s := newServiceOnOpts(t, baseHub, st, Options{Hub: hub})
+	if _, err := s.queueRelayDurable("conv-relay", relayMsg{
+		From: "sender", FromTitle: "Sender", Tool: "conversation_send", Text: "relay hello", At: past,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	runCtx, cancelRun := context.WithCancel(t.Context())
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		s.Run(runCtx)
+	}()
+
+	s.drainRelays("server", []proto.Session{{SessionID: "conv-relay", MachineID: "server", Assistant: true, Status: proto.StatusIdle}})
+
+	select {
+	case <-schedEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("scheduled task did not enter assistant.send")
+	}
+	select {
+	case <-relayEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("relay drain did not enter assistant.send")
+	}
+
+	// Simulate SIGTERM by cancelling runCtx.
+	cancelRun()
+
+	// Service.Run must wait for both in-flight workers instead of returning immediately.
+	timer := time.NewTimer(150 * time.Millisecond)
+	select {
+	case <-runDone:
+		timer.Stop()
+		t.Fatal("Service.Run returned immediately on cancellation while scheduled task and relay handler were still in flight")
+	case <-timer.C:
+	}
+
+	releaseSchedOnce.Do(func() { close(releaseSched) })
+	releaseRelayOnce.Do(func() { close(releaseRelay) })
+
+	select {
+	case <-runDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Service.Run did not finish after in-flight scheduled task and relay handler completed")
+	}
+
+	var storedRuns []ScheduleRun
+	if ok, err := st.Setting(t.Context(), runsKey, &storedRuns); err != nil || !ok || len(storedRuns) == 0 {
+		t.Fatalf("expected scheduled run outcome persisted before shutdown returned: ok=%v err=%v runs=%+v", ok, err, storedRuns)
+	}
+	var storedRelay relayState
+	if ok, err := st.Setting(t.Context(), relayKey, &storedRelay); err != nil || !ok || len(storedRelay.Queue["conv-relay"]) != 0 {
+		t.Fatalf("expected relay queue drained and persisted before shutdown returned: ok=%v err=%v queue=%+v", ok, err, storedRelay.Queue)
+	}
+}
+
+func TestShutdownDrainLogsHonestlyOnTimeout(t *testing.T) {
+	st := newCASTestStore()
+	baseHub := readyHub()
+	baseHub.setSessions("server",
+		proto.Session{SessionID: "conv-sched", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
+		proto.Session{SessionID: "conv-relay", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
+	)
+	baseHub.known["conv-sched"] = true
+	baseHub.known["conv-relay"] = true
+
+	schedEntered, releaseSched := make(chan struct{}), make(chan struct{})
+	relayEntered, releaseRelay := make(chan struct{}), make(chan struct{})
+	var schedOnce, relayOnce sync.Once
+	var releaseSchedOnce, releaseRelayOnce sync.Once
+	t.Cleanup(func() {
+		releaseSchedOnce.Do(func() { close(releaseSched) })
+		releaseRelayOnce.Do(func() { close(releaseRelay) })
+	})
+
+	hub := &blockingSendHub{
+		Hub: baseHub,
+		onSend: func(_ context.Context, sid string) {
+			switch sid {
+			case "conv-sched":
+				schedOnce.Do(func() { close(schedEntered) })
+				<-releaseSched
+			case "conv-relay":
+				relayOnce.Do(func() { close(relayEntered) })
+				<-releaseRelay
+			}
+		},
+	}
+
+	past := time.Now().Add(-time.Minute).UTC()
+	if err := st.PutSetting(t.Context(), tasksKey, []Task{{
+		ID: "stuck-1", Title: "Stuck task", Prompt: "Wait forever", Repeat: repeatOnce, At: past, Enabled: true,
+		MachineID: "server", SessionID: "conv-sched",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	logs := &logBuffer{}
+	s := newServiceOnOpts(t, baseHub, st, Options{Hub: hub, Logf: logs.logf})
+	s.shutdownDrain = 80 * time.Millisecond
+	if _, err := s.queueRelayDurable("conv-relay", relayMsg{
+		From: "sender", FromTitle: "Sender", Tool: "conversation_send", Text: "stuck relay", At: past,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	runCtx, cancelRun := context.WithCancel(t.Context())
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		s.Run(runCtx)
+	}()
+
+	s.drainRelays("server", []proto.Session{{SessionID: "conv-relay", MachineID: "server", Assistant: true, Status: proto.StatusIdle}})
+
+	select {
+	case <-schedEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("scheduled task did not start")
+	}
+	select {
+	case <-relayEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("relay handler did not start")
+	}
+
+	cancelRun()
+
+	select {
+	case <-runDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Service.Run did not respect bounded shutdown drain deadline")
+	}
+
+	got := logs.String()
+	if !strings.Contains(got, "shutdown: timed out") || !strings.Contains(got, "1 scheduled task(s), 1 relay handler(s) still running") {
+		t.Fatalf("expected honest shutdown timeout log with remaining counts, got:\n%s", got)
+	}
+	// Cleanly release blocked goroutines before test ends so -race sees zero leaks.
+	releaseSchedOnce.Do(func() { close(releaseSched) })
+	releaseRelayOnce.Do(func() { close(releaseRelay) })
+	s.sched.inflight.Wait()
+	s.relays.inflight.Wait()
+}

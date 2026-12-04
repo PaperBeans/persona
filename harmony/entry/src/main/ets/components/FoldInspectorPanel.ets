@@ -1,7 +1,9 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import { Motion } from '../design/Motion';
-import { PersonaStatusPill, PersonaStatusTone } from '../design/NormalizedPrimitives';
+import { PersonaStatusPill } from '../design/NormalizedPrimitives';
+import type { PersonaStatusTone } from '../design/NormalizedPrimitives';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
@@ -411,6 +413,7 @@ export struct FoldInspectorPanel {
           .maxFontScale(Tokens.typeMaxScale('label'))
           .fontColor(Colors.secondary)
           .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(value)
           .fontSize(Tokens.typeSize('label', this.isCompactPane))
           .minFontScale(Tokens.typeMinScale('label'))
@@ -676,6 +679,7 @@ export struct FoldInspectorPanel {
             .fontWeight(FontWeight.Medium)
             .fontColor((this.fleetCounts().needsYou + this.fleetCounts().unread + this.fleetCounts().working) > 0 ? Colors.link : Colors.secondary)
             .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
           SymbolGlyph(Symbols.expand)
             .fontSize('11vp')
             .fontColor([(this.fleetCounts().needsYou + this.fleetCounts().unread + this.fleetCounts().working) > 0 ? Colors.link : Colors.secondary])
@@ -719,7 +723,7 @@ export struct FoldInspectorPanel {
           .maxFontScale(Tokens.typeMaxScale('secondary'))
           .fontWeight(FontWeight.Bold)
           .fontColor(Colors.ink)
-          .maxLines(1)
+          .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
         if (this.fleetCounts().total > 0) {
@@ -881,14 +885,14 @@ export struct FoldInspectorPanel {
             .maxFontScale(Tokens.typeMaxScale('secondary'))
             .fontWeight(600)
             .fontColor(Colors.ink)
-            .maxLines(1)
+            .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Text(tr('token_usage_quick_subtitle'))
             .fontSize(Tokens.typeSize('label', this.isCompactPane))
             .minFontScale(Tokens.typeMinScale('label'))
             .maxFontScale(Tokens.typeMaxScale('label'))
             .fontColor(Colors.secondary)
-            .maxLines(1)
+            .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         .layoutWeight(1)
@@ -1015,60 +1019,70 @@ export struct FoldInspectorPanel {
   @Builder codeTabContent() {
     if (this.selectedSession()?.kind === 'session' && this.selectedSession()?.machine) {
       Column({ space: Tokens.spaceSm }) {
-        Row({ space: Tokens.spaceSm }) {
-          this.embeddedToolPill('files', 0, 'fold.workbench.code.files')
-          this.embeddedToolPill('git', 1, 'fold.workbench.code.git')
-          this.embeddedToolPill('terminal', 2, 'fold.workbench.code.terminal')
-          Blank().layoutWeight(1)
-          if (this.canDetachCode) {
+        Flex({
+          wrap: FlexWrap.Wrap,
+          justifyContent: FlexAlign.SpaceBetween,
+          alignItems: ItemAlign.Center,
+          alignContent: FlexAlign.Center,
+          space: { main: LengthMetrics.vp(Tokens.spaceSm), cross: LengthMetrics.vp(Tokens.spaceXs) }
+        }) {
+          Row({ space: Tokens.spaceSm }) {
+            this.embeddedToolPill('files', 0, 'fold.workbench.code.files')
+            this.embeddedToolPill('git', 1, 'fold.workbench.code.git')
+            this.embeddedToolPill('terminal', 2, 'fold.workbench.code.terminal')
+          }
+          Row({ space: Tokens.spaceSm }) {
+            if (this.canDetachCode) {
+              Button({ type: ButtonType.Capsule }) {
+                Row({ space: Tokens.spaceXs }) {
+                  SymbolGlyph($r('sys.symbol.arrow_left_arrow_right'))
+                    .fontSize('11vp')
+                    .fontColor([this.codeDetached ? Colors.onAction : Colors.link])
+                  Text(tr(this.codeDetached ? 'workstation_dock_code' : 'workstation_detach_code'))
+                    .fontSize(Tokens.typeSize('label', this.isCompactPane))
+                    .minFontScale(Tokens.typeMinScale('label'))
+                    .maxFontScale(Tokens.typeMaxScale('label'))
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.codeDetached ? Colors.onAction : Colors.link)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+              }
+              .constraintSize({ minHeight: 28 })
+              .padding({ left: 9, right: 9, top: 5, bottom: 5 })
+              .responseRegion({ x: 0, y: -8, width: '100%', height: Tokens.controlBar })
+              .backgroundColor(this.codeDetached ? Colors.action : Colors.needsWash)
+              .accessibilityText(tr(this.codeDetached ? 'workstation_dock_code' : 'workstation_detach_code'))
+              .bindTips(tr(this.codeDetached ? 'workstation_dock_code' : 'workstation_detach_code'))
+              .onClick(() => {
+                Haptics.selection();
+                this.onToggleCodeDetach();
+              })
+              .id('fold.workbench.code.detach')
+            }
             Button({ type: ButtonType.Capsule }) {
               Row({ space: Tokens.spaceXs }) {
-                SymbolGlyph($r('sys.symbol.arrow_left_arrow_right'))
-                  .fontSize('11vp')
-                  .fontColor([this.codeDetached ? Colors.onAction : Colors.link])
-                Text(tr(this.codeDetached ? 'workstation_dock_code' : 'workstation_detach_code'))
+                Text(tr('fold_workbench_expand_tools'))
                   .fontSize(Tokens.typeSize('label', this.isCompactPane))
                   .minFontScale(Tokens.typeMinScale('label'))
                   .maxFontScale(Tokens.typeMaxScale('label'))
                   .fontWeight(FontWeight.Medium)
-                  .fontColor(this.codeDetached ? Colors.onAction : Colors.link)
+                  .fontColor(Colors.link)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
+                SymbolGlyph(Symbols.expand).fontSize('10vp').fontColor([Colors.link])
               }
             }
             .constraintSize({ minHeight: 28 })
             .padding({ left: 9, right: 9, top: 5, bottom: 5 })
             .responseRegion({ x: 0, y: -8, width: '100%', height: Tokens.controlBar })
-            .backgroundColor(this.codeDetached ? Colors.action : Colors.needsWash)
-            .accessibilityText(tr(this.codeDetached ? 'workstation_dock_code' : 'workstation_detach_code'))
-            .bindTips(tr(this.codeDetached ? 'workstation_dock_code' : 'workstation_detach_code'))
+            .backgroundColor(Colors.control)
             .onClick(() => {
-              Haptics.selection();
-              this.onToggleCodeDetach();
+              Haptics.tap();
+              this.onOpenToolsTab(this.embeddedToolsTab);
             })
-            .id('fold.workbench.code.detach')
+            .id('fold.workbench.expand')
           }
-          Button({ type: ButtonType.Capsule }) {
-            Row({ space: Tokens.spaceXs }) {
-              Text(tr('fold_workbench_expand_tools'))
-                .fontSize(Tokens.typeSize('label', this.isCompactPane))
-                .minFontScale(Tokens.typeMinScale('label'))
-                .maxFontScale(Tokens.typeMaxScale('label'))
-                .fontWeight(FontWeight.Medium)
-                .fontColor(Colors.link)
-                .maxLines(1)
-              SymbolGlyph(Symbols.expand).fontSize('10vp').fontColor([Colors.link])
-            }
-          }
-          .constraintSize({ minHeight: 28 })
-          .padding({ left: 9, right: 9, top: 5, bottom: 5 })
-          .responseRegion({ x: 0, y: -8, width: '100%', height: Tokens.controlBar })
-          .backgroundColor(Colors.control)
-          .onClick(() => {
-            Haptics.tap();
-            this.onOpenToolsTab(this.embeddedToolsTab);
-          })
-          .id('fold.workbench.expand')
         }.width('100%').padding({ left: Tokens.spaceM, right: Tokens.spaceM })
 
         if (this.canDetachCode && this.codeDetached) {
@@ -1189,6 +1203,7 @@ export struct FoldInspectorPanel {
           .fontColor(Colors.secondary)
           .layoutWeight(1)
           .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(String(Math.round(Math.max(0, Math.min(100, w.percent)))) + '%')
           .fontSize(Tokens.typeSize('label', this.isCompactPane))
           .minFontScale(Tokens.typeMinScale('label'))
@@ -1220,7 +1235,8 @@ export struct FoldInspectorPanel {
               .maxFontScale(Tokens.typeMaxScale('secondary'))
               .fontWeight(FontWeight.Bold)
               .fontColor(Colors.ink)
-              .maxLines(1)
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
             if (this.telemetryLoading && this.machineRows().length > 0) {
               WorkingArcSpinner({ diameter: 14, tint: Colors.link, surface: Color.Transparent, showCoreDot: false })
@@ -1302,6 +1318,7 @@ export struct FoldInspectorPanel {
                         .fontWeight(FontWeight.Medium)
                         .fontColor(Colors.secondary)
                         .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
                       if (this.machineCpuPercent(machine) >= 0) {
                         this.machineTelemetryGauge(
                           'CPU',

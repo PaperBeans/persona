@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import type {
   OnboardingReadinessState,
   OnboardingStepAction
@@ -64,7 +65,7 @@ export struct ReadinessHomeCard {
               .maxFontScale(Tokens.typeMaxScale('secondary'))
               .fontWeight(600)
               .fontColor(Colors.ink)
-              .maxLines(1)
+              .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
             Text(onboardingStepDetail(this.state.primaryNextStep!))
               .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
@@ -86,70 +87,81 @@ export struct ReadinessHomeCard {
         .width('100%')
         .alignItems(VerticalAlign.Top)
 
-        Row({ space: Tokens.spaceS }) {
-          if (this.state.primaryNextStep!.action !== null) {
+        Flex({
+          wrap: FlexWrap.Wrap,
+          justifyContent: FlexAlign.SpaceBetween,
+          alignItems: ItemAlign.Center,
+          alignContent: FlexAlign.Center,
+          space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
+        }) {
+          Flex({
+            wrap: FlexWrap.Wrap,
+            alignItems: ItemAlign.Center,
+            alignContent: FlexAlign.Center,
+            space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
+          }) {
+            if (this.state.primaryNextStep!.action !== null) {
+              Button({ type: ButtonType.Capsule }) {
+                Text(tr(this.state.primaryNextStep!.actionLabelKey))
+                  .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('buttonSecondary'))
+                  .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Colors.onAction)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .constraintSize({ minHeight: Tokens.controlBar })
+              .padding({ left: Tokens.spaceL, right: Tokens.spaceL, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+              .backgroundColor(Colors.action)
+              .border({
+                width: PhoneStyle.hasSpecularTopRim() ? 1 : 0,
+                color: PhoneStyle.specularTopRimColor(true),
+                radius: Tokens.radiusCapsule
+              })
+              .scale(ButtonStyles.springScale(this.primaryPressed))
+              .animation(Motion.release(this.env.reduceMotion))
+              .onTouch((event: TouchEvent) => {
+                ButtonStyles.handlePressTouch(event, (pressed: boolean) => { this.primaryPressed = pressed; });
+              })
+              .onClick(() => {
+                Haptics.tap();
+                if (this.state.primaryNextStep?.action !== null && this.state.primaryNextStep?.action !== undefined) {
+                  this.onAction(this.state.primaryNextStep.action);
+                }
+              })
+              .id('welcome.readiness.primary')
+            }
+
             Button({ type: ButtonType.Capsule }) {
-              Text(tr(this.state.primaryNextStep!.actionLabelKey))
+              Text(tr('craft_onboarding_open_checklist'))
                 .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
                 .minFontScale(Tokens.typeMinScale('buttonSecondary'))
                 .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
                 .fontWeight(FontWeight.Medium)
-                .fontColor(Colors.onAction)
+                .fontColor(Colors.ink)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
             .constraintSize({ minHeight: Tokens.controlBar })
-            .padding({ left: Tokens.spaceL, right: Tokens.spaceL, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
-            .backgroundColor(Colors.action)
+            .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+            .backgroundColor(Colors.readinessControl)
             .border({
-              width: PhoneStyle.hasSpecularTopRim() ? 1 : 0,
-              color: PhoneStyle.specularTopRimColor(true),
+              width: PhoneStyle.surfaceEdgeWidth(0.5),
+              color: Colors.readinessEdge,
               radius: Tokens.radiusCapsule
             })
-            .scale(ButtonStyles.springScale(this.primaryPressed))
+            .scale(ButtonStyles.springScale(this.checklistPressed))
             .animation(Motion.release(this.env.reduceMotion))
             .onTouch((event: TouchEvent) => {
-              ButtonStyles.handlePressTouch(event, (pressed: boolean) => { this.primaryPressed = pressed; });
+              ButtonStyles.handlePressTouch(event, (pressed: boolean) => { this.checklistPressed = pressed; });
             })
             .onClick(() => {
               Haptics.tap();
-              if (this.state.primaryNextStep?.action !== null && this.state.primaryNextStep?.action !== undefined) {
-                this.onAction(this.state.primaryNextStep.action);
-              }
+              this.onOpenChecklist();
             })
-            .id('welcome.readiness.primary')
+            .id('welcome.readiness.checklist')
           }
-
-          Button({ type: ButtonType.Capsule }) {
-            Text(tr('craft_onboarding_open_checklist'))
-              .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('buttonSecondary'))
-              .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(Colors.ink)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .constraintSize({ minHeight: Tokens.controlBar })
-          .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
-          .backgroundColor(Colors.readinessControl)
-          .border({
-            width: PhoneStyle.surfaceEdgeWidth(0.5),
-            color: Colors.readinessEdge,
-            radius: Tokens.radiusCapsule
-          })
-          .scale(ButtonStyles.springScale(this.checklistPressed))
-          .animation(Motion.release(this.env.reduceMotion))
-          .onTouch((event: TouchEvent) => {
-            ButtonStyles.handlePressTouch(event, (pressed: boolean) => { this.checklistPressed = pressed; });
-          })
-          .onClick(() => {
-            Haptics.tap();
-            this.onOpenChecklist();
-          })
-          .id('welcome.readiness.checklist')
-
-          Blank().layoutWeight(1)
 
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r('sys.symbol.xmark'))
@@ -169,7 +181,6 @@ export struct ReadinessHomeCard {
           .id('welcome.readiness.dismiss')
         }
         .width('100%')
-        .alignItems(VerticalAlign.Center)
       }
       .width('100%')
       .padding(14)

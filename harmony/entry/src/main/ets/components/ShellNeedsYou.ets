@@ -159,7 +159,7 @@ export struct ShellNeedsYou {
               .maxFontScale(Tokens.typeMaxScale('secondary'))
               .fontWeight(600)
               .fontColor(Colors.ink)
-              .maxLines(1)
+              .maxLines(this.env.fontScale >= 1.75 ? 2 : 1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
             if (item.summary) {
               Text(item.summary)
@@ -300,7 +300,7 @@ export struct ShellNeedsYou {
                   .maxFontScale(Tokens.typeMaxScale('secondary'))
                   .fontColor(Colors.secondary)
                   .layoutWeight(1)
-                  .maxLines(1)
+                  .maxLines(2)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
 
                 SymbolGlyph(Symbols.expand)

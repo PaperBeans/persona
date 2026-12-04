@@ -313,6 +313,7 @@ export struct CronScheduleEditor {
             .fontWeight(this.mode === m ? FontWeight.Bold : FontWeight.Medium)
             .fontColor(this.mode === m ? Colors.ink : Colors.secondary)
             .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         .layoutWeight(1)
         .constraintSize({ minHeight: Tokens.controlBar })
@@ -361,8 +362,13 @@ export struct CronScheduleEditor {
       }
       .width('100%')
 
-      // Hour & Minute 24h steppers
-      Row({ space: Tokens.spaceM }) {
+      // Hour & Minute 24h steppers (wrap into vertical stack at scaled compact slab widths)
+      Flex({
+        wrap: FlexWrap.Wrap,
+        alignItems: ItemAlign.Center,
+        alignContent: FlexAlign.Center,
+        space: { main: LengthMetrics.vp(Tokens.spaceM), cross: LengthMetrics.vp(Tokens.spaceS) }
+      }) {
         Column({ space: Tokens.spaceXs }) {
           Text(tr('cron_hour_label'))
             .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
@@ -378,6 +384,7 @@ export struct CronScheduleEditor {
               .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
               .backgroundColor(Colors.control)
               .fontColor(Colors.ink)
+              .accessibilityText(tr('a11y_decrease_hour'))
               .onClick(() => this.stepHour(-1))
               .id('cron.editor.hour.minus')
             Text(String(this.visualHour).padStart(2, '0'))
@@ -397,13 +404,15 @@ export struct CronScheduleEditor {
               .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
               .backgroundColor(Colors.control)
               .fontColor(Colors.ink)
+              .accessibilityText(tr('a11y_increase_hour'))
               .onClick(() => this.stepHour(1))
               .id('cron.editor.hour.plus')
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)
         }
-        .layoutWeight(1)
+        .constraintSize({ minWidth: 140 })
+        .flexGrow(1)
         .alignItems(HorizontalAlign.Start)
 
         Column({ space: Tokens.spaceXs }) {
@@ -421,6 +430,7 @@ export struct CronScheduleEditor {
               .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
               .backgroundColor(Colors.control)
               .fontColor(Colors.ink)
+              .accessibilityText(tr('a11y_decrease_minute'))
               .onClick(() => this.stepMinute(-5))
               .id('cron.editor.minute.minus')
             Text(String(this.visualMinute).padStart(2, '0'))
@@ -440,13 +450,15 @@ export struct CronScheduleEditor {
               .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
               .backgroundColor(Colors.control)
               .fontColor(Colors.ink)
+              .accessibilityText(tr('a11y_increase_minute'))
               .onClick(() => this.stepMinute(5))
               .id('cron.editor.minute.plus')
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)
         }
-        .layoutWeight(1)
+        .constraintSize({ minWidth: 140 })
+        .flexGrow(1)
         .alignItems(HorizontalAlign.Start)
       }
       .width('100%')
@@ -503,45 +515,55 @@ export struct CronScheduleEditor {
       }
 
       if (this.visualKind === 'monthly') {
-        Row({ space: Tokens.spaceS }) {
+        Flex({
+          wrap: FlexWrap.Wrap,
+          justifyContent: FlexAlign.SpaceBetween,
+          alignItems: ItemAlign.Center,
+          alignContent: FlexAlign.Center,
+          space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
+        }) {
           Text(tr('cron_dom_label'))
             .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('secondary'))
             .maxFontScale(Tokens.typeMaxScale('secondary'))
             .fontColor(Colors.ink)
-            .layoutWeight(1)
-          Button('-', { type: ButtonType.Circle })
-            .width(Tokens.controlBar)
-            .height(Tokens.controlBar)
-            .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('buttonPrimary'))
-            .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
-            .backgroundColor(Colors.control)
-            .fontColor(Colors.ink)
-            .onClick(() => this.stepDom(-1))
-            .id('cron.editor.dom.minus')
-          Text(String(this.visualDom))
-            .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('cardTitle'))
-            .maxFontScale(Tokens.typeMaxScale('cardTitle'))
-            .fontWeight(FontWeight.Bold)
-            .fontColor(Colors.ink)
-            .fontFeature(Tokens.tabularNumerals)
-            .constraintSize({ minWidth: 36 })
-            .textAlign(TextAlign.Center)
-          Button('+', { type: ButtonType.Circle })
-            .width(Tokens.controlBar)
-            .height(Tokens.controlBar)
-            .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('buttonPrimary'))
-            .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
-            .backgroundColor(Colors.control)
-            .fontColor(Colors.ink)
-            .onClick(() => this.stepDom(1))
-            .id('cron.editor.dom.plus')
+            .flexGrow(1)
+          Row({ space: Tokens.spaceXs }) {
+            Button('-', { type: ButtonType.Circle })
+              .width(Tokens.controlBar)
+              .height(Tokens.controlBar)
+              .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('buttonPrimary'))
+              .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
+              .backgroundColor(Colors.control)
+              .fontColor(Colors.ink)
+              .accessibilityText(tr('a11y_decrease_day_of_month'))
+              .onClick(() => this.stepDom(-1))
+              .id('cron.editor.dom.minus')
+            Text(String(this.visualDom))
+              .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('cardTitle'))
+              .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+              .fontWeight(FontWeight.Bold)
+              .fontColor(Colors.ink)
+              .fontFeature(Tokens.tabularNumerals)
+              .constraintSize({ minWidth: 36 })
+              .textAlign(TextAlign.Center)
+            Button('+', { type: ButtonType.Circle })
+              .width(Tokens.controlBar)
+              .height(Tokens.controlBar)
+              .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('buttonPrimary'))
+              .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
+              .backgroundColor(Colors.control)
+              .fontColor(Colors.ink)
+              .accessibilityText(tr('a11y_increase_day_of_month'))
+              .onClick(() => this.stepDom(1))
+              .id('cron.editor.dom.plus')
+          }
+          .alignItems(VerticalAlign.Center)
         }
         .width('100%')
-        .alignItems(VerticalAlign.Center)
       }
     }
     .width('100%')

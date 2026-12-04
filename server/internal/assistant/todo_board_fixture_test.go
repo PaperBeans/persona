@@ -71,7 +71,7 @@ func TestTodoBoardProjectionFixtures(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				rawPage, next, hasMore, oversized := todoPageOf(rows, c.Input.PageLimit, &after)
+				rawPage, next, hasMore, oversized := todoPageOf(rows, c.Input.PageLimit, &after, false)
 				page := make([]listedTodo, len(rawPage))
 				for i, raw := range rawPage {
 					if err := json.Unmarshal(raw, &page[i]); err != nil {

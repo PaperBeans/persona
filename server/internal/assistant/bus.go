@@ -263,12 +263,21 @@ func loopbackHub(hub string) bool {
 // first connected (it needs the hub's hello: where it runs, the user's time zone), until ctx ends.
 func (b *BusHub) Run(ctx context.Context, svc *Service) error {
 	go svc.sourceSyncLoop(ctx)
+	runDone := make(chan struct{})
+	var ranService atomic.Bool
 	go func() {
+		defer close(runDone)
 		if b.client.Wait(ctx) == nil {
+			ranService.Store(true)
 			svc.Run(ctx)
 		}
 	}()
-	return b.Serve(ctx, svc)
+	err := b.Serve(ctx, svc)
+	<-runDone
+	if !ranService.Load() {
+		svc.drainInflight(svc.shutdownDrainBudget())
+	}
+	return err
 }
 
 // Serve is Run without svc's own work: the connection alone. It lets svc's knowledge base go for good when it ends.

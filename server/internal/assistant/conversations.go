@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
@@ -435,6 +436,10 @@ type relayBook struct {
 	mu              sync.Mutex
 	loaded          bool
 	st              relayState
+	rev             int64
+	persisted       relayState
+	inflight        sync.WaitGroup
+	inflightCount   atomic.Int64
 	saveRetry       context.Context           // a failed best-effort save, cleared by a save or reload
 	sent            map[[2]string][]time.Time // (from, to) -> when; in memory: a restart only resets the rate
 	a2aSent         map[[2]string][]time.Time // peer A2A (from, to) -> when; feeds round-trip cutoff without consuming conversation_send's rate cap
@@ -514,8 +519,15 @@ func (s *Service) relayLocked(ctx context.Context) bool {
 	}
 	b.saveRetry = nil // a pending save must not cross a reload after an uncertain commit
 	rs := relayState{}
+	var rev int64
 	if st := s.store(); st != nil {
-		if _, err := st.Setting(ctx, relayKey, &rs); err != nil {
+		var err error
+		if cas, ok := st.(settingRevisionCAS); ok {
+			rev, _, err = cas.SettingWithRevision(ctx, relayKey, &rs)
+		} else {
+			_, err = st.Setting(ctx, relayKey, &rs)
+		}
+		if err != nil {
 			s.logf("load conversation relay: %v", err)
 			return false
 		}
@@ -578,7 +590,7 @@ func (s *Service) relayLocked(ctx context.Context) bool {
 			}
 		}
 	}
-	b.st, b.loaded = rs, true
+	b.st, b.rev, b.persisted, b.loaded = rs, rev, cloneRelayState(rs), true
 	if len(rs.Fanout) > 0 {
 		s.sendFanout.merge(rs.Fanout, time.Now())
 	}
@@ -621,10 +633,22 @@ func (s *Service) saveRelayBestEffortLocked() {
 	}
 	ctx, cancel := context.WithTimeout(run, db.BackgroundWriteTimeout)
 	b.saveRetry = ctx
+	b.startInflight()
 	go func() {
+		defer b.endInflight()
 		defer cancel()
 		s.retryRelaySave(ctx)
 	}()
+}
+
+func (b *relayBook) startInflight() {
+	b.inflightCount.Add(1)
+	b.inflight.Add(1)
+}
+
+func (b *relayBook) endInflight() {
+	b.inflightCount.Add(-1)
+	b.inflight.Done()
 }
 
 // Save the live state under the usual lock so a retry cannot restore an older queue.
@@ -689,7 +713,7 @@ func (s *Service) writeRelayLocked(ctx context.Context) error {
 	s.relays.st.Fanout = s.sendFanout.snapshot(now)
 	ctx, cancel := context.WithTimeout(ctx, relayWriteTimeout)
 	defer cancel()
-	err := st.PutSetting(ctx, relayKey, s.relays.st)
+	_, err := s.commitRelayLocked(ctx, s.relays.st)
 	if err != nil {
 		s.logf("save conversation relay: %v", err)
 	} else {
@@ -1463,6 +1487,9 @@ func (s *Service) takeRelayHeadLocked(id string, msg relayMsg, replayOK bool) (r
 // where the message going in is. A conversation whose messages are all held is drained again when the first hold
 // ends.
 func (s *Service) drainRelays(machine string, list []proto.Session) {
+	if s.stopping.Load() {
+		return
+	}
 	if !s.autoSupervisionOn(context.Background()) {
 		// A node that reconnects may still hold supervision input in its conversations' queues from before the switch was
 		// turned off (supervise_switch.go); the switch applies to them as soon as they are listed again.
@@ -1565,12 +1592,16 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 		delete(b.drainingPhase, id)
 		due = append(due, dueRelay{id: id, background: background, placeholder: placeholder})
 	}
+	for range due {
+		b.startInflight()
+	}
 	b.mu.Unlock()
 	for id, wait := range held {
 		s.drainAfter(machine, id, wait)
 	}
 	for _, next := range due {
 		go func(id string, background, placeholder bool) {
+			defer b.endInflight()
 			defer func() {
 				b.mu.Lock()
 				if b.drainActive[id] <= 1 {

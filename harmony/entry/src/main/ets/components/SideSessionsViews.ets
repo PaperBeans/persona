@@ -259,6 +259,7 @@ export struct SideSessionsSheet {
                       .maxFontScale(Tokens.typeMaxScale('caption'))
                       .fontColor(this.stateTone(entry.state))
                       .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
                   }
                   .alignItems(HorizontalAlign.Start)
                   .layoutWeight(1)

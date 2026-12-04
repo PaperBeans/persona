@@ -391,6 +391,7 @@ def declared(text, declaration, go_spec):
 OPAQUE_COUNTERPARTS = (
     ("go", "/internal/agentref/", {"MachineID", "SessionID", "InteractionID"}),
     ("go", "/internal/assistant/conversationtopics/", {"ConversationID", "MachineID", "TodoID"}),
+    ("go", "/internal/assistant/custody/", {"ConversationID"}),
 )
 
 

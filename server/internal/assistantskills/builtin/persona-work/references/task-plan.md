@@ -13,7 +13,7 @@
 - `pool` is a pool id or alias; it picks the computer. `machine_policy` is `fixed` (default) or `flexible` (health-based moves for portable work).
 - `cwd` is an absolute or `~/` directory; omit it for scratch, backend or container workspaces.
 - `launcher` is a listed launcher; omit it for the Coding default. `host` is `agy` (companion) or an enabled engine.
-- `tier` is an Agent preset from 模型档位; an explicit `launcher`, `model`, `effort` or `speed` overrides it. `model` is a model id or alias (empty: launcher default). `model_aliases` sets Claude Code IDs: `sonnet_model`, `haiku_model`, `opus_model`, `fable_model`, `subagent_model`. `effort`: omit for the tier or purpose default. `speed` applies to a new start: `standard`/omitted is the default; Codex takes `fast`/`ultrafast`, Claude Code `fast`.
+- `tier` is a preset shortcut; an explicit `launcher`, `model`, `effort` or `speed` overrides it. `model` is a model id or alias (empty: launcher default). `model_aliases` sets Claude Code IDs: `sonnet_model`, `haiku_model`, `opus_model`, `fable_model`, `subagent_model`. `effort`: omit for the tier or purpose default. `speed` applies to a new start: `standard`/omitted is the default; Codex takes `fast`/`ultrafast`, Claude Code `fast`.
 - `permission` (`default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions`); empty is the writable default; TRAE and omp take none.
 
 ## Leads and supervision

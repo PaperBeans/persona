@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import { Motion } from '../design/Motion';
@@ -89,56 +90,63 @@ export struct BatchSelectionBar {
 
   build() {
     Column({ space: Tokens.spaceS }) {
-      Row({ space: Tokens.spaceS }) {
+      Flex({
+        wrap: FlexWrap.Wrap,
+        justifyContent: FlexAlign.SpaceBetween,
+        alignItems: ItemAlign.Center,
+        alignContent: FlexAlign.Center,
+        space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) }
+      }) {
         PersonaStatusPill({
           tone: this.selectedCount > 0 ? 'needs' : 'neutral',
           label: tr('batch_selected_count').replace('{count}', String(this.selectedCount)),
           identity: this.barIdentity + '.count'
         })
 
-        Blank().layoutWeight(1)
+        Row({ space: Tokens.spaceXs }) {
+          Button({ type: ButtonType.Capsule }) {
+            Text(tr(this.allSelected ? 'batch_deselect_all' : 'batch_select_all'))
+              .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption'))
+              .maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Colors.link)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .constraintSize({ minHeight: Tokens.controlBar, minWidth: Tokens.controlBar })
+          .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+          .backgroundColor(Color.Transparent)
+          .enabled(!this.busy && (this.totalCount > 0 || this.selectedCount > 0))
+          .accessibilityText(tr(this.allSelected ? 'batch_deselect_all' : 'batch_select_all'))
+          .onClick(() => {
+            Haptics.selection();
+            if (this.allSelected) this.onClearAll();
+            else this.onSelectAll();
+          })
+          .id(this.barIdentity + '.select_all')
 
-        Button({ type: ButtonType.Capsule }) {
-          Text(tr(this.allSelected ? 'batch_deselect_all' : 'batch_select_all'))
-            .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('caption'))
-            .maxFontScale(Tokens.typeMaxScale('caption'))
-            .fontWeight(FontWeight.Medium)
-            .fontColor(Colors.link)
-            .maxLines(1)
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.xmark'))
+              .fontSize('15vp')
+              .fontColor([Colors.secondary])
+          }
+          .width(Tokens.controlBar)
+          .height(Tokens.controlBar)
+          .padding(0)
+          .responseRegion(ButtonStyles.touchRegion(Tokens.controlBar))
+          .backgroundColor(Colors.control)
+          .accessibilityText(tr('cancel'))
+          .bindTips(tr('cancel'))
+          .onClick(() => {
+            Haptics.tap();
+            this.onCancel();
+          })
+          .id(this.barIdentity + '.cancel')
         }
-        .constraintSize({ minHeight: Tokens.controlBar, minWidth: Tokens.controlBar })
-        .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
-        .backgroundColor(Color.Transparent)
-        .enabled(!this.busy && (this.totalCount > 0 || this.selectedCount > 0))
-        .accessibilityText(tr(this.allSelected ? 'batch_deselect_all' : 'batch_select_all'))
-        .onClick(() => {
-          Haptics.selection();
-          if (this.allSelected) this.onClearAll();
-          else this.onSelectAll();
-        })
-        .id(this.barIdentity + '.select_all')
-
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize('15vp')
-            .fontColor([Colors.secondary])
-        }
-        .width(Tokens.controlBar)
-        .height(Tokens.controlBar)
-        .padding(0)
-        .responseRegion(ButtonStyles.touchRegion(Tokens.controlBar))
-        .backgroundColor(Colors.control)
-        .accessibilityText(tr('cancel'))
-        .bindTips(tr('cancel'))
-        .onClick(() => {
-          Haptics.tap();
-          this.onCancel();
-        })
-        .id(this.barIdentity + '.cancel')
+        .alignItems(VerticalAlign.Center)
       }
       .width('100%')
-      .alignItems(VerticalAlign.Center)
 
       if (this.actions.length > 0) {
         Scroll() {

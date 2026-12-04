@@ -208,7 +208,11 @@ func (s *Service) restoreUnclaimedScheduledDispatch(ctx context.Context, w delay
 		return false
 	}
 	if plan.run {
-		go s.runScheduledDispatch(ctx, w, plan.task, true)
+		s.sched.startInflight()
+		go func() {
+			defer s.sched.endInflight()
+			s.runScheduledDispatch(ctx, w, plan.task, true)
+		}()
 		return true
 	}
 	token := randomHex(16)
@@ -228,7 +232,11 @@ func (s *Service) restoreUnclaimedScheduledDispatch(ctx context.Context, w delay
 	}
 	switch {
 	case plan.run:
-		go s.dispatchClaimedScheduledRun(plan.task, claimed, token, true)
+		s.sched.startInflight()
+		go func() {
+			defer s.sched.endInflight()
+			s.dispatchClaimedScheduledRun(plan.task, claimed, token, true)
+		}()
 		return true
 	case plan.skip:
 		if err := s.recordScheduledDispatchSkip(ctx, plan.task, claimed, plan.skipReason, plan.skipEnded); err != nil {
@@ -258,7 +266,7 @@ func (s *Service) runScheduledDispatch(ctx context.Context, w delayedWait, taskH
 	if restored && !waitForDelayedWait(ctx, w.At) {
 		return
 	}
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || s.stopping.Load() {
 		return
 	}
 	if !restored {
@@ -430,9 +438,9 @@ func (s *Service) recordRecoveredDispatchRun(ctx context.Context, r ScheduleRun,
 	streakTask, streakN, streak := streakToldLocked(sc, i, wasOK)
 	streakRun := sc.runs[i]
 	saveErr := s.saveLocked(sc, sc.tasks)
-	if st := s.store(); st != nil {
+	if s.store() != nil {
 		pctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		if err := st.PutSetting(pctx, runsKey, sc.runs); err != nil {
+		if err := s.saveRunsLocked(pctx, sc); err != nil {
 			s.logf("save schedule runs: %v", err)
 			if saveErr == nil {
 				saveErr = err

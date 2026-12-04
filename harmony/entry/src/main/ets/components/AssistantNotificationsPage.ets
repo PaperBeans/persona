@@ -267,6 +267,7 @@ export struct AssistantNotificationsPage {
                 .fontWeight(this.filter === option ? 600 : FontWeight.Medium)
                 .fontColor(this.filter === option ? Colors.selectedFilterInk : Colors.ink)
                 .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
               Text(String(this.filterCount(option)))
                 .fontSize(Tokens.typeSize('badge', this.env.isCompactSlab))
                 .minFontScale(Tokens.typeMinScale('badge'))
@@ -336,6 +337,7 @@ export struct AssistantNotificationsPage {
             .backgroundColor(Colors.workingWash)
             .borderRadius(Tokens.radiusBadge)
             .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         if (entry.sourceLabel) {
           Text(entry.sourceLabel)
@@ -521,6 +523,7 @@ export struct AssistantNotificationsPage {
                   .fontWeight(600)
                   .fontColor(Colors.link)
                   .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
                 SymbolGlyph(Symbols.expand)
                   .fontSize('12vp')
                   .fontColor([Colors.link])
@@ -551,6 +554,7 @@ export struct AssistantNotificationsPage {
                   .fontWeight(FontWeight.Medium)
                   .fontColor(entry.isHandled ? Colors.secondary : Colors.ink)
                   .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
               }
               .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceSm, bottom: Tokens.spaceSm })
               .constraintSize({ minHeight: Tokens.controlBar })

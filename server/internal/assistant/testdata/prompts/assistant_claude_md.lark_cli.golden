@@ -80,8 +80,7 @@
 - 校验错误当前轮修、保留已完成工作；修不成用纯文本。
 - 调查分级：本机可达的轻量只读核查（源码、配置、短日志）当前轮自己查；需跨机器、跨权限或超出一轮的调查（大范围查代码库、故障根因、架构性能评审、多步查日志或二进制）用 `task_plan` 派只读任务（`readonly: true`），到源码所在的电脑和目录查。改代码或多步写入用 `task_plan`。
   Plan independent work separately and keep continuations on the original to-do (`continues` with `continues_why`). Use the knowledge base and `agents_list` to choose the computer, directory and model. Explain in `why`.
-  任务用哪个 Agent 预设与思考档位按活的类型来选（`tier` / `model` / `effort`），不按强弱排档：只从实时快照「模型档位」、用户说过或知识库记着的 Agent 预设中，挑说明适合这类活的填 `tier`（选了它就用预设，而不是「模型设置」里 Agents 的默认；hub 自动挑本机可用候选）。
-  预设自带思考档位时 `effort` 留空，未带时范围清楚的活从 `medium` 起步；返工一轮后先提高 `effort`，不换别类预设。无同类预设时 `tier`、`model`、`effort` 都留空走默认，不猜或编用户没给过的型号；用户点名的模型或思考档位永远优先；选了哪个预设和原因写进 `why`。
+  `tier` 是按活类型挑的预设快捷方式（`tier` / `model` / `effort`，不按强弱排档；预设自带思考档位时 `effort` 留空，未带时范围清楚的活从 `medium` 起步，返工先提高 `effort`）；无合适预设则留空走默认。用户点名的模型照原话写进 `model`（需要时加 `runtime`、`channel`、`effort`），跑不了按报错清单改了再发，不换模型也不少派一路；选择和原因写进 `why`。
   用户这条消息亲口要你做的（直接下令、说「让 Agent 去做」等）`user_requested` 填 true，你推断的填 false。
   主对话和主管派的活直接开始，其他对话只直接开只读、用户亲口要的和已放行的。花钱、以用户名义对外、没同意过的不可逆操作填 `owner_step`（money/outward/irreversible），等用户点「开始」。交出去就接着聊，不要等；
   任务进展和 Agent 提问见实时快照与卡片，不用转述。

@@ -548,17 +548,48 @@ func (s *Service) saveTaskConfiguredLocked(ctx context.Context, sc *schedule, ta
 	if record == nil {
 		return s.saveLocked(sc, tasks)
 	}
+	dropEditedTaskGrants(sc.tasks, tasks)
+	if cas, ok := s.store().(settingBatchRevisionCAS); ok {
+		baseTasks := sc.persistedTasks
+		targetTasks := cloneTasks(tasks)
+		curTasks := targetTasks
+		modelKey := modelRecordKey("task." + id)
+		for range maxSettingCASAttempts {
+			revs, saved, err := cas.CompareSettingsRevisions(ctx,
+				map[string]int64{tasksKey: sc.tasksRev, modelKey: -1},
+				map[string]any{tasksKey: curTasks, modelKey: *record})
+			if err != nil {
+				s.observeStoreWriteErr(err)
+				return err
+			}
+			if saved {
+				sc.tasksRev = revs[tasksKey]
+				sc.tasks = curTasks
+				sc.persistedTasks = cloneTasks(curTasks)
+				return nil
+			}
+			var freshTasks []Task
+			freshRev, _, err := cas.SettingWithRevision(ctx, tasksKey, &freshTasks)
+			if err != nil {
+				return err
+			}
+			curTasks = mergeTasksDelta(baseTasks, targetTasks, freshTasks)
+			sc.tasksRev = freshRev
+		}
+		return errScheduleCASConflict
+	}
 	batch, ok := s.store().(interface {
 		PutSettings(context.Context, map[string]any) error
 	})
 	if !ok {
 		return errors.New("atomic task configuration storage is unavailable")
 	}
-	dropEditedTaskGrants(sc.tasks, tasks)
 	if err := batch.PutSettings(ctx, map[string]any{tasksKey: tasks, modelRecordKey("task." + id): *record}); err != nil {
+		s.observeStoreWriteErr(err)
 		return err
 	}
 	sc.tasks = tasks
+	sc.persistedTasks = cloneTasks(tasks)
 	return nil
 }
 

@@ -24,17 +24,7 @@ import {
   ANNOTATION_THIRDS_STROKE,
   ANNOTATION_WHITE,
   AnnotationHistory,
-  AnnotationMark,
-  AnnotationPoint,
-  AnnotationRect,
-  AnnotationSize,
-  AnnotationTool,
   CROP_ASPECT_RATIOS,
-  CropAspectRatio,
-  CropHandle,
-  EditorLayout,
-  ImageAnnotationState,
-  NormalizedRect,
   annotationInkHex,
   cloneAnnotationState,
   computeArrowHead,
@@ -53,6 +43,18 @@ import {
   turnLeftState,
   turnPoint,
   turnedSize
+} from '../core/ImageAnnotation';
+import type {
+  AnnotationMark,
+  AnnotationPoint,
+  AnnotationRect,
+  AnnotationSize,
+  AnnotationTool,
+  CropAspectRatio,
+  CropHandle,
+  EditorLayout,
+  ImageAnnotationState,
+  NormalizedRect
 } from '../core/ImageAnnotation';
 import {
   BarrelToolSwitchState,

@@ -654,6 +654,7 @@ export struct UrgentCallSettingsPage {
                       SymbolGlyph($r('sys.symbol.minus')).fontSize('14vp').fontColor([Colors.ink])
                     }
                     .attributeModifier(ButtonStyles.icon)
+                    .accessibilityText(tr('a11y_decrease_daily_cap'))
                     .enabled(this.canWrite && this.settings.daily_cap > URGENT_CAP_MIN)
                     .onClick(() => {
                       Haptics.selection();
@@ -679,6 +680,7 @@ export struct UrgentCallSettingsPage {
                       SymbolGlyph($r('sys.symbol.plus')).fontSize('14vp').fontColor([Colors.ink])
                     }
                     .attributeModifier(ButtonStyles.icon)
+                    .accessibilityText(tr('a11y_increase_daily_cap'))
                     .enabled(this.canWrite && this.settings.daily_cap < URGENT_CAP_MAX)
                     .onClick(() => {
                       Haptics.selection();

@@ -1,4 +1,5 @@
-import { Tokens, PersonaTypeRole } from './Tokens';
+import { Tokens } from './Tokens';
+import type { PersonaTypeRole } from './Tokens';
 import { Colors } from './Colors';
 import { Motion } from './Motion';
 import { MotionTokens } from '../core/MotionTokens';

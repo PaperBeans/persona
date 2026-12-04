@@ -752,6 +752,7 @@ export struct WeeklyReviewCallSheet {
             .alignItems(HorizontalAlign.Start)
             Toggle({ type: ToggleType.Switch, isOn: this.store.settings.enabled })
               .selectedColor(Colors.action)
+              .accessibilityText(tr('weekly_review_settings_enabled'))
               .onChange((on: boolean) => {
                 this.updateSettings((cur: ReviewSettingsState): ReviewSettingsState => ({
                   enabled: on, weekday: cur.weekday, time: cur.time, sources: cur.sources, call: cur.call
@@ -904,6 +905,7 @@ export struct WeeklyReviewCallSheet {
                   .layoutWeight(1)
                 Toggle({ type: ToggleType.Switch, isOn: this.store.settings ? this.sourceEnabled(this.store.settings, src) : true })
                   .selectedColor(Colors.action)
+                  .accessibilityText(tr('weekly_review_source_' + src))
                   .onChange((on: boolean) => this.toggleSource(src, on))
                   .id('weekly.review.source.' + src)
               }

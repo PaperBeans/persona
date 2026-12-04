@@ -2136,6 +2136,7 @@ export struct TodoWorkspacePage {
                 .backgroundColor(item.isDone() ? Colors.positive : Color.Transparent)
             }
               .width(Tokens.controlBar).height(Tokens.controlBar).padding(0).backgroundColor(Color.Transparent)
+              .accessibilityText(tr(item.isDone() ? 'reopen' : 'todo_complete') + ' · ' + item.title)
               .enabled(this.model.connected && !this.workspace.saving)
               .onClick(() => { void this.toggleCalendarListTodoDone(item); })
               .id('todos.calendar.month_list.tick.' + item.id)

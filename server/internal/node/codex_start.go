@@ -80,6 +80,13 @@ func (n *Node) codexArgv(launcher string) ([]string, bool) {
 // codexLauncher is codexArgv for a start: the node reads its launcher list first when it has not since it started
 // (the app keeps the list it got across a node restart, so a start can come before any launchers.list).
 func (n *Node) codexLauncher(ctx context.Context, launcher string) ([]string, bool) {
+	if nativeHerdrCoreHost(n.startKind(ctx)) {
+		words, ok := n.codexArgv(launcher)
+		if !ok && n.startAgentType(launcher, "") == "codex" {
+			return []string{launcher}, true
+		}
+		return words, ok // Windows program starts never load POSIX rc files
+	}
 	launcherCache.Lock()
 	loaded := !launcherCache.at.IsZero()
 	launcherCache.Unlock()
@@ -94,6 +101,9 @@ func (n *Node) codexLauncher(ctx context.Context, launcher string) ([]string, bo
 // shell; as a Claude it would only fail. nil for any other launcher. probe false: only what an earlier probe found
 // (a probe sources ~/.zshrc, and startAsync answers at once; the start after it probes).
 func (n *Node) codexFunctionLauncher(ctx context.Context, launcher string, probe bool) error {
+	if runtime.GOOS == "windows" && n.startKind(ctx) == host.HerdrCore {
+		return nil // profile launchers run through PowerShell with literal arguments
+	}
 	if launcher == "claude" {
 		return nil
 	}
@@ -353,6 +363,10 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	isolateHooks := owner != nil && owner.Kind() == host.Orca
 	b, _ := json.Marshal(codexStartFile{Source: execution.Source, SourceHosts: sourceHostsFor(execution.Source), Argv: argv, Prompt: filePrompt, Agent: herdrAgentFor(launch, "codex"), IsolateHooks: isolateHooks, Dir: cwd})
 	if err := os.WriteFile(file, b, 0o600); err != nil {
+		return nil, err
+	}
+	ctx, err = n.prepareHerdrCoreProgram(ctx, launch, shellQuote(n.bin)+" codex-start "+shellQuote(file), "")
+	if err != nil {
 		return nil, err
 	}
 	created, err := n.newTab(ctx, launch, cwd, ws, tabName, "") // retire.go
@@ -858,6 +872,10 @@ func runStartFile(f codexStartFile, codex bool) error {
 		explicit = append(explicit, opGuardBinCarrierEnv+"="+opGuardBinDir(nodeDir))
 	}
 	path, err := exec.LookPath(words[0])
+	if os.Getenv("PERSONA_HERDR_NATIVE") == "1" {
+		path = herdrCoreNativeExecutable(words[0])
+		err = nil // unresolved profile launchers are passed to PowerShell below
+	}
 	if err != nil && words[0] == "codex" && runtime.GOOS != "windows" {
 		// A native launcher may exist only as an rc function or on the rc-provided PATH.
 		if _, shellErr := exec.LookPath(codexStartShellProgram()); shellErr == nil {
@@ -902,6 +920,13 @@ func runStartFile(f codexStartFile, codex bool) error {
 	path, argv, env, _ = codexStartExec(path, argv, env, explicit)
 	if err := codexStartCommandLine(argv); err != nil {
 		return fmt.Errorf("%s %w", codexStartError, err)
+	}
+	if os.Getenv("PERSONA_HERDR_NATIVE") == "1" {
+		argv, err = herdrCoreFallbackArgv(path, argv)
+		if err != nil {
+			return err
+		}
+		path = argv[0]
 	}
 	return osproc.Exec(path, argv, env)
 }

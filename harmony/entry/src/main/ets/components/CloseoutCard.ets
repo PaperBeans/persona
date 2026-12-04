@@ -347,10 +347,11 @@ export struct CloseoutCard {
       Column({ space: 0 }) {
         if (this.presentation!.hasDetails) {
           Button({ type: ButtonType.Normal }) {
-            Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center, space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) } }) {
+            Row({ space: Tokens.spaceS }) {
               SymbolGlyph(this.statusSymbol(this.presentation!))
                 .fontSize('18vp')
                 .fontColor([this.statusColor(this.presentation!)])
+                .flexShrink(0)
               Column({ space: 1 }) {
                 Text(this.statusLine(this.presentation!))
                   .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
@@ -372,8 +373,10 @@ export struct CloseoutCard {
                 .fontColor([Colors.secondary])
                 .rotate({ angle: this.open ? 0 : -90 })
                 .animation(Motion.state(this.env.reduceMotion))
+                .flexShrink(0)
             }
             .width('100%')
+            .alignItems(VerticalAlign.Center)
             .constraintSize({ minHeight: Tokens.controlBar })
             .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceS, bottom: Tokens.spaceS })
           }

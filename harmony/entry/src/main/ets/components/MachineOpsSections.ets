@@ -519,6 +519,7 @@ export struct MachineComputerControlSection {
           ForEach([this.toggleRevision], (_rev: number) => {
             Toggle({ type: ToggleType.Switch, isOn: this.info!.enabled })
               .enabled(!this.saving && this.online)
+              .accessibilityText(tr('machine_computer_enable'))
               .id('machines.computer.enabled')
               .onChange((checked: boolean): void => {
                 if (this.info && checked !== this.info.enabled) {
@@ -668,6 +669,7 @@ export struct MachineComputerControlSection {
               ForEach([this.toggleRevision], (_rev: number) => {
                 Toggle({ type: ToggleType.Switch, isOn: this.info!.no_auto_lock })
                   .enabled(!this.saving && this.online)
+                  .accessibilityText(tr('machine_computer_no_auto_lock'))
                   .id('machines.computer.no_auto_lock')
                   .onChange((checked: boolean): void => {
                     if (!this.info || checked === this.info.no_auto_lock) return;
@@ -699,6 +701,7 @@ export struct MachineComputerControlSection {
                 ForEach([this.toggleRevision], (_rev: number) => {
                   Toggle({ type: ToggleType.Switch, isOn: this.info!.screen_x264 })
                     .enabled(!this.saving && this.online)
+                    .accessibilityText(tr('machine_computer_x264'))
                     .id('machines.computer.x264')
                     .onChange((checked: boolean): void => {
                       if (!this.info || checked === this.info.screen_x264) return;
@@ -919,6 +922,7 @@ export struct MachineClipboardSection {
           ForEach([this.toggleRevision], (_rev: number) => {
             Toggle({ type: ToggleType.Switch, isOn: this.state.enabled })
               .enabled(!this.saving && this.online && this.state.supported)
+              .accessibilityText(tr('machine_clipboard_share'))
               .id('machines.clipboard.enabled')
               .onChange((checked: boolean): void => {
                 if (checked !== this.state.enabled) void this.setEnabled(checked);
@@ -1485,6 +1489,7 @@ export struct MachineEngineSection {
             .maxFontScale(Tokens.typeMaxScale('label'))
                   .fontColor(Colors.secondary)
                   .maxLines(2)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
               if (this.selectedEngine === opt.id) {
                 SymbolGlyph(Symbols.check).fontSize('18vp').fontColor([Colors.link])
@@ -1520,6 +1525,7 @@ export struct MachineEngineSection {
           ForEach([this.toggleRevision], (_rev: number) => {
             Toggle({ type: ToggleType.Switch, isOn: this.botmuxOn })
               .enabled(!this.botmuxSaving)
+              .accessibilityText(tr('machine_engine_botmux'))
               .id('machines.engine.botmux')
               .onChange((checked: boolean): void => {
                 if (checked !== this.botmuxOn) void this.setBotmux(checked);

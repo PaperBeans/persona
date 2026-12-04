@@ -483,6 +483,9 @@ func (s *Service) drainAfter(machine, id string, wait time.Duration) {
 }
 
 func (s *Service) drainAfterLocked(machine, id string, wait time.Duration) {
+	if s.stopping.Load() {
+		return
+	}
 	b := &s.relays
 	if t := b.holds[id]; t != nil {
 		t.Stop()
@@ -494,6 +497,9 @@ func (s *Service) drainAfterLocked(machine, id string, wait time.Duration) {
 			delete(b.holds, id)
 		}
 		b.mu.Unlock()
+		if s.stopping.Load() {
+			return
+		}
 		s.drainConversations(machine, []string{id})
 	})
 	b.holds[id] = t
