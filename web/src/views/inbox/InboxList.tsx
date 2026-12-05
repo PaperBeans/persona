@@ -23,6 +23,7 @@ import { subscriptionsHref, useInboxSourcesShown, useSubscriptionsShown } from "
 import { type Manager } from "../../lib/managers";
 import { scoped, useScope, useScoped } from "../../lib/current-assistant";
 import { useStore, useLarkOn } from "../../lib/store";
+import { browserStorage } from "../../lib/compatibility";
 import { hubServes, moduleFeature, useModuleStates } from "../../core/module-host";
 import { inboxSourceVisibility, visibleInboxKinds } from "../../lib/inbox-source-availability";
 import { directoryVisibleCards } from "../../lib/sessions";
@@ -63,11 +64,17 @@ import { groupClear, type GroupClear } from "./group-clear";
 import { OfflineState, useShownOffline } from "../ManagerParts";
 
 function useStored(key: string): [string, (v: string) => void] {
-  const [v, setV] = useState(() => localStorage.getItem(key) ?? "");
+  const [v, setV] = useState(() => {
+    try { return browserStorage()?.getItem(key) ?? ""; } catch { return ""; }
+  });
   return [v, (x: string) => {
     setV(x);
-    if (x) localStorage.setItem(key, x);
-    else localStorage.removeItem(key);
+    try {
+      const s = browserStorage();
+      if (!s) return;
+      if (x) s.setItem(key, x);
+      else s.removeItem(key);
+    } catch { /* storage blocked or full */ }
   }];
 }
 
@@ -1163,7 +1170,7 @@ const ItemRow = memo(function ItemRow({ it, selected, showAccount, folder, onEdi
             {working && <AgentWorking it={it} />}
             {mark}
             {forward && (
-              <p className={cx("flex min-w-0 items-center gap-1.5 text-submeta", forward.status === "fallback" || forward.status === "failed" ? "text-attention" : "text-ink-2")} data-inbox-forward-badge={forward.status}>
+              <p className={cx("flex min-w-0 items-center gap-1.5 text-submeta", forward.status === "failed" ? "text-red" : "text-ink-2")} data-inbox-forward-badge={forward.status}>
                 <Icon name="todo" size={12} className="shrink-0" />
                 <span className="truncate">{todoForwardLabel(forward.status)}</span>
               </p>

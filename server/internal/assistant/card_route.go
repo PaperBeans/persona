@@ -11,10 +11,13 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/capability/capabilityadapt"
+	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistant/custody/custodyadapt"
 	"github.com/nwverse/persona/server/internal/assistant/readonlycmd"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/devicecontrol"
+	"github.com/nwverse/persona/server/internal/domainkit/opt"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -39,8 +42,8 @@ import (
 // The owner's switch "Agents' cards to me" (Settings.AgentCardSupervision "off") short-cuts step 3 to the owner; it is
 // the owner's choice, never a timeout's. A supervised to-do's agent still has its cards delivered through its to-do's
 // supervision ladder (routeAsk), whose supervisor is the chain's first conversation; any card that ladder does not take
-// (a plan without leaders, a task leader's worker) climbs the chain. A card of a conversation itself, or of an Agent no
-// party started, keeps the routes it had (an assistant conversation's own reviewer, the owner).
+// (a task leader's worker) climbs the chain. A card of a conversation itself, or of an Agent no party started, keeps
+// the routes it had (an assistant conversation's own reviewer, the owner).
 
 // capabilityDecide is step 1 for a permission or plan card ix: the level of the session that raised it settles it when
 // the hub resolved one (sessionLevel). It returns the answer and true when the level settled the card, so no card is
@@ -117,7 +120,7 @@ func (s *Service) sessionLevel(ctx context.Context, ix proto.Interaction) (strin
 		return "", nil
 	}
 	sess, ok := s.nodeSession(machine, ix.SessionID)
-	if !ok || sess.Assistant {
+	if !ok || s.listedAssistant(machine, ix.SessionID) {
 		return "", nil
 	}
 	return capabilityadapt.Level(false, sess.PermissionMode).Level, nil
@@ -165,13 +168,11 @@ func (s *Service) routeCard(ix proto.Interaction) {
 		s.tell(ix)
 		return
 	}
-	if s.routeDispatchedCard(ix) {
+	if s.routeDispatchedCard(ix) || s.routeDeviceControlCard(ix, false) {
 		return
 	}
-	// A card of a conversation itself, or of an Agent no party started. Ordinary Agents outside the active supervisor
-	// scope (Settings.AgentCardSupervision, #22285 / #20354) go straight to the owner instead of a supervisor, stamping
-	// their subscribed ledger source for non-six-class cards. When scope is "off" (legacy agent_cards_to_owner=true),
-	// opt-in agents.delegate is also skipped.
+	// A card of a conversation itself, or of an Agent no party started: outside the scope (Settings.AgentCardSupervision)
+	// it goes to the owner with its ledger source stamped; "off" also skips agents.delegate.
 	ownerKeeps := !ix.Private && s.ownerKeepsAgentCard(context.Background(), ix)
 	if ownerKeeps && s.agentCardsToOwner(context.Background()) {
 		s.stampOwnerAgentCard(ix)
@@ -209,6 +210,9 @@ func (s *Service) chainCard(ctx context.Context, ix proto.Interaction) bool {
 // restoreOnChain routes a card restored after a restart onto its custody chain (restoreRoute), as routeDispatchedCard
 // does for a new one, unless its supervised to-do's ladder takes it.
 func (s *Service) restoreOnChain(ctx context.Context, ix proto.Interaction) bool {
+	if hubCardSource(ix) == cardDeviceControl {
+		return s.routeDeviceControlCard(ix, true)
+	}
 	if !s.chainCard(ctx, ix) {
 		return false
 	}
@@ -239,9 +243,8 @@ func (s *Service) routeDispatchedCard(ix proto.Interaction) bool {
 		s.tell(ix)
 		return true
 	}
-	// A supervised to-do's ladder delivers what it takes, the owner's own cards included: its supervisor (the
-	// dispatching conversation) sees them in its task's context and may refuse one, but only the owner allows it
-	// (ask_escalate), as before (#3589).
+	// A supervised to-do's ladder delivers what it takes, the owner's own cards included: its supervisor sees them in
+	// its task's context and may refuse one, but only the owner allows it (ask_escalate, #3589).
 	if s.routeAsk(ix) {
 		return true
 	}
@@ -255,6 +258,109 @@ func (s *Service) routeDispatchedCard(ix proto.Interaction) bool {
 		return true
 	}
 	return s.routeOnChain(ix)
+}
+
+func (s *Service) showPrivateCard(ix proto.Interaction) bool {
+	s.fleet.mu.Lock()
+	p := s.fleet.interactions[ix.ID]
+	if p == nil || p.claimed || !p.ix.CreatedAt.Equal(ix.CreatedAt) {
+		s.fleet.mu.Unlock()
+		return true
+	}
+	p.route, p.ix.Delegating = nil, false
+	shown := p.ix
+	s.fleet.mu.Unlock()
+	s.show(shown)
+	return true
+}
+
+func (s *Service) routeDeviceControlCard(ix proto.Interaction, restore bool) bool {
+	if hubCardSource(ix) != cardDeviceControl {
+		return false
+	}
+	if ix.Private {
+		return !restore && s.showPrivateCard(ix)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), askOwnerLookup)
+	defer cancel()
+	if s.ownersOwnCard(ctx, ix) || s.wasEscalated(ctx, ix) {
+		if restore {
+			return false
+		}
+		s.tell(ix)
+		return true
+	}
+	ladder, machines, tasks, home, work, chain, via := s.deviceControlLadder(ctx, ix)
+	if len(ladder) > 0 {
+		return s.attachChainRoute(ctx, ix, ladder, machines, tasks, home, work, chain, via)
+	}
+	return s.holdUnroutedInternalAgentCard(ix, "reviewer_unavailable")
+}
+
+func (s *Service) deviceControlLadder(ctx context.Context, ix proto.Interaction) (ladder, machines, tasks []string, home, work string, chain opt.Option[custody.Chain], via string) {
+	cfg := s.settings(ctx)
+	home = s.canonical(cfg.MachineID)
+	machine := s.canonical(ix.MachineID)
+	if ix.SessionID != "" {
+		if c, ok := s.custodyChain(ctx, machine, ix.SessionID); ok {
+			if l, m, t := s.chainLadder(ctx, c, machine, ix.SessionID, home); len(l) > 0 {
+				td, found := s.taskOf(ctx, machine, ix.SessionID)
+				return l, m, t, home, openReviewID(td, found), opt.Some(c), ""
+			}
+		}
+		if ix.SessionID != cfg.Main {
+			if c, ok := s.custodyConversationChain(ctx, ix.SessionID); ok {
+				if l, m, t := s.chainLadder(ctx, c, "", ix.SessionID, home); len(l) > 0 {
+					return l, m, t, home, "", opt.Some(c), ""
+				}
+			}
+		}
+		if ix.SessionID == cfg.Main && cfg.Main != "" {
+			if to, toMachine := s.internalReviewer(ctx, ix); to != "" && to != ix.SessionID && toMachine != "" {
+				return []string{to}, []string{toMachine}, []string{""}, toMachine, "", opt.None[custody.Chain](), "reviewer:" + to
+			}
+			return nil, nil, nil, "", "", opt.None[custody.Chain](), ""
+		}
+	}
+	if cfg.Main != "" {
+		rungs := []string{cfg.Main}
+		return rungs, s.askLadderMachines(ctx, rungs, home), []string{""}, home, "", opt.None[custody.Chain](), "main:" + cfg.Main
+	}
+	return nil, nil, nil, "", "", opt.None[custody.Chain](), ""
+}
+
+// openReviewID is t's id while its supervision review is open (neither accepted nor cancelled), else empty.
+func openReviewID(t Todo, found bool) string {
+	if found && t.Supervision != nil {
+		if state := t.Supervision.state(t); state != reviewAccepted && state != reviewCancelled {
+			return t.ID
+		}
+	}
+	return ""
+}
+
+func (s *Service) chainLadder(ctx context.Context, chain custody.Chain, machine, asker, home string) (ladder, machines, tasks []string) {
+	// An agent between the asker and its conversation is a rung of its own, asked on the A2A task by which it started
+	// the agent below it (chainCardToAgent); one with no such task cannot be asked and is passed over.
+	var agents []string
+	below := a2aRef{machine, asker}
+	for _, r := range custodyadapt.Rungs(chain, machine, asker) {
+		task := ""
+		if r.Machine != "" { // an agent's rung
+			if task, below = s.chainA2ATask(ctx, below, a2aRef{r.Machine, r.Session}), (a2aRef{r.Machine, r.Session}); task == "" {
+				continue
+			}
+		}
+		ladder, tasks, agents = append(ladder, r.Session), append(tasks, task), append(agents, r.Machine)
+	}
+	if len(ladder) == 0 {
+		return nil, nil, nil
+	}
+	machines = s.askLadderMachines(ctx, ladder, home)
+	for i, m := range agents {
+		machines[i] = cmp.Or(m, machines[i])
+	}
+	return ladder, machines, tasks
 }
 
 // ownersOwnCard is step 2: card ix is one only the owner decides. The six kinds and an owner proposal as the routes
@@ -274,7 +380,7 @@ func (s *Service) ownersOwnCard(ctx context.Context, ix proto.Interaction) bool 
 	case proto.IxQuestion:
 		return ix.ToolName == "ask_user" && questionOwnerSource(ix) != ""
 	case proto.IxPermission:
-		return userApproval(ix) != ""
+		return devicecontrol.OwnerRefusalRequired(ix, userApproval(ix)) != ""
 	case proto.IxScreen:
 		return userScreen(ix) != ""
 	}
@@ -327,33 +433,17 @@ func (s *Service) routeOnChain(ix proto.Interaction) bool {
 	if !ok {
 		return false
 	}
-	// An agent between the asker and its conversation is a rung of its own, asked on the A2A task by which it started
-	// the agent below it (chainCardToAgent); one with no such task cannot be asked and is passed over.
-	var ladder, tasks, agents []string
-	below := a2aRef{machine, ix.SessionID}
-	for _, r := range custodyadapt.Rungs(chain, machine, ix.SessionID) {
-		task := ""
-		if r.Machine != "" { // an agent's rung
-			if task, below = s.chainA2ATask(ctx, below, a2aRef{r.Machine, r.Session}), (a2aRef{r.Machine, r.Session}); task == "" {
-				continue
-			}
-		}
-		ladder, tasks, agents = append(ladder, r.Session), append(tasks, task), append(agents, r.Machine)
-	}
+	home := s.canonical(s.settings(ctx).MachineID)
+	ladder, machines, tasks := s.chainLadder(ctx, chain, machine, ix.SessionID, home)
 	if len(ladder) == 0 {
 		return false
 	}
-	home := s.canonical(s.settings(ctx).MachineID)
-	machines := s.askLadderMachines(ctx, ladder, home)
-	for i, m := range agents {
-		machines[i] = cmp.Or(m, machines[i])
-	}
-	work := ""
-	if t, found := s.taskOf(ctx, machine, ix.SessionID); found && t.Supervision != nil {
-		if state := t.Supervision.state(t); state != reviewAccepted && state != reviewCancelled {
-			work = t.ID
-		}
-	}
+	t, found := s.taskOf(ctx, machine, ix.SessionID)
+	return s.attachChainRoute(ctx, ix, ladder, machines, tasks, home, openReviewID(t, found), opt.Some(chain), "")
+}
+
+// attachChainRoute puts card ix on ladder; chain (a custody chain's route) or via (any other) is for its log line only.
+func (s *Service) attachChainRoute(ctx context.Context, ix proto.Interaction, ladder, machines, tasks []string, home, work string, chain opt.Option[custody.Chain], via string) bool {
 	s.fleet.mu.Lock()
 	p := s.fleet.interactions[ix.ID]
 	if p == nil || p.claimed || p.told || !p.ix.CreatedAt.Equal(ix.CreatedAt) {
@@ -374,7 +464,8 @@ func (s *Service) routeOnChain(ix proto.Interaction) bool {
 	s.workEvent(ix.MachineID, ix.SessionID, "ask_routed_chain", map[string]any{
 		"to": ladder[0], "kind": ix.Kind, "id": ix.ID, "chain": strings.Join(ladder, " > "),
 	})
-	s.logf("card %s on its custody chain: %s", ix.ID, custodyadapt.Log(chain))
+	chain.Match(func(c custody.Chain) { s.logf("card %s on its custody chain: %s", ix.ID, custodyadapt.Log(c)) },
+		func() { s.logf("card %s on its custody chain: %s", ix.ID, via) })
 	s.relayChainCard(ctx, ix, ladder[0], machines[0], now)
 	return true
 }

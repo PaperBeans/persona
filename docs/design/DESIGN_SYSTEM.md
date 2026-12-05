@@ -1706,6 +1706,11 @@ pills keep their existing single-line layout. A separate, labelled 44 px **?** c
 hover, focus or click, with Escape/outside-click dismissal. Why inline: explanations include environment and configuration
 details that must remain readable on phones and at larger text sizes; a short tooltip or a nested button would not fit.
 
+Web settings use `SettingMetaBadge` when a control's reach or activation needs to be explicit. Place it beside the
+row or group it describes and let it wrap on narrow layouts. The badge reuses neutral `Pill` for this device, all
+devices, the current assistant, the whole server, and next-session changes. Use the orange caution tone when the
+setting reports that a service restart is required. The localized label conveys the meaning in either theme.
+
 The Main-chat agent-kind notice (#4662, `MainChatAgentNotice`) reuses the compaction strip's neutral surface, spacing,
 caption text and info icon; its explanation wraps, and the quiet **New main chat…** button stays on one line, opens
 the existing dialog and has the existing `touch-hit` 44 px coarse-pointer target without changing its drawn height. It appears only when the loaded launcher list confirms that the current main chat and its configured
@@ -3054,6 +3059,12 @@ Why a line of its own and not the kicker column: the kicker says what kind of wa
 would push it off a narrow row. iOS follows; Android after it, as #17115 does.
 
 The task cards follow `docs/design/task-cards.md`, which holds the state tables and the reasons.
+
+The Web task panel (#23130) shows the to-do's notes, acceptance criteria, links, timing and actions below any startup
+error and its retry when an Agent is unavailable. With an Agent, the header's **To-do details** button reveals the
+same scrollable details above the conversation and keeps the transcript and draft in place. Both paths load the shared
+detail components on demand. The list, direction tree, panel and overview distinguish queued work from work that
+has not started and from active execution.
 
 An automatically approved plan enters the conversation as a hand-off. When it cannot start before a task is created,
 the hand-off shows the reason in plain words. An admitted retry of the same failed task updates that card in place.

@@ -8,7 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistant/custody/custodyadapt"
-	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
+	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
 	"github.com/nwverse/persona/server/internal/db"
 	kitoutcome "github.com/nwverse/persona/server/internal/domainkit/outcome" // the package's tests declare an outcome
 )
@@ -97,10 +97,9 @@ func (s *Service) custodyParentKind(ctx context.Context, machine, session string
 	if machine == "" || s.isMain(ctx, session) || s.isLeader(ctx, session) {
 		return db.CustodyParentConversation
 	}
-	if row, ok := s.nodeSession(machine, session); ok {
-		if row.Assistant {
-			return db.CustodyParentConversation
-		}
+	if s.listedAssistant(machine, session) {
+		return db.CustodyParentConversation
+	} else if _, listed := s.nodeSession(machine, session); listed {
 		return db.CustodyParentAgent
 	}
 	key := [2]string{machine, session}
@@ -129,6 +128,9 @@ func (s *Service) custodyRows(ctx context.Context, machine, session string) []db
 		r, err := st.Custody(ctx, machine, session)
 		if err != nil {
 			s.logf("custody: read %s/%s: %v", machine, session, err)
+		}
+		if r != nil && r.ParentKind == db.CustodyParentAgent && s.listedAssistant(r.ParentMachine, r.ParentSession) {
+			r.ParentKind = db.CustodyParentConversation // written while unmarked node rows read conversations as agents
 		}
 		stored = r
 	}
@@ -184,6 +186,18 @@ func (s *Service) custodyChain(ctx context.Context, machine, session string) (cu
 	main, facts := s.custodyFacts(ctx, machine, session)
 	child := custodyadapt.Record{Kind: db.CustodyParentAgent, Machine: machine, Session: session}
 	chain, f := kitoutcome.Unpack(facts.Resolve(main, child))
+	return chain, f == nil
+}
+
+func (s *Service) custodyConversationChain(ctx context.Context, conversation string) (custody.Chain, bool) {
+	var zero custody.Chain
+	main := s.settings(ctx).Main
+	if main == "" || conversation == "" {
+		return zero, false
+	}
+	var facts custodyadapt.Facts
+	s.custodyPlaces(ctx, map[string]bool{conversation: true}, &facts)
+	chain, f := kitoutcome.Unpack(facts.ResolveConversation(main, conversation))
 	return chain, f == nil
 }
 
@@ -261,7 +275,7 @@ func (s *Service) spaceSupervisor(ctx context.Context, space string) string {
 	if !ok {
 		return ""
 	}
-	return spaceprofile.Supervisor(e.Config.Supervision, e.Override)
+	return spaceprofileadapt.ReadSupervision(e.Config.Supervision, string(e.Override)).Supervisor
 }
 
 // custodyLevels is the chain of the agent machine/session as rows, nearest first; nil when no record names it.
