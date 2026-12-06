@@ -291,11 +291,11 @@ Core reads report saved execution gates even when `todos_v2` is disabled.
 | --- | --- |
 | `GET /api/v1/tasks` | Flat `tasks` summaries with `counts` and an optional `next_cursor`. Pages have 50 rows by default. Set `limit` to 1–200 and pass `next_cursor` as `cursor` on the next read. Order is `updated_at` descending, then Manager and task ID ascending. |
 | `GET /api/v1/tasks/revision` | Lightweight `{"revision": tag}` validator for the visible device list. |
-| `GET /api/v1/tasks/{id}` | The task and its brief, acceptance criteria, retained conversation rounds and decisions. Full credentials also see stored links, gates and handoff history. |
+| `GET /api/v1/tasks/{id}` | The task and its brief, acceptance criteria, retained conversation rounds and decisions. Full credentials also see stored links, gates and handoff history. A task whose Agent did not start also carries `start_failure` (`code`, `args`, `machine`, `retry`) and `retry_with` ("Retrying on another launcher", #24265). |
 | `GET /api/v1/tasks/{id}/timeline` | Retained lifecycle facts in chronological order. An event can carry a `cause_ref` when its source is recorded. |
 | `GET /api/v1/tasks/{id}/images/{image}` | Private image bytes for full and answer devices. |
 
-The list, detail, and revision use each task's own phase and wait. A child
+The list, detail, and revision use each task's own phase and wait. An idle task also carries `idle: {reason, since?}` when the manager knows why it is idle (#24266): `not_started`, `queued`, `start_failed` (a failed start past its 48 hours, which todos-redesign 6.3 keeps open in To do), `finished` (a finished turn nobody closed), `stopped` (its Agents stopped; nobody is working on it) or `computer_offline`; `since` comes from stored facts only and is absent when none says. A client that does not know the field shows the phase alone. A child
 appears on its own row with its own status. Completion (`done_at` set with no
 `start_error`) is terminal even when the owner has yet to open the delivery.
 It reads as `done` or `cancelled`, with no wait. An open task under automatic
@@ -705,6 +705,17 @@ Since #10365 (`assistant/start_retry_launcher.go`):
   Details, look up the to-do's own plan first, then a non-dismissed plan by `todo_id`, and send only
   `{"launcher":"…"}` on the launcher action (Android on the failed Needs-you row, shared task detail and standalone
   to-do action bar). Ordinary Retry sends no body from Apple and `{}` from Android.
+- **The Tasks detail page** (#24265, `web/src/views/tasks/TaskStartFailureCard.tsx`): its card reads the task's
+  `start_failure` from `GET /api/v1/tasks/{id}` and says it the same way: the code's line first, what helps, **Use
+  <launcher> instead** from `retry_with`, and **Retry start** only when `start_failure.retry` says a plain retry can
+  help (a failed start, not cancelled, from a conversation, whose code is not a missing directory, a signed-out launcher,
+  or a launcher or Claude Code that is not there). The computer, launcher and folder are under **Details**, the hub's
+  words under its **Original**. An older hub sends no `start_failure`, and the card keeps Retry as before.
+- **Words the hub codes itself** (`assistant/task_start_failure.go`): two node failures still come as fixed English
+  words. A start directory that is not on the computer becomes `directory_missing` (`args.directory`), and Claude
+  Code's sign-in screen becomes `claude_not_logged_in`. The hub's sentence then says what to do, and no screen the node
+  captured reaches the to-do, the feed or a notification. A to-do written before this reads the same code from its text.
+  The queued-start give-up sentence states its wait in words ("30 minutes"), not Go's `30m0s`.
 
 ### Answering a failed start's question
 
@@ -1084,7 +1095,7 @@ Never archived by this pass: a session still in a host (a pane or an engine host
 
 An Agent is gone when its computer is not connected, the computer no longer lists the session, or the session is closed in the sense of "Closed sessions archive themselves" (no pane and no host, not working or starting, whatever its status reads: `offline`, `interrupted`, `idle` or `unknown`). For 2 minutes after its computer's node connects again, none of that computer's Agents is gone: a node that started over (an ssh node whose link dropped) lists its Agents again only once it has found them. It is not gone, whatever its status, when it is an assistant conversation, is starting, has a card waiting or queued input, has a wake or continuation pending or waits on something the manager follows (`work.phase` `blocked`, or `work.wake_at` set), or waits out a subscription usage limit.
 
-`GET /api/v1/todos` then carries `orphaned: {"reason", "since"}` on the to-do, and the apps are told to read the to-dos again (`{"type":"todos"}`) when it appears, changes reason or goes. For a queued task, `since` is the durable time that wait began. For the other reasons, it is when the manager first saw the condition.
+`GET /api/v1/todos` then carries `orphaned: {"reason", "since"}` on the to-do, and the apps are told to read the to-dos again (`{"type":"todos"}`) when it appears, changes reason or goes. `since` comes from stored facts only (#24266): for a queued task the durable time that wait began, for the other reasons the gone Agents' last recorded activity; it is left out when none of them is listed (a computer away, sessions no longer listed), so a restart never resets it. When the manager first saw the condition stays in memory, for the offline grace and investigations.
 
 | `reason` | Meaning |
 | --- | --- |
