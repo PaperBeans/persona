@@ -316,6 +316,8 @@ func appendDeferredPromptSection(prompt, section string) string {
 // and answers the machine's id and the session's: the machine it reached is the one the agent is linked to (looking it
 // up again after the start could find another, or none). A failed start counts against the launcher there.
 func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (mid, sid string, err error) {
+	shareDel := t.shareDelegation
+	t.shareDelegation = nil
 	if t.startAttempt != nil || t.reconnectReplay {
 		policy := t.MachinePolicy
 		t.MachinePolicy = machineFixed
@@ -508,6 +510,9 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	}
 	// If placement rerouted to a different computer, re-resolve on m.ID and verify explicit choices did not drift.
 	if m.ID != string(resolved.Machine) {
+		if t.Host == "" && resolved.Host == "companion" {
+			delete(params, "host") // the new computer must advertise support for this launcher independently
+		}
 		fit, err = s.fitTaskLauncher(ctx, t, m, own, params)
 		if err != nil {
 			return "", "", err
@@ -885,6 +890,9 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		}
 		params["op_id"] = t.StartOpID
 	}
+	if t.TodoID != "" && s.supportsTodoCreationID(m) {
+		params["todo_creation_id"] = t.TodoID
+	}
 	if t.TodoID != "" && t.hasDedicatedTaskWorkspace() {
 		params["exclusive_workspace"] = true
 	}
@@ -939,6 +947,9 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			}
 		}
 		bindCtx := context.WithValue(ctx, placementBindKey{}, p)
+		if !retry && !t.reconnectReplay && shareDel != nil && s.supportsTodoCreationID(m) {
+			bindCtx = devicewire.WithShareDelegation(bindCtx, *shareDel)
+		}
 		if !t.usesPreparedWorkspace() {
 			if t.launchAttempted != nil {
 				t.launchAttempted.Store(true)
