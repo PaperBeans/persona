@@ -81,7 +81,7 @@ import { segmentChanges, shiftAbove, type SizeChange } from "./offscreen";
 import type { GlideOptions } from "./glide";
 import { AGENT_COMMANDS, Composer, type Outgoing } from "./Composer";
 import { CollapsibleComposer } from "./CollapsibleComposer";
-import { agentCommands, canClearTerminalSession, openPickerCommand } from "../../lib/composer-commands";
+import { agentCommands, canClearTerminalSession, canRequestTerminalClear, openPickerCommand } from "../../lib/composer-commands";
 import { CONTEXT_TOO_LONG_CODE, IMAGE_LIMIT_CODE } from "../../lib/api-errors";
 import { COMPACT_FEATURE, compactBody, compactPath } from "../../lib/compaction";
 import { canResendFailedTurn, compactResendSupport, failedTurnToResend, isCompactResendError, resolveFailedTurnPayload, type OutgoingPayload } from "../../lib/compact-resend";
@@ -196,7 +196,8 @@ import { ConversationTopicsSlot } from "./ConversationTopicsSlot";
 import { PinnedCardSlot } from "./PinnedCardSlot";
 import { PinnedAnchorSlot } from "./PinnedAnchorSlot";
 import type { ReturnPosition } from "./PinnedAnchorBar";
-import type { MessagePin } from "../../lib/message-pins";
+import { registerPinJumper, type MessagePin, type PinJumpTarget } from "../../lib/message-pins";
+const PinnedSidePanelAction = lazy(() => import("./PinnedAnchorBar").then((m) => ({ default: m.PinnedSidePanelAction })));
 import { askChoice } from "../../lib/node-ask";
 import type { RewindEditIntent, RewindEditSnapshot } from "./RewindEditController";
 
@@ -653,7 +654,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const live = useTranscript(mid, sid, { starting: Boolean(launching), updatedAt: session?.updated_at, rev: session?.rev, cache: mainCache, assistant, onNewestItemsRequested: isMain ? onMainNewestItemsRequested : onNewestItemsRequested, onFirstItemsRead, isFollowing });
   const hubFeatures = useStore((s) => s.features);
   const sessionClearScope = `${mid}/${sid}`;
-  const sessionClearAvailable = Boolean(!assistant && !readOnlySession && !archivedHere && canClearTerminalSession(session, hubFeatures));
+  const clearTarget = useStore((s) => s.machines.find((m) => m.id === displayMachineId));
+  const canUseSessionClear = !assistant && !readOnlySession && !archivedHere;
+  const sessionClearAvailable = canUseSessionClear && canClearTerminalSession(session, hubFeatures, clearTarget);
   const [sessionClearingKey, setSessionClearingKey] = useState<string>();
   const sessionClearing = sessionClearingKey === sessionClearScope;
   const sessionClearInFlight = useRef<string | undefined>(undefined);
@@ -2274,7 +2277,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     if (!out.edit && isClearCommand(out.text, out.images.length)) {
       if (clears) return clearMainContext(sid);
       if (directionClear.available || directionClear.busy || directionClear.checking) return directionClear.clear();
-      if (sessionClearAvailable || sessionClearing) return runSessionClear(false);
+      if (sessionClearing || (canUseSessionClear && canRequestTerminalClear(session, hubFeatures))) return runSessionClear(false);
     }
     // /workflows opens the Agent's Background tasks panel at its latest workflow, as cindy's does (#5421): not words for it.
     // Not in a chat drawn inside a panel, whose page shows another session
@@ -3325,7 +3328,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const jumpToTopicItem = useCallback((itemId: string) => {
     landTarget(itemId, true, beginNavigation());
   }, [beginNavigation, landTarget]);
-  const jumpToPinnedMessage = useCallback((pin: MessagePin) => {
+  const jumpToPinnedMessage = useCallback((pin: PinJumpTarget) => {
     const sc = scroller.current;
     if (sc) {
       const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(pin.id) : pin.id.replace(/["\\]/g, "\\$&");
@@ -3340,6 +3343,15 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     }
     return landTarget(pin.id, true, beginNavigation());
   }, [beginNavigation, landRow, lightRow, landTarget]);
+  useEffect(() => {
+    if (notFound || !mid || !sid) return;
+    return registerPinJumper(mid, sid, jumpToPinnedMessage);
+  }, [notFound, mid, sid, jumpToPinnedMessage]);
+  const renderPinExtraActions = useCallback((pin: MessagePin) => (
+    <Suspense fallback={null}>
+      <PinnedSidePanelAction mid={mid} sid={sid} pin={pin} speaker={actions.speaker} panelDrawn={panelDrawn} />
+    </Suspense>
+  ), [mid, sid, actions.speaker, panelDrawn]);
   const returnFromPin = useCallback((point: ReturnPosition) => {
     const sc = scroller.current;
     if (!sc) return;
@@ -3732,8 +3744,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // the main conversation's /clear (#5095, lib/main-clear.ts) and every Persona conversation's /permissions (#6476)
   // /workflows opens this page's side panel: a chat drawn inside a panel (the Team panel's worker) does not offer it (#5421)
   const commands = useMemo(
-    () => (assistant ? [...(clears || directionClear.available ? mainCommands() : []), ...(session ? [permissionsCommand()] : [])] : agentCommands(AGENT_COMMANDS, session, hubFeatures).filter((c) => !(embedded && c.text === WORKFLOWS_COMMAND))),
-    [assistant, clears, directionClear.available, session, hubFeatures, embedded],
+    () => (assistant ? [...(clears || directionClear.available ? mainCommands() : []), ...(session ? [permissionsCommand()] : [])] : agentCommands(AGENT_COMMANDS, session, hubFeatures, clearTarget).filter((c) => !(embedded && c.text === WORKFLOWS_COMMAND))),
+    [assistant, clears, directionClear.available, session, hubFeatures, clearTarget, embedded],
   );
   // the permission picker after the + (#5324), where the mode can be switched: a Persona conversation whatever its state
   // (the hub applies it, #2416), an agent with modes while it runs; Plan mode is the + panel's check row. An agent that
@@ -4169,6 +4181,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           onReturnToEnd={toEnd}
           onReturnToPosition={returnFromPin}
           sendEpoch={pinSendEpoch}
+          extraActions={!inPanel && !embedded ? renderPinExtraActions : undefined}
         />
       )}
       <div className="relative min-h-0 flex-1">

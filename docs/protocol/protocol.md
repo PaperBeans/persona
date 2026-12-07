@@ -970,7 +970,11 @@ user messages — never when the command may still sit in the input box, and nev
 ## Clearing a terminal Agent's context
 
 `POST /api/v1/sessions/{mid}/{sid}/clear` takes no body or an empty JSON object. A full device can call it
-when the hub advertises `session_clear`. The hub forwards the session ID and any known user-set title to the computer's
+when the hub advertises `session_clear`. The machine inventory reports `session_clear: "supported"` while a node
+that advertised support is connected, and `"unsupported"` for unsupported or disconnected nodes. Web uses the
+session's current execution computer. Older hubs omit the machine field and retain the hub-wide behavior.
+An unrecognized machine value does not enable the Web action.
+The hub forwards the session ID and any known user-set title to the computer's
 `session.clear` RPC. If the hub's session list has no manual title, it asks the owning manager's naming ledger.
 The running Claude Code, Codex, or Antigravity Agent must be idle and have a known launcher in a terminal that
 Persona can restart. The restart reuses the pane, tab, workspace, working directory and launch settings.
@@ -986,7 +990,7 @@ HTTP 409 uses `clear_unsupported` for an ineligible session and `clear_busy` for
 `reason: "screen_unreadable"`), and existing `switch_launcher_missing`,
 `switch_other_agent`, `switch_model_locked`, and `switch_config_dir` refusals can also occur before the quit.
 `clear_not_stopped` means the quit failed. `clear_failed` means the fresh start failed and the previous conversation
-resumed. `clear_failed_stopped` means recovery did not bring it back. An older node returns `node_outdated`.
+resumed. `clear_failed_stopped` means recovery did not bring it back. An older node returns `node_outdated`; the refusal names the execution computer when the devices manager supplies it.
 Invalid request bodies return HTTP 400 `bad_request`. A device lacking full access receives HTTP 403 `forbidden`.
 
 ## Switching a running Agent to another provider (`launcher_switch`, #5035)
@@ -3222,22 +3226,33 @@ the extension manager's hello omits the policy document.
 ## MCP tool folding
 
 The unified cross-runtime MCP tool folding design is tracked in
-[nwverse/persona#23568](https://github.com/nwverse/persona/issues/23568) and implemented in stages. Stage ST1 adds
-the pure decision library `server/internal/toolfold` and the manager-side decision and settings; the `personad mcp`
-`tools/list` and `tools/call` output is unchanged in ST1 (the protocol meta-tools arrive in ST2).
+[nwverse/persona#23568](https://github.com/nwverse/persona/issues/23568) and shipped in stages ST1–ST4. ST1 adds the
+pure decision library `server/internal/toolfold` and the manager-side decision and settings; ST2 makes `personad mcp`
+advertise the stable scene core plus the `persona_tools_search` / `persona_tool_call` meta-tools (with
+`work_tools_search` / `persona_call` accepted as input aliases); ST3 unifies the single namespace registration and
+the approval/display equivalence for folded calls; ST4 adds the S2 high-sensitivity class, the manifest field
+`contributes.mcp_tools[].sensitivity` and the scene baseline exclusion, and flips `assistant.tool_folding` to on by
+default.
 
-The `mcp.tools` reply (`assistantwire.MCPToolsReply`) gains an optional `folding` boolean (`json:"folding,omitempty"`).
+The `mcp.tools` reply (`assistantwire.MCPToolsReply`) carries an optional `folding` boolean (`json:"folding,omitempty"`).
 Full catalog replies may also carry `tool_language`, the owner locale used to localize the definitions. The node forwards
 it to `personad mcp` so the watcher can distinguish a language change from incidental changes to tool descriptions.
 With an older peer that omits it, the watcher still compares descriptions when deciding whether to announce an update.
-It is absent (false) when `assistant.tool_folding` is off (the default), when `assistant.load_all_tools` is on, when
-the scene's permitted list fits its core byte budget, or for the Background/Aside/Guest scenes. When the ST1 scene
+It is absent (false) when `assistant.tool_folding` is explicitly off (the byte-identical rollback to the legacy
+marks and full advertisement; an unset stored value reads as on since ST4), when `assistant.load_all_tools` is on,
+when the scene's permitted list fits its core byte budget, or for the Background/Aside/Guest scenes. When the scene
 policy engages, the manager marks the scene core set direct and every other permitted tool `defer_loading` (coding
-Agents are marked too, unlike the legacy path) and sets `folding: true`. Older nodes and the ST1 MCP server ignore
+Agents are marked too, unlike the legacy path) and sets `folding: true`. Older nodes and older MCP servers ignore
 the unknown field; the legacy `defer_loading` marks on Agent replies are likewise ignored by older MCP servers that
 only read the flag for assistant callers. The switch and the orthogonal `assistant.tool_folding_sensitive`
 (`exclude` default / `fold`) are saved through `persona_settings` and wake the tool watch via the same
-`mcpChanges.Notify()` path as `assistant.load_all_tools`; S2 exclusion itself is wired in ST4.
+`mcpChanges.Notify()` path as `assistant.load_all_tools`. In ST4 the S2 baseline is wired at the shared list
+chokepoint and the call gate: with `exclude`, S2 tools are removed from `tools/list`, the fold search snapshot and
+the call chain by default in Ordinary/Space/Agent/AgentLeader/Aside unless the effective `assistant.tool_visibility`
+allowlist explicitly grants the name (the granted tool still never enters a fixed core); Main/Leader keep S2 folded
+and discoverable; `fold` makes S2 fold-only everywhere. The built-in S2 table is an exact reviewed name set in
+`server/internal/toolfold/sensitivity.go` (no name heuristics); extensions declare the class through
+`contributes.mcp_tools[].sensitivity` (`normal` default / `outward` / `high`, validated at install).
 
 ## External source bindings
 

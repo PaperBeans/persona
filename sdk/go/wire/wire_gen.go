@@ -1397,6 +1397,23 @@ const (
 // MCPToolAccesses are the values of MCPToolAccess, in order.
 var MCPToolAccesses = []string{"read", "write"}
 
+// MCPToolSensitivity: the tool's exposure class for the protocol-layer MCP folding policy (#23568). When the field is
+// omitted the class is normal (the code default). normal is an ordinary tool. outward is a tool that sends or writes
+// outside Persona (mail_send, message_send…); it may stay in a fixed core set. high is an S2 tool: privileged
+// execution, credential stores, network/host operations, desktop or device control, or endpoint probing. High tools
+// never enter a fixed core set and are excluded from tools/list, search and call by default in ordinary, Space and
+// coding-Agent conversations unless the owner explicitly allowlists the name in MCP tool visibility; in the main
+// conversation they stay folded and discoverable. Declare high for credential-manager, network-operations,
+// remote-control and endpoint-probing tools; the hub keeps an exact built-in S2 table and never guesses from names.
+const (
+	MCPToolSensitivityNormal  = "normal"
+	MCPToolSensitivityOutward = "outward"
+	MCPToolSensitivityHigh    = "high"
+)
+
+// MCPToolSensitivities are the values of MCPToolSensitivity, in order.
+var MCPToolSensitivities = []string{"normal", "outward", "high"}
+
 // MCPToolInputSchema: the tool's parameters as a JSON Schema object (type object), at most 16 KB, with no enum the
 // stricter model APIs refuse.
 // It stays opaque: A JSON Schema shown to the model; the hub checks its shape at install and never reads its values.
@@ -1419,6 +1436,7 @@ type MCPToolItem struct {
 	Description string             `json:"description"`
 	InputSchema MCPToolInputSchema `json:"input_schema"`
 	Access      string             `json:"access"`
+	Sensitivity string             `json:"sensitivity,omitempty"`
 	// The coding Agents Persona starts get the tool too; honoured only for a package from the official marketplace or
 	// one under extension dev. Without it only the assistant's conversations get it.
 	Agents bool `json:"agents,omitempty"`
@@ -8622,10 +8640,39 @@ const (
 // AssistantApplicabilityModes are the values of AssistantApplicabilityMode, in order.
 var AssistantApplicabilityModes = []string{"limited", "any", "unstated"}
 
+// AssistantEntryPlaceKind: one level of the wide-to-narrow place line.
+// A value this side does not know keeps its raw string and is not Valid.
+type AssistantEntryPlaceKind string
+
+const (
+	AssistantEntryPlaceKindSystem  AssistantEntryPlaceKind = "system"
+	AssistantEntryPlaceKindSpace   AssistantEntryPlaceKind = "space"
+	AssistantEntryPlaceKindProject AssistantEntryPlaceKind = "project"
+	AssistantEntryPlaceKindTask    AssistantEntryPlaceKind = "task"
+)
+
+// AssistantEntryPlaceKinds are the values of AssistantEntryPlaceKind, in order.
+var AssistantEntryPlaceKinds = []AssistantEntryPlaceKind{AssistantEntryPlaceKindSystem, AssistantEntryPlaceKindSpace, AssistantEntryPlaceKindProject, AssistantEntryPlaceKindTask}
+
+// Valid reports whether v is one of AssistantEntryPlaceKinds.
+func (v AssistantEntryPlaceKind) Valid() bool {
+	switch v {
+	case AssistantEntryPlaceKindSystem, AssistantEntryPlaceKindSpace, AssistantEntryPlaceKindProject, AssistantEntryPlaceKindTask:
+		return true
+	}
+	return false
+}
+
+// AssistantEntryPlaceID: the stable slug or id of one place on the applicability line (a system, a space slug, a
+// project or workspace, or a task). Opaque: never parsed.
+type AssistantEntryPlaceID string
+
+// String returns the ID as it is on the wire.
+func (v AssistantEntryPlaceID) String() string { return string(v) }
+
 type AssistantEntryPlace struct {
-	// One level of the wide-to-narrow place line.
-	Kind string `json:"kind"`
-	ID   string `json:"id"`
+	Kind AssistantEntryPlaceKind `json:"kind"`
+	ID   AssistantEntryPlaceID   `json:"id"`
 	// Human-readable place name rendered with the entry.
 	Name string `json:"name,omitempty"`
 }
@@ -10321,14 +10368,46 @@ const (
 // MemoryApplicabilityModes are the values of MemoryApplicabilityMode, in order.
 var MemoryApplicabilityModes = []string{"limited", "any", "unstated"}
 
+// MemoryPlaceKind: one level of the wide-to-narrow applicability line: system (the product or platform the words were
+// said on), space (a space slug, the same vocabulary as origin_space), project (a project or workspace), task (one
+// task or session).
+// A value this side does not know keeps its raw string and is not Valid.
+type MemoryPlaceKind string
+
+const (
+	MemoryPlaceKindSystem  MemoryPlaceKind = "system"
+	MemoryPlaceKindSpace   MemoryPlaceKind = "space"
+	MemoryPlaceKindProject MemoryPlaceKind = "project"
+	MemoryPlaceKindTask    MemoryPlaceKind = "task"
+)
+
+// MemoryPlaceKinds are the values of MemoryPlaceKind, in order.
+var MemoryPlaceKinds = []MemoryPlaceKind{MemoryPlaceKindSystem, MemoryPlaceKindSpace, MemoryPlaceKindProject, MemoryPlaceKindTask}
+
+// Valid reports whether v is one of MemoryPlaceKinds.
+func (v MemoryPlaceKind) Valid() bool {
+	switch v {
+	case MemoryPlaceKindSystem, MemoryPlaceKindSpace, MemoryPlaceKindProject, MemoryPlaceKindTask:
+		return true
+	}
+	return false
+}
+
+// MemoryPlaceID: the stable slug or id of one place, which the hub compares against the conversation's facts (same
+// shape as an entry id). Opaque: never parsed.
+type MemoryPlaceID string
+
+// String returns the ID as it is on the wire.
+func (v MemoryPlaceID) String() string { return string(v) }
+
 // MemoryPlaceRef: one place on the wide-to-narrow applicability line. kind is the level: system (the product or
 // platform the words were said on), space (a space slug, the same vocabulary as origin_space), project (a project or
 // workspace), task (one task or session). id is the stable slug or id the hub compares against the conversation's
 // facts (same shape as an entry id); name is the human-readable name rendered with the entry so the line stands on
 // its own. A place and an ancestor place count as the same line when the hub checks the block.
 type MemoryPlaceRef struct {
-	Kind string `json:"kind"`
-	ID   string `json:"id"`
+	Kind MemoryPlaceKind `json:"kind"`
+	ID   MemoryPlaceID   `json:"id"`
 	// The place's display name, written out so a rendered line never leaves a bare reference such as 'this workspace'.
 	Name string `json:"name,omitempty"`
 }

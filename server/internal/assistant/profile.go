@@ -140,11 +140,8 @@ type Settings struct {
 	TaskWorkspacePreference string `json:"task_workspace_preference,omitempty"`
 	// ReadonlyMode leaves runtime protection unchanged unless the owner opts into prompt-only task constraints.
 	ReadonlyMode string `json:"readonly_mode,omitempty"`
-	// OrchestrationPolicy controls how strictly Persona prescribes task workflows
-	// in prompts and non-safety review/plan ceremony checks.
-	// Empty / "guided" (default) keeps current step-by-step SOPs and checks.
-	// "model_led" keeps all safety, ownership and anti-runaway guardrails while
-	// delegating workflow tactics to the assistant model and surfacing backlog hints.
+	// OrchestrationPolicy selects the autonomy tier: "guided" (conservative default),
+	// "model_led" (balanced), or "autonomous" (opt-in full autonomy, owner Settings REST only).
 	OrchestrationPolicy string `json:"orchestration_policy,omitempty"`
 
 	// These prompt overrides are saved through the owner-approved settings tool.
@@ -405,9 +402,9 @@ type Settings struct {
 	// LoadAllTools: every Persona tool of an assistant conversation is loaded up front, as before #7317. nil is off
 	// (the default): only the frequently used ones are, the rest wait behind ToolSearch (tool_loading.go).
 	LoadAllTools *bool `json:"load_all_tools,omitempty"`
-	// ToolFolding is the ST1 MCP tool-folding switch (#23568); nil/false is off (default, legacy marks byte-identical).
+	// ToolFolding is the MCP tool-folding switch (#23568); ST4 defaults nil to on (toolfold.ToolFoldingEnabled), explicit false is the rollback.
 	ToolFolding *bool `json:"tool_folding,omitempty"`
-	// ToolFoldingSensitive selects S2 treatment at ST4: "exclude" (default) or "fold"; ST1 stores/validates only.
+	// ToolFoldingSensitive selects the ST4 S2 treatment: "exclude" (default scene baseline) or "fold" (fold-only).
 	ToolFoldingSensitive string `json:"tool_folding_sensitive,omitempty"`
 	// NextSuggestions: chats that have no suggestion of their own (Persona's conversations, Codex and the other
 	// runtimes) get the next message suggested by the suggest.next model after a turn (#4644, suggest_next.go). nil is
