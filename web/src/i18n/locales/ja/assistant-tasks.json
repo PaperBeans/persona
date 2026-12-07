@@ -215,6 +215,9 @@
   "multi_handoff_title_other": "{count}件のタスクを開始",
   "carried_over_tasks_other": "前のメインチャットから{count}件を引き継ぎました",
   "multi_handoff_starting": "起動中{count}件",
+  "multi_handoff_waiting_prerequisites": "前提待ち{count}件",
+  "multi_handoff_waiting_for": "{titles} の完了待ち",
+  "multi_handoff_waiting_for_more": "{titles} ほか {count} 件の完了待ち",
   "multi_handoff_failed": "開始失敗{count}件",
   "multi_handoff_interrupted": "中断{count}件",
   "multi_handoff_covered": "対応済み{count}件",
@@ -291,5 +294,8 @@
   "inbox_forward_summary_fallback_other": "{count} 件を監督へ引き継ぎ",
   "inbox_forward_summary_failed_other": "{count} 件転送失敗",
   "inbox_forward_open_message": "元のメッセージ",
-  "inbox_forward_open_link": "リンクを開く"
+  "inbox_forward_open_link": "リンクを開く",
+  "tray_wrapup": "仕上げ",
+  "tray_empty_wrapup": "仕上げるものはありません",
+  "tray_inbox": "受信トレイ"
 }

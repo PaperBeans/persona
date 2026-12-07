@@ -232,6 +232,9 @@
   "carried_over_tasks_one": "Carried over {count} task from last main chat",
   "carried_over_tasks_other": "Carried over {count} tasks from last main chat",
   "multi_handoff_starting": "{count} starting",
+  "multi_handoff_waiting_prerequisites": "{count} waiting on prerequisites",
+  "multi_handoff_waiting_for": "Waiting for {titles}",
+  "multi_handoff_waiting_for_more": "Waiting for {titles} and {count} more",
   "multi_handoff_failed": "{count} failed",
   "multi_handoff_interrupted": "{count} interrupted",
   "multi_handoff_covered": "{count} covered",
@@ -314,5 +317,8 @@
   "inbox_forward_summary_failed_one": "{count} failed",
   "inbox_forward_summary_failed_other": "{count} failed",
   "inbox_forward_open_message": "Original message",
-  "inbox_forward_open_link": "View link"
+  "inbox_forward_open_link": "View link",
+  "tray_wrapup": "Wrap up",
+  "tray_empty_wrapup": "Nothing to wrap up",
+  "tray_inbox": "Inbox"
 }
