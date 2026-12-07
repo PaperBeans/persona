@@ -190,6 +190,7 @@ var ShareRoutes = []string{
 	"GET /api/v1/agent-shares/{share_id}",
 	"GET /api/v1/agent-shares/{share_id}/messages",
 	"PATCH /api/v1/agent-shares/{share_id}",
+	"POST /api/v1/agent-shares/{share_id}/link",
 	"DELETE /api/v1/agent-shares/{share_id}",
 	"GET /api/v1/assistant-shares/conversations/{mid}/{sid}/share-catalog",
 	"POST /api/v1/assistant-shares/conversations/{mid}/{sid}/share-preview",
@@ -199,6 +200,7 @@ var ShareRoutes = []string{
 	"GET /api/v1/assistant-shares/{share_id}",
 	"GET /api/v1/assistant-shares/{share_id}/messages",
 	"PATCH /api/v1/assistant-shares/{share_id}",
+	"POST /api/v1/assistant-shares/{share_id}/link",
 	"DELETE /api/v1/assistant-shares/{share_id}",
 }
 
@@ -398,12 +400,13 @@ type ShareProjectionMessage struct {
 	Message   PublicShareMessage `json:"message"`
 }
 type ShareProjection struct {
-	Complete  bool                     `json:"complete"`
-	Reason    string                   `json:"reason,omitempty"`
-	Frontier  ShareFrontier            `json:"frontier"`
-	Messages  []ShareProjectionMessage `json:"messages"`
-	Omitted   int                      `json:"omitted_messages"`
-	Omissions []string                 `json:"omissions"`
+	Complete       bool                     `json:"complete"`
+	Reason         string                   `json:"reason,omitempty"`
+	Frontier       ShareFrontier            `json:"frontier"`
+	Messages       []ShareProjectionMessage `json:"messages"`
+	Omitted        int                      `json:"omitted_messages"`
+	Omissions      []string                 `json:"omissions"`
+	OmissionCounts map[string]int           `json:"omission_counts,omitempty"`
 }
 
 type modeActorKey struct{}

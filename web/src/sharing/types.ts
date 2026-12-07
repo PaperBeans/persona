@@ -2,7 +2,12 @@
 export type ShareTargetKind = "agent" | "assistant";
 export type Selection = { mode: "all" } | { mode: "from"; from_message_id: string } | { mode: "individual"; message_ids: string[] };
 export type Execution = { kind: "text"; text: string } | { kind: "tool"; tool_id: string; name: string; arguments: string; results: { text: string }[] } | { kind: "agent"; tool_id: string; text: string };
-export interface PublicMessage { message_id: string; role: "user" | "assistant"; text: string; execution?: Execution[] }
+export interface PublicMessage {
+  message_id: string;
+  role: "user" | "assistant";
+  text: string;
+  execution?: Execution[];
+}
 export interface ShareMetadata {
   share_id: string; revision: number; content_version: number;
   selection: { mode: Selection["mode"]; count: number };
@@ -10,6 +15,7 @@ export interface ShareMetadata {
   created_at: string; updated_at: string; expires_at: string;
   status: "active" | "revoked" | "expired";
   publication_status: "frozen" | "live" | "paused"; pause_reason: string | null;
+  public_url?: string;
 }
 export interface Catalog {
   can_share: boolean; reason: string | null; can_include_future: boolean;
@@ -18,13 +24,13 @@ export interface Catalog {
   snapshot_id?: string; snapshot_version?: string; expires_at?: string; complete?: boolean;
   total_messages?: number; omitted_messages?: number; omissions?: string[];
   omission_counts?: Record<string, number>;
+  first_message_at?: string | null;
+  last_message_at?: string | null;
+  recent_messages?: PublicMessage[];
   automated_summary_warning?: boolean;
+  requires_insecure_transport_ack?: boolean;
+  transport_warning?: string | null;
   messages: (PublicMessage & { selectable: boolean })[]; next_cursor?: string | null;
-}
-export interface OwnershipClaimPreview {
-  verification_id: string; verification_version: string; incarnation: string;
-  source_kind: string; complete: boolean; message_count: number;
-  preview: PublicMessage[]; next_cursor: string | null; expires_at: string;
 }
 export interface OwnershipClaimResult {
   owner_subject: string; owner_revision: number; incarnation: string; audit_id: string;
@@ -33,7 +39,7 @@ export interface CreatePolicy {
   snapshot_id: string; snapshot_version: string; selection: Selection;
   include_future: boolean; show_tools: boolean; expires_in_days: 1 | 3 | 7 | 30;
 }
-export interface Acknowledgement { sensitive_content: true; policy_version: number; preview_id: string; insecure_transport?: true }
+export interface Acknowledgement { sensitive_content?: true; policy_version?: number; preview_id?: string; insecure_transport?: true }
 export interface UpdatePolicy {
   expected_revision: number; expected_content_version?: number;
   snapshot_id?: string; snapshot_version?: string; selection?: Selection;

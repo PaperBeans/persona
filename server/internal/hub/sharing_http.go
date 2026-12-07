@@ -19,7 +19,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -33,6 +32,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shareproof"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -266,7 +266,10 @@ func (h *Hub) forwardShareManagement(w http.ResponseWriter, r *http.Request) {
 		err       error
 		soleOwner bool
 	)
-	if !h.isMember() && r.Method == http.MethodPost && isShareClaimRoute(r) {
+	needsSingleOwnerFence := !h.isMember() && !isAssistantShareRoute(r) && ((r.Method == http.MethodPost && isShareClaimRoute(r)) ||
+		(r.Method == http.MethodGet && isShareCatalogRoute(r)) ||
+		(r.Method == http.MethodPost && (r.URL.Path == "/api/v1/agent-shares" || strings.HasSuffix(r.URL.Path, "/share-preview"))))
+	if needsSingleOwnerFence {
 		if fence := h.singleOwnerClaimStore(); fence != nil {
 			binding, soleOwner, release, err = fence.AdmitOwnerWithSingleOwnerFence(ctx, h.hubID(), tokenHash)
 		} else {
@@ -280,7 +283,7 @@ func (h *Hub) forwardShareManagement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	if !h.isMember() && r.Method == http.MethodGet && (isShareCatalogRoute(r) || isShareClaimRoute(r)) {
+	if !h.isMember() && !isAssistantShareRoute(r) && r.Method == http.MethodGet && isShareClaimRoute(r) {
 		if fence := h.singleOwnerClaimStore(); fence != nil && binding.Subject != nil {
 			if ok, checkErr := fence.IsSoleOwnerSubject(ctx, h.hubID(), *binding.Subject); checkErr == nil {
 				soleOwner = ok
@@ -346,7 +349,7 @@ func (h *Hub) forwardShareManagement(w http.ResponseWriter, r *http.Request) {
 				_, _ = w.Write([]byte(`{"can_share":false,"reason":"manager_owner_unbound","can_include_future":false,"messages":[]}`))
 				return
 			}
-			if strings.HasPrefix(r.URL.Path, "/api/v1/assistant-shares/conversations/") || (r.URL.Path == "/api/v1/assistant-shares" && r.Method == http.MethodPost) {
+			if strings.HasPrefix(r.URL.Path, "/api/v1/assistant-shares/conversations/") || (r.URL.Path == "/api/v1/assistant-shares" && r.Method == http.MethodPost) || (strings.HasSuffix(r.URL.Path, "/link") && r.Method == http.MethodPost) {
 				h.shareTransportError(w, r, http.StatusConflict, "manager_owner_unbound")
 				return
 			}
@@ -678,8 +681,8 @@ const (
 )
 
 var (
-	shareTitleTagRe  = regexp.MustCompile(`(?is)<title>.*?</title>`)
-	shareSocialTagRe = regexp.MustCompile(`(?is)\s*<meta\b[^>]*\b(?:property\s*=\s*["']og:[^"']*["']|name\s*=\s*["']twitter:[^"']*["'])[^>]*/?>`)
+	shareTitleTagRe  = lazyre.New(`(?is)<title>.*?</title>`)
+	shareSocialTagRe = lazyre.New(`(?is)\s*<meta\b[^>]*\b(?:property\s*=\s*["']og:[^"']*["']|name\s*=\s*["']twitter:[^"']*["'])[^>]*/?>`)
 )
 
 func sanitizeShareMetaTitle(raw string) string {
@@ -728,7 +731,7 @@ func injectSharePageMeta(doc []byte, title string) []byte {
 	out := shareSocialTagRe.ReplaceAll(doc, nil)
 	titleTag := []byte("<title>" + escDocTitle + "</title>")
 	if shareTitleTagRe.Match(out) {
-		out = shareTitleTagRe.ReplaceAllLiteral(out, titleTag)
+		out = shareTitleTagRe.Regexp().ReplaceAllLiteral(out, titleTag)
 	}
 	metaBlock := []byte(
 		"\n    <meta property=\"og:type\" content=\"article\" />" +

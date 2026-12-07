@@ -586,6 +586,14 @@ delivery went (`todo.answer_delivery`, offered by the hub's hello as `todo_answe
 | New hub, new manager | Pending is `unknown`, then `delivered` or `failed` once settled; a refusal is `failed`, the answer kept. A settlement the hub missed while the manager was away is told again when it connects (answers settled in the last day). |
 | Older app | It reads `todo_send_state` as before; `unknown` then a later final state for the same op id. |
 
+Since #25490 the refused round also stays among the owner's asks, its ask (`todo.ask`, the view's `asks`) saying
+`delivery: "blocked"` and the recorded answer as `chosen`, until it is answered again. Both fields are additive.
+
+| Pair | What happens |
+| --- | --- |
+| New manager, older client | The round shows as an ordinary open ask: the same answer sends the recorded one again; another option is refused 400, as a label that is none of the round's would be. |
+| New client, older manager | No refused round is listed: once refused it leaves the asks, as before. |
+
 ### An activity's summary and the Agent's own words (`activity_summary`, `activity_original`, #24549)
 
 Two optional session fields the manager works out from the node's `activity` line, with words the hub already has in
@@ -696,6 +704,17 @@ column or capability.
 | New client, new manager | The client shows the card as new while `needs_look` is true and sends `opened` when the owner opens it; every device follows the hub's answer. |
 | New client, older manager | No card carries `needs_look`, and an older manager answers `opened` with `400` (not an action the card offers): the client shows nothing as new and ignores that answer. |
 | Older client, new manager | The older client ignores the field and never sends `opened`: the card stays marked for the other devices until one of them opens it or nothing is left on it. |
+
+`entry_count` (#25535) is a new optional field of the card itself (`View.entry_count`, on the card's root only): the one
+number a client that folds the card into an entry shows on it, counted by the hub (the progress card's replies nobody
+answered plus its lines still to sort). It travels inside the stored card like `counts`; no new route, column or
+capability.
+
+| Pair | What happens |
+| --- | --- |
+| New client, new manager | The main chat's Summary entry shows the hub's number. |
+| New client, older manager | No card carries `entry_count`: the entry shows no number, only its mark (and "new" from `needs_look` where the manager has it). |
+| Older client, new manager | The older client ignores the field and keeps drawing the card as it did (pinned, with its counts). |
 
 ### A reply's language (#21695)
 
