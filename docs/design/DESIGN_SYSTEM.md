@@ -2241,7 +2241,7 @@ Drawn as Telegram draws them (#2984), with one look on iPhone / iPad, the web an
 
 | Piece | Look | Interaction | Source |
 | --- | --- | --- | --- |
-| Code block | a title bar on top (iOS `Theme.codeBar`) with the fence's language (none when it names none) and Copy (icon and word); the code under it in the monospaced font on the code well (iOS `Theme.codeBackground`, web `--inset`, Android `JCodeBlock`'s), scrolling sideways | Copy takes the whole block, with the "Copied" notice (and the success haptic on iOS and Android). Copy's hit area is the touch size (44 pt, past the bar's edges on iOS; web `touch-hit`, 44 px). A sideways drag on a wide block still goes to the code | iOS `ReplyCodeBlock` (`apple/Persona/Views/Chat/ReplyBlocks.swift`); web `CodeBlock` (`web/src/ui/Markdown.tsx`), whose bar also has Wrap; Android `CodeBar` (`android/feature/chat/src/main/kotlin/persona/feature/chat/ReplyBlocks.kt`) in `JCodeBlock`'s `header` slot (`android/core/designsystem/src/main/kotlin/persona/core/designsystem/Lists.kt`), so every style's box holds the bar |
+| Code block | a title bar on top (iOS `Theme.codeBar`) with the fence's language (none when it names none) and Copy (icon and word); the code under it in the monospaced font on the code well (iOS `Theme.codeBackground`, web `--inset`, Android `JCodeBlock`'s), scrolling sideways | Copy takes the whole block, with the "Copied" notice (and the success haptic on iOS and Android). Copy's hit area is the touch size (44 pt, past the bar's edges on iOS; web `touch-hit`, 44 px). A sideways drag on a wide block still goes to the code. On the web the bar (with the Put in terminal notice under it) stays at the top of the area that scrolls while a block taller than the window passes under it, on the block's own opaque `--inset`, and leaves with the block's bottom edge (#25133); a short block is unchanged | iOS `ReplyCodeBlock` (`apple/Persona/Views/Chat/ReplyBlocks.swift`); web `CodeBlock` (`web/src/ui/Markdown.tsx`), whose bar also has Wrap; Android `CodeBar` (`android/feature/chat/src/main/kotlin/persona/feature/chat/ReplyBlocks.kt`) in `JCodeBlock`'s `header` slot (`android/core/designsystem/src/main/kotlin/persona/core/designsystem/Lists.kt`), so every style's box holds the bar |
 | Put in terminal (web, #24423) | a third button in a chat's code block bar, after Copy and Wrap in the order read (drawn left of them, so neither moves when it arrives): the terminal icon and the words, the same 24 px chip as Copy. Only on a shell's fences (bash, sh, zsh, fish, shell, console, shell-session, shellsession, terminal), only in a chat (Persona's and an Agent's, `CodeTerminal` from `ChatView`), never while the reply is still being written, and only where it can work: a full device, a hub with `pane_home_space`, a computer online that keeps My terminals (in an Agent's chat, the Agent's), and its switch in Settings (Agent preferences) on. What goes wrong is said in a strip under the bar (`data-code-notice`): the warning or info icon, a plain sentence and small secondary buttons (Retry, Copy, Open Terminal, 44 px tall on a touch screen), with a close button | the command goes into a terminal of My terminals (an Agent's chat: a new tab in the Agent's folder; Persona's: the shell used last) and is typed there without Enter; the Terminal page's toast names the tab and the computer and says to press Enter (touch: tap ⏎). Its hit area is the touch size (`touch-hit`). Rules and fallbacks: docs/web/web.md "Put in terminal" | web `CodeTerminal` (`web/src/ui/code-terminal.ts`), `PutInTerminal` (`web/src/views/chat/PutInTerminal.tsx`, its own chunk), `usePendingPaste` (`web/src/views/terminal/pending-paste.ts`) |
 | Inline code | no background, border or padding (#9477): the system's monospaced face at 0.94 em (SF Mono's x-height is the body's; its wider letters made it look larger), CJK inside it in the body's system face (no font bundled; the web lists the body's CJK families before the generic `monospace`), in an ink a step quieter than the body (iOS `Theme.Reply.codeInk`, web `--ink` and `--ink-2` mixed 55:45, ≥ 4.5:1 on every page and card); words in an ink of their own (a quote, a quieter heading, an agent's quiet words) keep it, and in a written link it is the link's. About 0.12 em of room where it meets a CJK letter directly (iOS a thin space, `InlineCodeGap`; web a margin, `data-gap`), none beside a space or CJK punctuation. Android uses a thin space outside the code style and blends its primary and secondary inks 55:45. HarmonyOS uses Noto Sans Mono at 0.9 em (at 0.94 em, where its x-height matches HarmonyOS Sans, its wider letters looked larger) and a thin space outside the code style; its thin strokes made the 55:45 blend look faded, so its alpha ink is 90 % of the body's black or white (`persona_inline_code_ink`), which reads a step quieter through the lighter face | a click or tap copies it ("Copied"); on the web so do Enter or Space when it is focused, and a pale wash shows under the pointer; a click ending a drag that selected words doesn't, and on Android neither does a tap in a message whose words are selected in place (4.2). Blue is kept for what opens: code that is a path there (inside a link) opens the file, not a copy. On iOS a long press still lifts the message | iOS `CodeCopyMarkdown`, `InlineCodeGap` (PersonaKit), `InlineCodeInk`, `RunFonts`; web `copyInlineCode`, `rehypeLinkedCode`; Android `copyingCode` (a `LinkAnnotation.Clickable` styled as code); HarmonyOS `MarkdownText` `inlineLeaf`, `markCodeGaps` (`core/Markdown.ts`) |
 | Quote | the accent bar on a faint accent card (iOS `Theme.quoteBackground`, web `--accent` at 8%, Android `accentSoft`), a quote mark at the top end (iOS `Theme.Icon.quoteMark`) | longer than about four lines (iOS `Theme.Size.quoteFold`, scaled with the text) it folds with its end faded; a click or tap opens it, its chevron (at the touch size) folds it again. A reply still being written never folds its quotes | iOS `ReplyQuote`, `replyStreaming`; web `ReplyQuote`, `ReplyStreaming`; Android `ReplyQuote`, `LocalReplyStreaming` |
@@ -2603,10 +2603,11 @@ Severity ladder to adopt:
 3. Needs extra choices (keep or remove the worktree): a content-height sheet.
 4. `.alert` for short prompts and text entry, except where the text needs what the alert would cover (below).
 
-One Undo toast on every platform (#18014, HIG-005): a toast that carries an action (Undo) stays at least eight seconds,
-its action has at least a 44 pt (Android 48 dp) target, and it does not time out while the pointer, keyboard focus or
-screen-reader focus is on it. A caller may lengthen the time, never shorten it. On the web this is `UNDO_TOAST_MS` in
-`web/src/ui/atoms.tsx`. No list swipe deletes a to-do for good: the swipe is reversible (with Undo), and permanent delete
+One Undo toast on every platform (#18014, HIG-005): a toast that carries an action (Undo) stays at least five seconds on
+the web and eight on iOS and Android, its action has at least a 44 pt (Android 48 dp) target, and it does not time out
+while the pointer, keyboard focus or screen-reader focus is on it; that hold, not the visible stay, is what gives keyboard
+and screen-reader users their time (#25164). A caller may lengthen the time, never shorten it. On the web this is
+`UNDO_TOAST_MS` in `web/src/ui/atoms.tsx`; on iOS `Theme.Motion.undoToast`, on Android `UndoToastMillis`. No list swipe deletes a to-do for good: the swipe is reversible (with Undo), and permanent delete
 sits in the row's menu or detail behind rung 2. The web never shows the browser's `window.confirm`; every question goes
 through `askConfirm` (`web/src/ui/confirm.tsx`), the shared `Dialog` with Cancel and a button that repeats the verb, and
 `web/src/no-native-confirm.test.ts` keeps it that way. Removing a task always asks, whether or not its Agent ran. On a
@@ -2677,6 +2678,12 @@ user handed to the conversation: the item's summary over the reply, **Send** pri
 the item is still in the Inbox, where it can be turned down. Its state comes from the item, so it is never a second
 count of the same request. The main conversation's **Wrap up: <title>** chips over the composer follow `RouteChip`'s
 capsule, one per open item handed to it, at most two.
+
+On web, the hand-off card, the task-progress reply and the Inbox suggestion's Edit mode share `ReplyDraftEditor`
+(#25135). It uses the field fill, control radius and line border, with a stronger hover border and an accent focus
+indicator. The in-place editors in Assistant name the draft with their existing label and describe it as **Editable**.
+The field grows to fit wrapped text up to 45% of the viewport height, then scrolls. Dragging the native resize handle
+keeps the chosen height while the editor is open. Outdated drafts keep their words on a plain, read-only surface.
 
 Today there are seven mechanisms and the same action can use different ones (DS-24). Archive in the sidebar and mail-account delete have no confirmation and no Undo; to-do swipe delete was replaced by a reversible swipe with Undo (#18014). Only the Mac discards edits with a prompt.
 
@@ -2930,6 +2937,17 @@ background model calls immediately.
 ### 4.8 Pending requests
 
 Question evidence uses the same Android visual answer preference in chat and Needs You. Text Only shows the plain-text summary. Compact makes the evidence expandable from its summary. Auto draws it inline. Graph steps and table sort order are local display controls. Evidence does not open links, send actions, change the view model, or push pages.
+
+For people answering Assistant questions, the headline should summarize the decision in one or two sentences.
+Use an optional body for drafts or rationale, between the headline and its choices. Keep it secondary to the title
+and make long previews expandable in clients that support the body. The Markdown preview is read-only and can
+show paragraphs, compact headings, emphasis, lists, code, quotes and links with safe destinations. It cannot
+execute embedded cards, HTML or interactive diagrams. Structured evidence uses `context_view`.
+
+The server keeps question bodies out of lock-screen and watch notifications and makes a body-bearing question
+open for an answer. Lark and other text channels can show a bounded plain-text excerpt. An expired question keeps
+its headline as the to-do title and carries an excerpt in its notes. Older clients still show the original headline
+and options. Native and web body rendering follows separately from the server contract.
 
 Manager-created Agent question cards keep their identity and the current form when answer delivery fails. A
 selected or typed answer is resolved only after delivery and its outcome are confirmed; a held or uncertain send

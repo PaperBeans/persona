@@ -741,6 +741,11 @@ final class AppModel {
             let nextIntelligentUI = assistantConfig?.intelligentUIV1 == true
             if intelligentUIV1Enabled != nextIntelligentUI { intelligentUIV1Enabled = nextIntelligentUI }
             saveSnapshot()
+            #if os(iOS)
+            if oldValue?.main != assistantConfig?.main || oldValue?.leaders != assistantConfig?.leaders {
+                HomeWidgetWriter.shared.schedule()
+            }
+            #endif
         }
     }
     /// Narrow switch read by `AgentsList` so unrelated `assistantConfig` refreshes do not redraw the Agents list (P5).
@@ -768,7 +773,13 @@ final class AppModel {
     @ObservationIgnored private var directionsReadFor: Set<String> = []
     /// The directions' names by leader conversation id (`GET /api/v1/assistant/leaders`): the sidebar's Directions group
     /// shows these instead of the conversations' titles. Read again with the assistant; empty without leaders.
-    private(set) var directionNames: [String: String] = [:]
+    private(set) var directionNames: [String: String] = [:] {
+        didSet {
+            #if os(iOS)
+            if oldValue != directionNames { HomeWidgetWriter.shared.schedule() }
+            #endif
+        }
+    }
     /// Outside reporting directions by opaque direction id (#8236). The tree is authoritative when present; the flat
     /// leaders endpoint supplies names and navigation targets on older hubs without a tree. Runtime-only, and cleared
     /// with the assistant scope so one hub or manager's directions never appear on another's page.
@@ -805,6 +816,11 @@ final class AppModel {
     /// observers are told reads the new value. Otherwise as `@Observable`'s own setter: an equal value tells no one.
     /// Dictate to Persona left this for the new assistant conversation's visible starter; it is never persisted.
     var dictationRequest: DictationRequest?
+    #if os(iOS)
+    /// One focus request for the visible new-chat composer, with identity across repeated widget taps.
+    var starterComposerFocus: UUID?
+    @ObservationIgnored var homeQuickActionTask: Task<Void, Never>?
+    #endif
     @ObservationIgnored private var currentStore: SessionKey?
     var assistantCurrent: SessionKey? {
         get {
@@ -819,6 +835,9 @@ final class AppModel {
                 if dictationRequest != nil { ShellTrace.shared.note("dictation request cleared by a conversation") }
                 #endif
                 dictationRequest = nil
+                #if os(iOS)
+                starterComposerFocus = nil
+                #endif
             }
             if newValue != old { withMutation(keyPath: \.assistantCurrent) {} }
             UserDefaults.standard.set(newValue?.path ?? "", forKey: "assistant.current")
@@ -1713,6 +1732,7 @@ final class AppModel {
         TodoStore.shared.forget()
         TasksStore.shared.forget()
         ConversationTopicsStore.shared.forget()
+        WebPublishingAvailability.shared.reset()
         OutboundSendersCache.shared.reset()
         cancelAllItemsAutoRetries()
         forgetDemoChats()
@@ -1763,6 +1783,7 @@ final class AppModel {
         TodoStore.shared.forget()
         TasksStore.shared.forget()
         ConversationTopicsStore.shared.forget()
+        WebPublishingAvailability.shared.reset()
         OutboundSendersCache.shared.reset()
         cancelAllItemsAutoRetries()
         forgetDemoChats()
@@ -4515,6 +4536,13 @@ final class AppModel {
             if isHub { textLookup.refresh() }
             // The direction tree changes while the socket is down: read it again on every (re)connect (#4352).
             if isHub, let hubAPI = api { Task { await refreshDirectionTree(hubAPI) } }
+            if isHub, let link = link(group) {
+                if link.isDemo {
+                    WebPublishingAvailability.shared.reset()
+                } else {
+                    WebPublishingAvailability.shared.refresh(api: link.api, group: group)
+                }
+            }
             // Its features say again whether this hub's filing routes are there (#11516), whichever hub is picked now; a
             // page open on the current hub reads again (`hubHellos`).
             DirectionFilings.shared.hello(group)
@@ -6749,6 +6777,10 @@ final class AppModel {
         SavedPromptStore.shared.forget()
         SavedPromptStore.shared.reload()
         ConversationTopicsStore.shared.forget()
+        WebPublishingAvailability.shared.reset()
+        if let hub, !hub.isDemo {
+            WebPublishingAvailability.shared.refresh(api: hub.api, group: hub.group)
+        }
         #if os(iOS)
         refreshStarred(reset: true)
         refreshAssistantNotifications(reset: true)

@@ -217,6 +217,7 @@ export interface AdminOwnerManager {
   owner_label?: string;
   binding_revision: number;
   bound_at?: string;
+  auto_bound?: boolean;
 }
 
 export interface ManagerOwnerBinding {
@@ -678,5 +679,14 @@ export interface AdminArtifactsPauseResponse {
 export interface AdminArtifactRevokeResponse {
   artifact_id: string;
   status: string;
+  revision?: number;
   reason: string;
+}
+
+export interface AdminArtifactPermanentDeleteResponse {
+  artifact_id: string;
+  deleted: boolean;
+  reason: string;
+  audit_id: string;
+  notified_credentials: number;
 }
