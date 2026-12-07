@@ -119,7 +119,7 @@ func (s *Service) recordTaskOutcome(t Todo, doneAt time.Time) {
 	if s.outcomeRecorded(rctx, t.ID, key) {
 		return // another assistant on the same store got there first
 	}
-	all, unlinked := s.taskOutcomeAgents(rctx, t)
+	all, unlinked := s.taskOutcomeAgents(rctx, t, true)
 	agents := repliedAgents(all)
 	closing := s.outcomeClose(t, doneAt)
 	if len(agents) == 0 && closing.empty() {
@@ -205,9 +205,10 @@ func (s *Service) outcomeRecorded(ctx context.Context, todoID, key string) bool 
 }
 
 // outcomeAgents are t's agents that said something last, the most recently linked first: their whole last reply
-// from the transcript, else the session list's clipped last_text.
+// from the transcript (the turn's last text, turnExchange's), else the session list's clipped last_text. The task's
+// lessons read them so (task_lessons.go); only the outcome passes over lead-ins (recordTaskOutcome).
 func (s *Service) outcomeAgents(ctx context.Context, t Todo) ([]outcomeAgent, []unlinkedPane) {
-	all, unlinked := s.taskOutcomeAgents(ctx, t)
+	all, unlinked := s.taskOutcomeAgents(ctx, t, false)
 	return repliedAgents(all), unlinked
 }
 
@@ -216,9 +217,10 @@ func repliedAgents(agents []outcomeAgent) []outcomeAgent {
 	return slices.DeleteFunc(slices.Clone(agents), func(a outcomeAgent) bool { return a.Text == "" })
 }
 
-// taskOutcomeAgents are t's agents still linked, the most recently linked first, each with its last reply (outcomeTurnReply;
-// "" when it has none to read): outcomeAgents' and, for where the work was done, those that said nothing usable too.
-func (s *Service) taskOutcomeAgents(ctx context.Context, t Todo) (out []outcomeAgent, unlinked []unlinkedPane) {
+// taskOutcomeAgents are t's agents still linked, the most recently linked first, each with its last reply ("" when it
+// has none to read): outcomeAgents' and, for where the work was done, those that said nothing usable too. skipLeadIn:
+// the reply is the outcome's (outcomeTurnReply), else the turn's last text (turnExchange's).
+func (s *Service) taskOutcomeAgents(ctx context.Context, t Todo, skipLeadIn bool) (out []outcomeAgent, unlinked []unlinkedPane) {
 	awaitingAnswer := false
 	for i := len(t.Agents) - 1; i >= 0; i-- {
 		a := t.Agents[i]
@@ -236,11 +238,17 @@ func (s *Service) taskOutcomeAgents(ctx context.Context, t Todo) (out []outcomeA
 			continue
 		}
 		awaitingAnswer = awaitingAnswer || taskTurnAwaitingAnswer(items)
-		text, leadIn := outcomeTurnReply(items)
+		var text string
+		leadIn := false
+		if skipLeadIn {
+			text, leadIn = outcomeTurnReply(items)
+		} else {
+			_, text = turnExchange(items)
+		}
 		cwd := a.Cwd
 		if listed {
 			// The list's last_text is the same line a passed-over lead-in was, and one ending as a lead-in is none either.
-			if last := strings.TrimSpace(resolved.LastText); text == "" && !leadIn && !leadsIn(last) {
+			if last := strings.TrimSpace(resolved.LastText); text == "" && !leadIn && (!skipLeadIn || !leadsIn(last)) {
 				text = last
 			}
 			if cwd == "" {
@@ -292,7 +300,8 @@ func leadsIn(text string) bool {
 }
 
 // outcomeClose is what the task's close says besides its agents' replies (#25023): the accepted review's note and
-// each criterion's evidence, and the done report its agent sent its supervisor (report_to_supervisor).
+// each criterion's evidence, and the done report its agent sent its supervisor (report_to_supervisor): its one-line
+// Text, as the supervision messages carry it, never its Detail.
 type outcomeClose struct {
 	Note   string
 	Checks []prompts.TodoOutcomeCheck
@@ -316,7 +325,7 @@ func (s *Service) outcomeClose(t Todo, doneAt time.Time) outcomeClose {
 	}
 	current := func(at time.Time) bool { return t.ReopenedAt == nil || at.After(*t.ReopenedAt) }
 	if p := v.Progress; p != nil && p.Kind == upReportDone && current(p.At) {
-		out.Report = clipMiddle(strings.TrimSpace(cmp.Or(p.Detail, p.Text)), outcomeReplyMax)
+		out.Report = strings.TrimSpace(p.Text) // never Detail: it is the apps' only, no prompt reads it (TaskProgress, #3181)
 	}
 	if len(v.Reviews) == 0 {
 		return out

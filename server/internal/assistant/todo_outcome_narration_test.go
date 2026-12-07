@@ -162,6 +162,31 @@ func TestTaskOutcomeReadsAcceptedReview(t *testing.T) {
 	})
 }
 
+// The done report reaches the outcome model as its one-line Text only: its Detail is the apps' (TaskProgress, #3181),
+// so none of it is in the prompt.
+func TestTaskOutcomeReportTextNotDetail(t *testing.T) {
+	const text, detail = "PR #7 merged, the live check passed", "- Did: private working notes the apps alone show"
+	s, f, todo := outcomeEnv(t, nil, outcomeReply)
+	f.setItems(outcomeLeadInTurn()...)
+	f.outcome = `{"outcome":"PR #7 合并","links":[],"decisions":[],"pitfalls":[]}`
+	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
+	s.superviseTodo(context.Background(), todo.ID, "conv1", []string{"PR 合并"}, 0)
+	// As report_to_supervisor keeps it: in memory (noteProgress).
+	if !s.noteProgress(context.Background(), todo.ID, TaskProgress{Kind: upReportDone, Text: text, Detail: detail, At: time.Now().UTC()}) {
+		t.Fatal("the done report was not kept")
+	}
+	acceptReviewed(t, s, todo, "看过了", "PR 合并")
+	f.mu.Lock()
+	asked := append([]modelCall(nil), f.outcomeAsked...)
+	f.mu.Unlock()
+	if len(asked) != 1 {
+		t.Fatalf("model asked %d times", len(asked))
+	}
+	if user := asked[0].User; !strings.Contains(user, "Agent 的完成报告：\n"+text) || strings.Contains(user, "private working notes") {
+		t.Fatalf("model input, want the report's Text and none of its Detail:\n%s", user)
+	}
+}
+
 // The accepted review gave only evidence and the agent nothing but a lead-in: the model is asked, and when it fails
 // nothing is left to fall back on, so no conclusion is written (no row, no timeline line) and the log says why.
 func TestTaskOutcomeNothingUsableWritesNoConclusion(t *testing.T) {
