@@ -21,13 +21,15 @@ import type { AssistantInfo } from "../../lib/types";
 import { Button, Loading, Pill, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { HubList } from "../Hubs";
-import { About, Devices } from "../SettingsLegacy";
+import { About } from "../settings/About";
+import { Devices } from "../settings/Devices";
 import { AgentGroup } from "../settings/AgentGroup";
 import { ReadGroup } from "../settings/ReadGroup";
 import { ConfigurationManager } from "../settings/ConfigurationManager";
 import { DesktopSettings } from "../settings/DesktopSettings";
 import { DevModeRows } from "../settings/DevModeSettings";
 import { HubSettings } from "../settings/HubSettings";
+import { ManagerModulesPanel } from "../settings/ManagerModulesPanel";
 import { decodeIntegrationsRoute } from "../settings/integrations/compat/legacy-routes";
 import { MeetingGlossaryRow, MeetingServiceRow } from "../settings/MeetingTranscriptionRows";
 import { RecoverySettings } from "../settings/RecoverySettings";
@@ -188,6 +190,7 @@ export function ModulesPage({
 
   return (
     <div data-settings-v2-page="modules">
+      <ManagerModulesPanel manager={linkedManager} />
       {moduleSubpages.length > 0 && (
         <Group anchor="enabled-modules" title={t("settings-v2.section_module_settings")}>
           {moduleSubpages.map((mod) => (
