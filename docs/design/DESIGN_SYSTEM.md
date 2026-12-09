@@ -185,7 +185,7 @@ Defined once in `apple/Shared/StatusPalette.swift:19-39` and shared by the app, 
 | Error | `#D1342C`/`#FF6961` | `#B3261E`/`#FF6961` | red; the `error` phase of `Session.view` (a model error, a usage limit, a refused start, an interrupted run; `docs/protocol/agent-states.md` "Five phases"), Apple only so far (`StatusPalette.error`, P5b of #15397) |
 | Idle / Offline | secondary at 0.55 / 0.3 | secondary | gray |
 
-Needs you is blue on every client (`docs/design/DECISIONS.md`, 11-11). Android reads these values from the generated tokens (`spec/tokens/color.status.json`); the web still uses amber (`web/src/styles.css:233`), DS-01. Waiting in the background is `status.<mode>.backgroundWaiting` there; Android Glass draws it as iOS does (`PersonaPalette.backgroundWaiting`, picked by `PersonaPalette.status(status, waitsInBackground)` as iOS's `Session.stateTone`), and Brief and Board keep Working's colors for it. It is also a count of its own, on every client and in every style: the quick filters and a heading's state counts (`StateCounts`: a computer's or a space's) leave such an agent out of Working and show it with the clock.
+Needs you is blue on every client (`docs/design/DECISIONS.md`, 11-11). Android reads these values from the generated tokens (`spec/tokens/color.status.json`); the web still uses amber (`web/src/styles.css:233`), DS-01. The web's Unread dot (`--status-unread`) is the light value above, not its text green `--green`, which is too dark to tell from the idle dot at mark size (#27865); dark keeps `--green`. Waiting in the background is `status.<mode>.backgroundWaiting` there; Android Glass draws it as iOS does (`PersonaPalette.backgroundWaiting`, picked by `PersonaPalette.status(status, waitsInBackground)` as iOS's `Session.stateTone`), and Brief and Board keep Working's colors for it. It is also a count of its own, on every client and in every style: the quick filters and a heading's state counts (`StateCounts`: a computer's or a space's) leave such an agent out of Working and show it with the clock.
 
 #### Fills, diff, hues, shell neutrals
 
@@ -1742,6 +1742,8 @@ Android's `JMenu` takes a choice list in groups: an action can open a group with
   left: the slides' dots, the Team panel's strip with its scroll buttons, a spreadsheet's sheets docked at the bottom).
 
 ### 3.6 Sheets
+
+- **Icon-only viewer and toolbar actions** use `ToolbarIcon` (in `ViewerChrome.swift`). Styled symbols fit a 20 pt envelope with optical sizes for compact marks and ellipses. The viewer adds the 44 pt target and a round surface for its outer buttons. Split menus explicitly use the primary foreground tint. Confirm and destructive actions keep their semantic colors.
 
 - **Live recording sheet** (#4240, `RecordingLiveSheet`; full screen and dark while it records since #8731, "The meeting room" below): a screen with its own navigation stack for something that keeps running when it is dismissed. It opens by itself when the activity starts, **Hide** or a swipe leaves it, and a one-row card on the page is the way back. After the activity ends the same sheet cross-fades to a wrap-up of what happens next, so the user is not dropped on a list. Reason: a recording is the one task whose controls must stay under the thumb while the user looks at what is being heard, and whose end needs visible follow-through (saved, transcribed, synced, minutes) instead of a word in a list row. A room meeting's sheet (#3862, a phone meeting recording started while the hub listed `meeting_conversation`) shows the meeting page in place of the live view, and after Stop the same page goes on as the meeting's thread in place of the wrap-up ("Meeting page (#3862)" below); ordinary recordings and #3746 meetings keep this sheet's look.
 - **Consent sheet** (#4741, `RecordingDayConsentView`): before something that records other people or sends their words to a model starts for the first time. A large-detent sheet with an inline title: the mode's mark, a heading that says what is about to happen, then one row per point (a `ThemedIcon` in the accent beside the words, read as one element), what the user can do later in a caption, and **Agree** (prominent, the one solid button) over **Not Now** (borderless) pinned at the bottom in a safe-area inset, so both stay in reach at every text size while the points scroll. Agree is the only way to agree; Not Now and a swipe down change nothing. The agreement is stored with the sheet's version, and a new version asks again. The points come from one list (`RecordingDayConsentPoint`) the tests count, not from the view.
@@ -3466,9 +3468,12 @@ The dialog serves everyday owners: plain words, never enrollment, owners, hubs' 
 - **Links as rows.** Each active link is one row: the address (one line, truncated), **Copy** and **Stop sharing**,
   then a quiet line of what it holds and when it expires, and Edit. Stop sharing asks once (4.4 rung 2) and toasts.
   A new link is copied as it is made and marked. Stopped and expired links fold under one header.
-- **A short form.** Messages (All, From a message, Choose) on the shared segmented track; the latest messages and the
-  picker rows render the message's Markdown (share-preview components, clamped to three lines with a fade), never a
-  stripped copy, so no character is lost. The speaker word is kind-specific and the server sends the authoritative
+- **A short form.** Messages (All, From a message, Choose) on the shared segmented track; with All, a card headed by the
+  link's title (the chat's name as the app shows it, the public page's heading) with the count, the time span and the
+  latest messages. The latest messages, the picker rows and the full preview render a reply's Markdown (share-preview
+  components, clamped to three lines with a fade; a table as its cell text, no chrome), never a stripped copy, and the
+  owner's own messages as plain text, as their chat bubble and the public page show them, so no character is lost or
+  rewritten. The speaker word is kind-specific and the server sends the authoritative
   `target_kind` on the public read (legacy Agent shares normalize to `agent`): an assistant-conversation share names the
   assistant with the frozen snapshot `agent_label` — the same name as the header badge, defaulting to "Persona" — while
   an Agent-session share keeps the generic Agent role word; an older hub without the field fails safe to Agent. The owner
@@ -3483,7 +3488,8 @@ The dialog serves everyday owners: plain words, never enrollment, owners, hubs' 
   position this browser used. A paused publication keeps its preference; saving with new messages on resumes it.
 
 The public viewer is a separate, read-only document with the same palette tokens and work details collapsed (section
-4.7). Web: `web/src/sharing/`, `web/public-share/`, sizes in `web/src/ui/share-tokens.ts` (`ShareSize.dialog` 560,
+4.7). Its header and footer lines put a "·" only between items that are there, drawn by each item and clipped at the
+start of a line, so a wrapped line never starts or ends with one. Web: `web/src/sharing/`, `web/public-share/`, sizes in `web/src/ui/share-tokens.ts` (`ShareSize.dialog` 560,
 `ShareSize.sheet` 760 for the full preview); Android: `AgentShareSheet`; server contract in
 `docs/server/agent-sharing.md`.
 
