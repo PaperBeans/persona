@@ -1485,8 +1485,8 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   (`server/scripts/assistant_extract/views.map` has the replay command). Its state (the pages' events, taps and
   refreshes, the card notifications and memo, the card actions waiting for their conversation, the inline views'
   books, the importance judge's workers) is the component's; the root reaches it through `s.viewsComp()`
-  (`views_wire.go`, with its `Host`; `Service.views` is the managed rulebooks' copies). The root keeps the pages'
-  routines (`pages_routine.go`), which are the schedule's, and answers what the views ask of its settings, fleet, task
+  (`views_wire.go`, with its `Host`; `Service.views` is the managed rulebooks' copies). The pages' routines, which are
+  the schedule's, are `assistant/pageroutine` (below). The root answers what the views ask of its settings, fleet, task
   plans and conversation history in `views_wire.go`, so the views name none of the root's types. Two neighbours in the
   `cards_views` test shard are not views and stay in the root too: the approval cards' routing (`card_*.go`, who answers
   an agent's permission card through custody, ask ladders, delegation and the to-dos' supervisors) and the information
@@ -1917,6 +1917,40 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   `service_run.go` starts the loop through a one-line forwarder. The root's integration tests of the policy and the
   switch stay in the root and read the persisted cooldown through `hooks.go`; the component's own tests run on a
   `platformtest.FakeBase`.
+- **The independent session review** is `assistant/sessionreview` (#7891, #1808): the explicit, read-only review of one
+  Agent session's change that the session's menu starts in a disposable snapshot, its acknowledged book (the
+  manager's `assistant.session_reviews` setting, written with compare-and-set), its two routes, the tick that finishes,
+  times out and samples the running reviews and expires the cards nobody answered, the reviewer's turn end, and the
+  result card's Send and Dismiss. `agents_session_review.go` and `agents_session_review_cards.go` moved with the codemod
+  (`server/scripts/assistant_extract/sessionreview.map` has the replay command and the hand edits). The book, once the
+  `Service`'s own field, is the component's; the root reaches it through `s.sessionReviewComp()`
+  (`sessionreview_wire.go`, with its `Host` over `platform.Base` and `platform.Routes`), which makes it on first use in
+  the field that took the book's place, so the `Service` gains no field. It shares the automatic review's coordinator
+  and runner, and asks the rest in its own words: the fleet's machine and its pending cards, the reviewer's start with
+  the source session as its parent (the root builds the custody), whether a card refuses an answer, and the answer's
+  resolution, so no root type is in its signatures. Two reads of the fleet's book stay in the root, because they hold
+  the fleet's locks: the review cards already published, kept while the book cannot be read
+  (`sessionReviewInteractions`), and the listing of a card among the phone's asks with its waiter
+  (`startListedReviewWaiter`, behind the `Host`'s `AwaitListed`). `supervise_autoreview.go`, `supervise_signals.go`,
+  `fleet_events.go`, `fleet_ix.go` and `tools.go` compile unchanged through one-line forwarders in the wire file, and
+  `service.go` changes only that field's line. archguard's start-path and terminal-close checks read the component as
+  they read the root. The root's integration tests run the review through a whole `Service` and reach the book's state
+  through `hooks.go`; the component's own tests run on a `platformtest.FakeBase`.
+- **The page routines** are `assistant/pageroutine` (#7891, #13020): a dashboard page's bound routine following its page
+  (removing the page turns the routine off, restoring it turns it on again, deleting it for good deletes the routine,
+  and a routine whose page is gone is deleted at start-up), the data grant a routine's run gets for its own page, the
+  run's header and the checks that skip a run, and the routine's rule in the owner's words for a watch draft's preview.
+  `pages_routine.go` moved with the codemod (`server/scripts/assistant_extract/pageroutine.map` has the replay command
+  and the hand edits). It holds no state, so the `Service` gains no field: the root makes it at each use through
+  `s.pageRoutine()` (`pageroutine_wire.go`, with its `Host` over `platform.Base`). The routines are the schedule's tasks
+  and the pages are the views', so its `Host` hands over those two components, as the schedule's hands over the
+  knowledge and the models; the rest are narrow questions in its own words, and the wire file reads the origin book and
+  answers a session's recorded origin as values, so no root type is in its signatures. The views and the schedule ask it
+  through the root's adapters of their own `Host`s, which do not widen. `orchestration_policy.go`, `tools.go`,
+  `tool_loading.go`, `fleet_tools.go`, `inbox_bulk.go`, `externalsources_wire.go` and `modules_ports.go` compile
+  unchanged through one-line forwarders in the wire file. The root's integration tests (`pages_routine_test.go`) run the
+  routines through a whole `Service` and the pages' tool and stay in the root, with the run header's prompt goldens; the
+  component's own tests run on a `platformtest.FakeBase`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

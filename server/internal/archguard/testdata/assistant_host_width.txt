@@ -26,6 +26,7 @@ approvaldurable       18   # embeds platform.Base
 autofresh             18   # embeds platform.Base
 externalsources       18   # embeds platform.Base, platform.Request
 urgentcall            17   # embeds platform.Base, platform.Routes
+sessionreview         16   # embeds platform.Base, platform.Routes
 availability          15   # embeds platform.Base, platform.Routes, platform.SessionLookup
 fleetlive             15   # embeds platform.Base
 rulebooks             15   # embeds platform.Base
@@ -36,6 +37,7 @@ platform.Store        14   # the assistant's durable state, the store interface 
 agentnaming           12   # embeds platform.Base, platform.Routes, platform.SessionLookup
 readiness             11   # embeds platform.Base, platform.Routes
 durablehistory        9    # embeds platform.Base, platform.Routes
+pageroutine           9    # embeds platform.Base
 ownerwords/progress   8    # embeds triage.Host
 searchindex           8    # embeds platform.Base, platform.Routes
 northstar             6    # embeds platform.Base, platform.Routes

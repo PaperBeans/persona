@@ -2562,6 +2562,9 @@ final class AppModel {
 
     /// Change only the main conversation's relay policy. Apply it to the transcript after this hub confirms the write.
     func setRoutineRelayReplies(_ on: Bool) async {
+        #if os(iOS)
+        guard mainBackgroundFolded else { return }
+        #endif
         guard let api, let current = assistantConfig?.foldRoutineRelayReplies, current != on else { return }
         do {
             let state = try await api.setAssistant(APIClient.AssistantConfigBody(foldRoutineRelayReplies: on))
@@ -4930,6 +4933,13 @@ final class AppModel {
             #else
             _ = data
             #endif
+        case .uiPlacementsChanged(let event):
+            #if os(iOS)
+            // This belongs to the connection's public owner, independently of the shown assistant.
+            link(group)?.uiPlacements.invalidate(event)
+            #else
+            _ = event
+            #endif
         case .healthStrength:
             if isHub { healthIntakeRevision += 1 }
             ExtensionUIRegistry.shared.invalidate(extension: HealthIntakeUI.id, ui: nil, group: group)
@@ -5191,6 +5201,7 @@ final class AppModel {
         case .healthIntake: "health_intake"
         case .assistantPages: "assistant_pages"
         case .navigation: "navigation"
+        case .uiPlacementsChanged: UIPlacementHello.invalidationType
         case .assistantFeed: "assistant_feed"
         case .assistantView: "assistant_view"
         case .assistantViewAction: "assistant_view_action"

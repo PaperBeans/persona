@@ -247,6 +247,7 @@ go server/internal/assistant/ownerwords/utterance/utteranceadapt core
 go server/internal/assistant/outboundscan core
 go server/internal/assistant/outboundtext core
 go server/internal/assistant/outboundvoice core
+go server/internal/assistant/pageroutine core
 # Ranks the computers for every Agent start (automatic placement, the machines list); only the assistant core calls it.
 go server/internal/assistant/placement core
 go server/internal/assistant/placement/integration core
@@ -286,6 +287,7 @@ go server/internal/assistant/segmentrotate core
 go server/internal/assistant/selfcheck core
 go server/internal/assistant/selfcheck/integration core
 go server/internal/assistant/sessionauth core
+go server/internal/assistant/sessionreview core
 go server/internal/assistant/sessionspatch core
 go server/internal/assistant/settingcard core
 go server/internal/assistant/settings core
