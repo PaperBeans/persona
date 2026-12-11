@@ -1788,7 +1788,7 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   `server/scripts/assistant_extract/notifylog.map`, whose header says why the codemod's rewrite does not fit: the log
   shares the `Service`'s `notifs` book with root code that stays. The book keeps the log's lock and records
   (`notifylog_wire.go`), and `New` is handed both, because the delivery follow-ups (`push_delivery_followup.go`), the
-  owner quotes (`notify_decision_gate.go`) and the snapshot's read (`notified_snapshot.go`) take the same lock, the
+  owner quotes (`notifygate_wire.go`) and the snapshot's read (`notified_snapshot.go`) take the same lock, the
   follow-ups mark records in place, and a test of #19908's lane reads the records; the log's own state (what it read,
   the acknowledged and reopened runs, the early delivery failures and the lock-free view) is the component's, so the
   `Service` gains no field. The root reaches it through `s.notifyLog()`, with its `Host` over `platform.Base` and
@@ -2057,6 +2057,23 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   task plan's centre file. The root's integration tests (`todo_recovery_test.go`) run the recovery through a whole
   `Service` and stay in the root, reaching the delivery's session check through `hooks.go`; the component's own tests
   run on a `platformtest.FakeBase`.
+- **The notify decision gate** is `assistant/notifygate` (#7891): the decision-rights gate that says which
+  `notify_user` and `phone_notify` calls may ring the phone (an owner-subscribed scheduled or watch task, a one-time
+  `owner_quote` verified against the owner's own recent words, an uncapped P0), the same gate under push grading and
+  attention mode for `phone_notify`, the conversations whose scheduled tasks are internal, the gate's arguments in the
+  phone's `phone_notify` schema and the answer a held `phone_notify` gives. `notify_decision_gate.go` moved with the
+  codemod (`server/scripts/assistant_extract/notifygate.map` has the replay command and the hand edits). It holds no
+  state, so the `Service` gains no field: the root makes it at each use through `s.notifyGate()`
+  (`notifygate_wire.go`, with its `Host` over `platform.Base`). Its `Host` asks in its own words, so no root type is
+  in its signatures: the task a conversation was opened for rather than the origin book, the main and supervisor
+  conversations rather than the settings, and whether an owner quote was used up. The quotes used up stay in the
+  root, in the wire file, because they live on the notifications book under its lock (`notifylog_wire.go`).
+  `card_layers.go`'s two card sources (its test parses that file by name) and `fleet_push.go`'s `reportLead` are
+  handed to `New`, and `track_attention.go`'s level cap (#19908's file) is reached through the `Host`, so none is
+  copied. `fleet_tools.go` and `tools.go` compile unchanged through one-line forwarders in the wire file, and the
+  schedule's adapter asks the component for the internal callers. The root's integration tests run the gate through
+  a whole `Service` (the tools, the schedule's live rounds, the tracks' caps, the notifications log) and reach one
+  unexported step through `hooks.go`; the component's own tests run on a `platformtest.FakeBase`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

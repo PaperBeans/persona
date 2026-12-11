@@ -1,4 +1,4 @@
-package assistant
+package notifygate
 
 import (
 	"context"
@@ -18,27 +18,20 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // Server-side decision-rights gate for notify_user and phone_notify when push grading is off (default):
-// only owner decisions (card_layers.go 1-6, ask_user, needs_user, escalated cards), owner-subscribed
+// only owner decisions (the root's card_layers.go 1-6, ask_user, needs_user, escalated cards), owner-subscribed
 // alerts/reminders (category 7: owner-created scheduled/watch tasks and one-time owner_quote verified
 // against the owner's actual words in the conversation), and uncapped P0 may ring the phone.
 // Everything else is suppressed from ringing and recorded in assistant.notifications with its held reason.
 
-const (
-	notifyOwnerQuotesKey   = "assistant.notify_owner_quotes"
-	maxNotifyOwnerQuotes   = 200
-	notifyOwnerQuoteMaxAge = 14 * 24 * time.Hour
-)
-
-type consumedOwnerQuote struct {
-	Key string    `json:"key"`
-	At  time.Time `json:"at"`
-}
-
-type notifyGateDecision struct {
+// Decision is the gate's verdict on one notify_user or phone_notify call: its class, the card source the notice
+// carries, its level after the track's push_cap, why it is held (empty when it may ring), the owner quote to use up
+// once it went out, and whether the phone shows it hushed.
+type Decision struct {
 	GateClass       assistantwire.PushGateClass
 	CardSource      string
 	CappedLevel     string
@@ -47,23 +40,23 @@ type notifyGateDecision struct {
 	Hush            bool
 }
 
-// isInternalScheduleCaller reports whether session is an internal non-owner conversation (Inbox AI twin or
+// IsInternalScheduleCaller reports whether session is an internal non-owner conversation (Inbox AI twin or
 // dedicated background supervisor) whose scheduled tasks must not be treated as owner-subscribed reminders.
-func (s *Service) isInternalScheduleCaller(ctx context.Context, machine, session string) bool {
+func (c *Component) IsInternalScheduleCaller(ctx context.Context, machine, session string) bool {
 	if session == "" {
 		return false
 	}
-	if inbox, known := s.inboxOrigin(ctx, machine, session); known && inbox {
+	if inbox, known := c.host.InboxOrigin(ctx, machine, session); known && inbox {
 		return true
 	}
-	cfg := s.settings(ctx)
-	return cfg.BackgroundSupervisor != "" && session == cfg.BackgroundSupervisor && session != cfg.Main
+	main, supervisor := c.host.MainAndSupervisor(ctx)
+	return supervisor != "" && session == supervisor && session != main
 }
 
 // ownerSubscribedScheduledTask reports whether (machine, session) is currently executing an owner-subscribed
 // scheduled or watch task: either the task's own conversation (RunSessionID / OriginTask) or an active
 // scheduled round in a source conversation (liveRound or a recent un-ended same-chat ScheduleRun).
-func (s *Service) ownerSubscribedScheduledTask(ctx context.Context, machine, session string, now time.Time) (schedule.Task, bool) {
+func (c *Component) ownerSubscribedScheduledTask(ctx context.Context, machine, session string, now time.Time) (schedule.Task, bool) {
 	if session == "" {
 		return schedule.Task{}, false
 	}
@@ -71,15 +64,10 @@ func (s *Service) ownerSubscribedScheduledTask(ctx context.Context, machine, ses
 		now = time.Now().UTC()
 	}
 	// Check live round first (does not require holding sc.mu across helpers).
-	round, hasLiveRound := s.schedule().LiveRound(machine, session, now)
-	var originTaskID string
-	if origins, ok := s.conversationOrigins(); ok {
-		if o, found := origins[session]; found && o.origin == OriginTask && (machine == "" || o.machine == "" || o.machine == machine) {
-			originTaskID = o.ref
-		}
-	}
+	round, hasLiveRound := c.host.Schedule().LiveRound(machine, session, now)
+	originTaskID := c.host.TaskOrigin(machine, session)
 
-	sc, err := s.schedule().LockedSchedule(ctx)
+	sc, err := c.host.Schedule().LockedSchedule(ctx)
 	if err != nil {
 		return schedule.Task{}, false
 	}
@@ -118,7 +106,7 @@ func (s *Service) ownerSubscribedScheduledTask(ctx context.Context, machine, ses
 			continue
 		}
 		delta := now.Sub(run.At)
-		if delta < -reportLead || delta > schedule.RunWatchTimeout {
+		if delta < -c.runLead || delta > schedule.RunWatchTimeout {
 			continue
 		}
 		idx := sc.IndexLocked(run.RefID)
@@ -139,12 +127,12 @@ func (s *Service) ownerSubscribedScheduledTask(ctx context.Context, machine, ses
 	return schedule.Task{}, false
 }
 
-// cappedNotifyLevel applies a track's push_cap (track_attention.go) to a notify_user or phone_notify level.
-func (s *Service) cappedNotifyLevel(ctx context.Context, session, rawLevel string) string {
-	if session == "" || !s.anyTrackCapped(ctx) {
+// cappedNotifyLevel applies a track's push_cap (the root's track_attention.go) to a notify_user or phone_notify level.
+func (c *Component) cappedNotifyLevel(ctx context.Context, session, rawLevel string) string {
+	if session == "" || !c.host.AnyTrackCapped(ctx) {
 		return rawLevel
 	}
-	return cappedLevel(assistantwire.NotifyPush, rawLevel, s.trackPushCap(ctx, session))
+	return c.host.CappedLevel(assistantwire.NotifyPush, rawLevel, c.host.TrackPushCap(ctx, session))
 }
 
 func ownerQuoteToken(machine, session string, it proto.Item, norm string, zeroOcc int) string {
@@ -153,67 +141,10 @@ func ownerQuoteToken(machine, session string, it proto.Item, norm string, zeroOc
 	return hex.EncodeToString(h.Sum(nil)[:16])
 }
 
-func (s *Service) loadOwnerQuotesLocked(ctx context.Context) {
-	if s.notifs.quotesLoaded {
-		return
-	}
-	if st := s.store(); st != nil {
-		var saved []consumedOwnerQuote
-		if found, err := st.Setting(ctx, notifyOwnerQuotesKey, &saved); err == nil && found {
-			s.notifs.ownerQuotes = saved
-		} else if err != nil {
-			s.logf("assistant: load consumed owner quotes: %v", err)
-			return
-		}
-	}
-	s.notifs.quotesLoaded = true
-}
-
-func (s *Service) isOwnerQuoteConsumed(ctx context.Context, token string, now time.Time) bool {
-	if token == "" {
-		return false
-	}
-	cutoff := now.Add(-notifyOwnerQuoteMaxAge)
-	s.notifs.mu.Lock()
-	defer s.notifs.mu.Unlock()
-	s.loadOwnerQuotesLocked(ctx)
-	for _, q := range s.notifs.ownerQuotes {
-		if q.Key == token && (q.At.IsZero() || q.At.After(cutoff)) {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *Service) consumeOwnerNotifyQuote(ctx context.Context, token string, now time.Time) {
-	if token == "" {
-		return
-	}
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-	cutoff := now.Add(-notifyOwnerQuoteMaxAge)
-	s.notifs.mu.Lock()
-	defer s.notifs.mu.Unlock()
-	s.loadOwnerQuotesLocked(ctx)
-	s.notifs.ownerQuotes = slices.DeleteFunc(s.notifs.ownerQuotes, func(q consumedOwnerQuote) bool {
-		return q.Key == token || (!q.At.IsZero() && q.At.Before(cutoff))
-	})
-	s.notifs.ownerQuotes = append(s.notifs.ownerQuotes, consumedOwnerQuote{Key: token, At: now.UTC()})
-	if len(s.notifs.ownerQuotes) > maxNotifyOwnerQuotes {
-		s.notifs.ownerQuotes = slices.Clone(s.notifs.ownerQuotes[len(s.notifs.ownerQuotes)-maxNotifyOwnerQuotes:])
-	}
-	if st := s.store(); st != nil && s.notifs.quotesLoaded {
-		if err := st.PutSetting(ctx, notifyOwnerQuotesKey, s.notifs.ownerQuotes); err != nil {
-			s.logf("assistant: save consumed owner quotes: %v", err)
-		}
-	}
-}
-
 // verifyOwnerNotifyQuote checks quote verbatim against the owner's own recent messages in (machine, session)
 // (excluding forwarded messages, scheduled prompts, and relays via ItemSource == nil && From == "") and ensures
 // each owner request authorizes at most one notification.
-func (s *Service) verifyOwnerNotifyQuote(ctx context.Context, machine, session, quote string, now time.Time) (token, heldReason string) {
+func (c *Component) verifyOwnerNotifyQuote(ctx context.Context, machine, session, quote string, now time.Time) (token, heldReason string) {
 	quote = strings.Join(strings.Fields(quote), " ")
 	if utf8.RuneCountInString(quote) < urgentcall.QuoteMin {
 		return "", assistantwire.PushHeldDecisionGateQuoteUnverified
@@ -224,8 +155,8 @@ func (s *Service) verifyOwnerNotifyQuote(ctx context.Context, machine, session, 
 	var res struct {
 		Items []proto.Item `json:"items"`
 	}
-	if err := s.call(ctx, machine, DeviceSessionItems, map[string]any{"session_id": session, "turns": urgentcall.QuoteTurns}, &res); err != nil {
-		s.logf("assistant: verify notify owner_quote (%s/%s): %v", machine, short(session), err)
+	if err := c.host.Call(ctx, machine, assistantwire.DeviceSessionItems, map[string]any{"session_id": session, "turns": urgentcall.QuoteTurns}, &res); err != nil {
+		c.host.Logf("assistant: verify notify owner_quote (%s/%s): %v", machine, textfmt.Short(session), err)
 		return "", assistantwire.PushHeldDecisionGateQuoteUnverified
 	}
 	if now.IsZero() {
@@ -258,7 +189,7 @@ func (s *Service) verifyOwnerNotifyQuote(ctx context.Context, machine, session, 
 			continue
 		}
 		tok := ownerQuoteToken(machine, session, it, norm, zeroOcc[i])
-		if s.isOwnerQuoteConsumed(ctx, tok, now) {
+		if c.host.QuoteConsumed(ctx, tok, now) {
 			matchedUsed = true
 			continue
 		}
@@ -270,13 +201,13 @@ func (s *Service) verifyOwnerNotifyQuote(ctx context.Context, machine, session, 
 	return "", assistantwire.PushHeldDecisionGateQuoteUnverified
 }
 
-// classifyNotifyAlert computes the server-authoritative decision-rights gate class for notify_user and phone_notify.
+// Classify computes the server-authoritative decision-rights gate class for notify_user and phone_notify.
 // It applies track push_cap first and never trusts model self-report for owner-subscribed or decision claims.
-func (s *Service) classifyNotifyAlert(ctx context.Context, machine, session, rawLevel, ownerQuote, defaultSource string, now time.Time) notifyGateDecision {
-	capped := s.cappedNotifyLevel(ctx, session, rawLevel)
+func (c *Component) Classify(ctx context.Context, machine, session, rawLevel, ownerQuote, defaultSource string, now time.Time) Decision {
+	capped := c.cappedNotifyLevel(ctx, session, rawLevel)
 	// A track explicitly capped at P2 (silent background) never rings under the default gate either.
 	if capped == assistantwire.LevelP2 {
-		return notifyGateDecision{
+		return Decision{
 			GateClass:   assistantwire.PushGateSilent,
 			CardSource:  defaultSource,
 			CappedLevel: capped,
@@ -284,21 +215,21 @@ func (s *Service) classifyNotifyAlert(ctx context.Context, machine, session, raw
 		}
 	}
 	// 1. Server-verified owner-subscribed scheduled or watch task (category 7).
-	if _, ok := s.ownerSubscribedScheduledTask(ctx, machine, session, now); ok || s.ownerSubscribedExternalWatch(ctx, machine, session, now) {
-		return notifyGateDecision{
+	if _, ok := c.ownerSubscribedScheduledTask(ctx, machine, session, now); ok || c.host.OwnerSubscribedExternalWatch(ctx, machine, session, now) {
+		return Decision{
 			GateClass:   assistantwire.PushGateSubscribed,
-			CardSource:  cardNotifyScheduled,
+			CardSource:  c.scheduledCard,
 			CappedLevel: capped,
 		}
 	}
 	// 2. Server-verified one-time owner request in the conversation ("tell me when X is ready", category 7).
 	quoteRejectReason := ""
 	if strings.TrimSpace(ownerQuote) != "" {
-		token, reject := s.verifyOwnerNotifyQuote(ctx, machine, session, ownerQuote, now)
+		token, reject := c.verifyOwnerNotifyQuote(ctx, machine, session, ownerQuote, now)
 		if reject == "" && token != "" {
-			return notifyGateDecision{
+			return Decision{
 				GateClass:       assistantwire.PushGateSubscribed,
-				CardSource:      cardNotifyOwnerAsked,
+				CardSource:      c.ownerAskedCard,
 				CappedLevel:     capped,
 				ConsumeQuoteKey: token,
 			}
@@ -307,7 +238,7 @@ func (s *Service) classifyNotifyAlert(ctx context.Context, machine, session, raw
 	}
 	// 3. Explicit P0 urgency after track push_cap.
 	if capped == assistantwire.LevelP0 {
-		return notifyGateDecision{
+		return Decision{
 			GateClass:   assistantwire.PushGateUrgent,
 			CardSource:  defaultSource,
 			CappedLevel: capped,
@@ -317,7 +248,7 @@ func (s *Service) classifyNotifyAlert(ctx context.Context, machine, session, raw
 	if quoteRejectReason != "" {
 		reason = quoteRejectReason
 	}
-	return notifyGateDecision{
+	return Decision{
 		GateClass:   assistantwire.PushGateSilent,
 		CardSource:  defaultSource,
 		CappedLevel: capped,
@@ -325,12 +256,12 @@ func (s *Service) classifyNotifyAlert(ctx context.Context, machine, session, raw
 	}
 }
 
-// evaluatePhoneNotifyGate applies the same push_cap, decision-rights gate, effective
+// EvaluatePhoneNotify applies the same push_cap, decision-rights gate, effective
 // push-grading configuration, and attention-mode verdict to phone_notify as notify_user.
-func (s *Service) evaluatePhoneNotifyGate(ctx context.Context, machine, session, space, rawLevel, ownerQuote string, now time.Time) (allow bool, heldReason string, decision notifyGateDecision) {
-	decision = s.classifyNotifyAlert(ctx, machine, session, rawLevel, ownerQuote, "phone_notify", now)
-	hello := s.hello(ctx)
-	attn := s.attentionNow(ctx)
+func (c *Component) EvaluatePhoneNotify(ctx context.Context, machine, session, space, rawLevel, ownerQuote string, now time.Time) (allow bool, heldReason string, decision Decision) {
+	decision = c.Classify(ctx, machine, session, rawLevel, ownerQuote, "phone_notify", now)
+	hello := c.host.Hello(ctx)
+	attn := c.host.AttentionNow(ctx)
 	if !hello.QuietPush && !attn.Active() {
 		if decision.GateClass == assistantwire.PushGateSilent {
 			return false, decision.HeldReason, decision
@@ -349,13 +280,15 @@ func (s *Service) evaluatePhoneNotifyGate(ctx context.Context, machine, session,
 	result := assistantwire.DecidePhoneNotify(assistantwire.PhoneNotifyDecisionInput{
 		Effective: cfg, Base: baseCfg, Attention: attn,
 		GateClass: decision.GateClass, CappedLevel: decision.CappedLevel, HeldReason: decision.HeldReason,
-		Track: space, MachineID: wireids.MachineID(machine), SessionID: wireids.SessionID(session), IsMain: s.isMain(ctx, session),
+		Track: space, MachineID: wireids.MachineID(machine), SessionID: wireids.SessionID(session), IsMain: c.host.IsMain(ctx, session),
 	})
 	decision.CappedLevel, decision.Hush = result.Level, result.Hush
 	return result.Allow, result.HeldReason, decision
 }
 
-func phoneNotifyHeldText(l i18n.Lang, reason string) string {
+// HeldText is what a phone_notify the gate held answers the model, in language l, for the held reason: the phone
+// showed nothing, and why.
+func HeldText(l i18n.Lang, reason string) string {
 	switch reason {
 	case assistantwire.PushHeldDecisionGate:
 		return i18n.T(l, "assistant-notify.phone_notify_decision_gate")
@@ -374,10 +307,10 @@ type phoneNotifyPropSchema struct {
 	Description string   `json:"description,omitempty"`
 }
 
-// augmentPhoneNotifyTools adds the server-evaluated gate arguments (push_level, owner_quote) to the phone-advertised
-// phone_notify schema so strict MCP tool callers can supply them; fleet_tools strips caller-supplied gate fields before
-// calling AppPhone and restores hush only from the server verdict.
-func augmentPhoneNotifyTools(tools []proto.Tool) []proto.Tool {
+// AugmentPhoneNotifyTools adds the server-evaluated gate arguments (push_level, owner_quote) to the phone-advertised
+// phone_notify schema so strict MCP tool callers can supply them; the root's fleet_tools.go strips caller-supplied
+// gate fields before calling AppPhone and restores hush only from the server verdict.
+func AugmentPhoneNotifyTools(tools []proto.Tool) []proto.Tool {
 	if len(tools) == 0 {
 		return tools
 	}

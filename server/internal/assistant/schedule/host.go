@@ -101,7 +101,7 @@ type Host interface {
 	IsInboxAgent(sessionID string) bool
 	// IsInboxModelCall is Service.isInboxModelCall (1 uses).
 	IsInboxModelCall(ctx context.Context, machine string, session string, originHint string) bool
-	// IsInternalScheduleCaller is Service.isInternalScheduleCaller (2 uses).
+	// IsInternalScheduleCaller is the notify gate's IsInternalScheduleCaller (notifygate.Component) (2 uses).
 	IsInternalScheduleCaller(ctx context.Context, machine string, session string) bool
 	// IsPageRoutineSession is the page routines' IsSession (pageroutine.Component) (1 uses).
 	IsPageRoutineSession(ctx context.Context, session string) bool

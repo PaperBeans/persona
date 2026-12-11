@@ -207,6 +207,41 @@ class PhoneControlSessionTest {
     }
 
     @Test
+    fun afterAStopOnThePhoneOnlyTheEndOfTheTaskCounts() = runTest {
+        val rec = Recorder()
+        val ex = executor(rec)
+        ex.session("task_id" to "t1", "status" to "waiting_on_phone", "waiting_for" to "payment", "summary" to "Confirm the payment")
+        assertTrue(ex.stopFromPhone())
+        val attention = rec.attention.toList()
+        val overlay = rec.overlay.toList()
+        val lifecycle = rec.lifecycle.toList()
+
+        // What the hub may still send before it reads stop_requested: the request repeated (also one that needs the
+        // full screen), a status, a step, a retry with clear_flags.
+        ex.session("task_id" to "t1", "status" to "waiting_on_phone", "waiting_for" to "payment", "summary" to "Confirm the payment")
+        ex.session("task_id" to "t1", "status" to "waiting_on_phone", "summary" to "Unlock the phone", "requires_foreground" to true)
+        ex.session("task_id" to "t1", "status" to "running", "step" to 7, "summary" to "Paying")
+        val retried = ex.control("task_id" to "t1", "status" to "running", "clear_flags" to true)
+
+        assertEquals("no new request, no notification", attention, rec.attention)
+        assertEquals("the stopped capsule is not brought back", overlay, rec.overlay)
+        assertEquals("the connection is not kept for the task again", lifecycle, rec.lifecycle)
+        assertEquals(HandoverPhase.NONE, ex.controlState.value.handoverPhase)
+        assertTrue(retried.flag("stop_requested"))
+        val polled = ex.control("task_id" to "t1")
+        assertTrue("clear_flags does not undo the stop", polled.flag("stop_requested"))
+        assertTrue(polled.flag("user_cancelled"))
+        assertTrue(ex.tap("a1").flag("cancelled_on_phone"))
+        assertTrue(rec.taps.isEmpty())
+
+        // The hub ends the task: that one is taken.
+        ex.session("task_id" to "t1", "status" to "cancelled", "summary" to "Stopped on the phone")
+        assertEquals("cancelled", rec.overlay.last().status)
+        assertFalse(rec.overlay.last().active)
+        assertNull(ex.controlState.value.taskId)
+    }
+
+    @Test
     fun aTerminalStatusEndsTheTaskAndClearsTheRequest() = runTest {
         val rec = Recorder()
         val ex = executor(rec)

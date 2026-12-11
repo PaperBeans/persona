@@ -259,6 +259,11 @@ var movedClusters = []struct {
 	// prefix; the root's integration tests keep their files' names. The rest of step 4 (the delivery outbox, the PR
 	// delivery, the context handoff and snapshot, the plan recovery and the continuation guards) stays in the root.
 	{"assistant", "assistant/task/recovery", []string{"todo_recovery"}, nil},
+	// The notify decision gate (#7891): which notify_user and phone_notify calls may ring the phone, under push
+	// grading too, the internal schedule callers, phone_notify's gate arguments and its held answer. notifygate_wire.go
+	// (the Host, the owner quotes' bookkeeping on the notifications book, and the forwarders fleet_tools.go and
+	// tools.go call) matches no prefix; the root's integration tests keep their file's name.
+	{"assistant", "assistant/notifygate", []string{"notify_decision_gate"}, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

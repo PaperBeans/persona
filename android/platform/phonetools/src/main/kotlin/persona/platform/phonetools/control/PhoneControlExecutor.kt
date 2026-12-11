@@ -453,14 +453,18 @@ class PhoneControlExecutor(
         ensureSessionTaskId(taskId)
         rememberStep(body.int("step") ?: lastKnownStep)
         body.string("app")?.let { lastApp = it }
-        if (body.bool("clear_flags") == true) {
+        // A stop on the phone is final: until the hub ends the task, a non-terminal update (a repeated
+        // waiting_on_phone, a running sent before the hub read stop_requested, a retry) neither asks for the person
+        // again, nor shows the task as running, nor clears the flags the hub has yet to read.
+        val stopped = _controlState.value.stopRequested && status !in TERMINAL_STATUSES
+        if (body.bool("clear_flags") == true && !stopped) {
             setControl(OverlayControlState(taskId = taskId))
             setAttention(null)
         }
         // The person's choices as they stand before this call; a poll (no status) reads them and changes nothing.
         val control = _controlState.value
         when {
-            status.isEmpty() -> Unit
+            status.isEmpty() || stopped -> Unit
             status in TERMINAL_STATUSES -> {
                 setAttention(null)
                 publish(status = status, summary = summary.ifBlank { copy.labelFor(status) }, active = false)

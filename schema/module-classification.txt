@@ -231,6 +231,7 @@ go server/internal/assistant/modruntime/integration core
 go server/internal/assistant/navprefs core
 go server/internal/assistant/nodeupdate core
 go server/internal/assistant/northstar core
+go server/internal/assistant/notifygate core
 go server/internal/assistant/notifylog core
 go server/internal/assistant/outboundonce core
 go server/internal/assistant/overviewdigest core

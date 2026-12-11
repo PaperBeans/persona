@@ -15,7 +15,7 @@ import (
 
 // The notifications log's side of the root package (internal/assistant/notifylog): the component on first use, its
 // Host, the book the log shares with the follow-ups of a push nobody got (push_delivery_followup.go), the owner quotes
-// (notify_decision_gate.go) and the snapshot's read (notified_snapshot.go), and the entry the root's writers fill.
+// (notifygate_wire.go) and the snapshot's read (notified_snapshot.go), and the entry the root's writers fill.
 
 // notificationBook is the Service's notifications book (Service.notifs). The log's lock and records are here, not in
 // the component, which New is handed them: the root's follow-ups, quotes and snapshot read take the same lock, the

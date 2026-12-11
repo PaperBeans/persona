@@ -106,7 +106,9 @@ tap or type while a task runs. It is off by default and needs the app's accessib
 - `session` carries `status`, `step`, `summary`, `waiting_for`, `app`, `requires_foreground`, `handover_hint`; a call with only `task_id` reads the person's
   choices without changing anything, and `clear_flags` resets them. They come back as `overlay_control` (`paused`,
   `takeover_requested`, `stop_requested`, `resumed_from_phone`, `user_cancelled`, `handover_phase`), and an `action` is refused while the
-  task is paused (`paused_on_phone`), taken over (gated, `manual_takeover`) or stopped (`cancelled_on_phone`).
+  task is paused (`paused_on_phone`), taken over (gated, `manual_takeover`) or stopped (`cancelled_on_phone`). After a
+  stop only a terminal `status` (`done`, `failed`, `cancelled`) is taken; other updates, `clear_flags` included, are
+  ignored, so the capsule and the notification stay stopped and `stop_requested` stays set until the hub ends the task.
 - Safety gates (`control/SafetyGatePolicy`) stop before payments and transfers (switchable, on by default), and always
   before biometric prompts and puzzle or slider checks. A gated action is not performed: the call returns it as gated,
   and the extension waits for the person to finish that step on the phone (until its own timeout).

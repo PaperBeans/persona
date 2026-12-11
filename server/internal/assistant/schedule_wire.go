@@ -173,7 +173,7 @@ func (h scheduleHost) IsInboxModelCall(ctx context.Context, machine string, sess
 }
 
 func (h scheduleHost) IsInternalScheduleCaller(ctx context.Context, machine string, session string) bool {
-	return h.s.isInternalScheduleCaller(ctx, machine, session)
+	return h.s.notifyGate().IsInternalScheduleCaller(ctx, machine, session)
 }
 
 func (h scheduleHost) IsPageRoutineSession(ctx context.Context, session string) bool {
