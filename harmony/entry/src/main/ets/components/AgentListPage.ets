@@ -24,6 +24,7 @@ import { util } from '@kit.ArkTS';
 import { ClientModel } from '../models/ClientModel';
 import { PhoneChatForward } from '../models/PhoneChatForward';
 import { AgentDecisionCard, AgentDecisionQueue } from '../models/AgentDecisionQueue';
+import { AgentSessionControls } from './SessionTools';
 import { AgentWorkspace, AgentWorkspaceGroup, agentGroupingLabels, NEEDS_GROUP } from '../models/AgentWorkspace';
 import { ProjectAgent, ProjectCatalog, ProjectWorktree } from '../models/ProjectCatalog';
 import { AgentFamilyLine, FamilyDisclosureButton } from './AgentFamilyLine';
@@ -348,6 +349,8 @@ export struct AgentListPage {
   private rowBindingScope: string = '';
   private groupBindingSequence: number = 0;
   @Local editorOpen: boolean = false;
+  @Local private accessOpen: boolean = false;
+  @Local private accessRow: ResourceRow | undefined = undefined;
   @Local editingRow: ResourceRow | undefined;
   @Local renameTitle: string = '';
   @Local renameTab: string = '';
@@ -410,7 +413,7 @@ export struct AgentListPage {
     else this.environment.leaveTextInput();
   }
 
-  aboutToDisappear(): void { this.pinnedReordering = false; this.setAgentInputFocus('search', false); this.setAgentInputFocus('rename_title', false); this.setAgentInputFocus('rename_tab', false); this.shiftHeld = false; if (this.needsTickTimer !== -1) { clearInterval(this.needsTickTimer); this.needsTickTimer = -1; } this.listMoving = false; this.directoryPending = false; this.bindingsPending = false; this.stopClock(); if (!this.externalSearchControls) this.taskGrouping.clear(); this.stopDecisionEvents?.(); this.retireDecisions(); this.resetSearchReveal(); this.editorOpen = false; this.filterSheetOpen = false; this.personalAgentsSheetOpen = false; this.closeSpaceOpen = false; this.closeSpaceTarget = null; this.closeSpacePreview = null; this.closeSpaceEpoch++; this.startDefaultsLoadSeq++; this.startDefaultsPendingScope = ''; this.startDefaultsPolicy = undefined; this.startDefaultsScope = ''; this.editingAdmission = undefined; this.workspace.revokeRowActions(); if (!this.retainWorkspace) this.workspace.hide(); }
+  aboutToDisappear(): void { this.pinnedReordering = false; this.setAgentInputFocus('search', false); this.setAgentInputFocus('rename_title', false); this.setAgentInputFocus('rename_tab', false); this.shiftHeld = false; if (this.needsTickTimer !== -1) { clearInterval(this.needsTickTimer); this.needsTickTimer = -1; } this.listMoving = false; this.directoryPending = false; this.bindingsPending = false; this.stopClock(); if (!this.externalSearchControls) this.taskGrouping.clear(); this.stopDecisionEvents?.(); this.retireDecisions(); this.resetSearchReveal(); this.editorOpen = false; this.filterSheetOpen = false; this.personalAgentsSheetOpen = false; this.accessOpen = false; this.accessRow = undefined; this.closeSpaceOpen = false; this.closeSpaceTarget = null; this.closeSpacePreview = null; this.closeSpaceEpoch++; this.startDefaultsLoadSeq++; this.startDefaultsPendingScope = ''; this.startDefaultsPolicy = undefined; this.startDefaultsScope = ''; this.editingAdmission = undefined; this.workspace.revokeRowActions(); if (!this.retainWorkspace) this.workspace.hide(); }
 
   private startClock(): void {
     this.clock = Date.now();
@@ -418,9 +421,9 @@ export struct AgentListPage {
   }
   private stopClock(): void { if (this.clockTimer !== -1) { clearInterval(this.clockTimer); this.clockTimer = -1; } }
 
-  @Monitor('active') visibleChanged(): void { if (!this.active) { this.pinnedReordering = false; this.listMoving=false; this.directoryPending=false; this.bindingsPending=false; } if (this.active) this.startClock(); else this.stopClock(); if (this.active) { this.reloadDecisions(); this.refreshPersonalAgents().catch(() => undefined); } else this.retireDecisions(); if (!this.active) { this.resetSearchReveal(); this.editorOpen = false; this.filterSheetOpen = false; this.personalAgentsSheetOpen = false; this.editingRow = undefined; this.editingAdmission = undefined; this.workspace.revokeRowActions(); if (!this.retainWorkspace) this.workspace.hide(); } else this.activateWorkspace(); }
+  @Monitor('active') visibleChanged(): void { if (!this.active) { this.pinnedReordering = false; this.listMoving=false; this.directoryPending=false; this.bindingsPending=false; } if (this.active) this.startClock(); else this.stopClock(); if (this.active) { this.reloadDecisions(); this.refreshPersonalAgents().catch(() => undefined); } else this.retireDecisions(); if (!this.active) { this.resetSearchReveal(); this.editorOpen = false; this.filterSheetOpen = false; this.personalAgentsSheetOpen = false; this.accessOpen = false; this.accessRow = undefined; this.editingRow = undefined; this.editingAdmission = undefined; this.workspace.revokeRowActions(); if (!this.retainWorkspace) this.workspace.hide(); } else this.activateWorkspace(); }
   @Monitor('model.forgottenEpoch') forgottenChanged(): void { this.retireDecisions(); this.reloadDecisions(); this.workspace.forgetHub(this.model.forgottenProfile); if (this.editingRow?.group === this.model.forgottenProfile) { this.editorOpen = false; this.editingRow = undefined; this.editingAdmission = undefined; } }
-  @Monitor('model.profile') profileChanged(): void { this.pinnedReordering = false; this.taskGrouping.clear(); this.retireDecisions(); this.reloadDecisions(); this.resetSearchReveal(); this.editorOpen = false; this.personalAgentsSheetOpen = false; this.personalAgentCount = 0; this.editingAdmission = undefined; this.syncRowBindings(); if (!this.active) return; this.activateWorkspace(); this.refreshPersonalAgents().catch(() => undefined); }
+  @Monitor('model.profile') profileChanged(): void { this.pinnedReordering = false; this.taskGrouping.clear(); this.retireDecisions(); this.reloadDecisions(); this.resetSearchReveal(); this.editorOpen = false; this.personalAgentsSheetOpen = false; this.accessOpen = false; this.accessRow = undefined; this.personalAgentCount = 0; this.editingAdmission = undefined; this.syncRowBindings(); if (!this.active) return; this.activateWorkspace(); this.refreshPersonalAgents().catch(() => undefined); }
   @Monitor('selectedRow') externalSelectionChanged(): void { this.workspace.selectExternal(this.selectedRow); }
   @Monitor('model.directorySessions', 'model.directoryReady') directoryChanged(): void { if (this.active && !this.listMoving) this.reloadDecisions(); }
   @Computed get machineRosterKey(): string {
@@ -1721,6 +1724,11 @@ export struct AgentListPage {
   @Builder rowMenu(binding:BoundAgentRow) { this.sessionMenu(binding.bound.value,binding.presentation.spaceName) }
   @Builder sessionMenu(row:ResourceRow,spaceName:string) {
     Menu() {
+      if (row.kind === 'session' && row.machine && (row.session || row.id) && this.model.directoryOwnerFor(row)) {
+        MenuItem({ content: tr('wave44b_session_controls') })
+          .constraintSize({ minHeight: Tokens.touch }).accessibilityText(tr('wave44b_session_controls'))
+          .onClick(() => { this.accessRow = row; this.accessOpen = true; })
+      }
       MenuItem({ content: tr('batch_select_row') })
         .onClick(() => {
           Haptics.selection();
@@ -2751,6 +2759,12 @@ export struct AgentListPage {
     .margin({ left: this.floatingStatusCards ? 16 : 4, right: this.floatingStatusCards ? 16 : 4, top: Tokens.spaceS, bottom: Tokens.spaceXs })
   }
 
+  @Builder sessionAccessSheet() {
+    if (this.accessOpen && this.accessRow && this.model.directoryOwnerFor(this.accessRow)) {
+      AgentSessionControls({ model: this.model.directoryOwnerFor(this.accessRow)!, row: this.accessRow })
+    }
+  }
+
   @Builder personalAgentsSheetBuilder() {
     PersonalAgentsSheet({
       model: this.model,
@@ -3599,6 +3613,12 @@ export struct AgentListPage {
         title: { title: tr('agent_filters_title') }, height: SheetSize.FIT_CONTENT, showClose: true,
         onAppear: () => { this.filterReady = true; this.measureFilters(); }, onDisappear: () => this.filterReady = false
       })
+      Column() {}
+        .width(0).height(0)
+        .bindSheet($$this.accessOpen, this.sessionAccessSheet(), {
+          title: { title: tr('wave44b_session_controls') }, height: SheetSize.LARGE, showClose: true,
+          onDisappear: () => { this.accessRow = undefined; }
+        })
       Column() {}
         .width(0).height(0)
         .bindSheet($$this.editorOpen, this.renameForm(), { title: { title: tr('rename') }, height: SheetSize.MEDIUM, showClose: true })

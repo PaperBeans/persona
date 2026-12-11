@@ -328,7 +328,7 @@ func (g superviseSignal) id() string {
 	if g.Kind == sigPRConflict && g.PRURL != "" {
 		return g.Todo + "|" + g.Kind + "@" + g.PRURL
 	}
-	if g.Kind == sigRecovered && hasTodoDelivery(g) {
+	if g.Kind == sigRecovered && hasTodoDelivery(g) || g.Kind == sigOwnerWords {
 		return g.Todo + "|" + g.Kind + "@" + g.Key
 	}
 	if g.Kind == sigPRMerged {
@@ -402,7 +402,7 @@ func (g superviseSignal) custodyClass() custody.Class {
 	case sigNeedsYou, sigAsk, sigEscalated, sigDecide, sigDecisionReply, sigParkDecided, sigOwnerCannot, sigRecheck,
 		sigUndecidable, sigDeliveryHold, sigAdmissionWait, sigCardlessWait, sigStuck, sigStuckEscalated, sigParkedDue,
 		sigParkContactDue, sigParkPRReviewDue, sigTodoReady, sigNeedsUserExternalInfo, sigOutageRecovery, sigOwnerPresent,
-		sigTopicFollowup, sigPRConflict, sigEstimateDue:
+		sigTopicFollowup, sigPRConflict, sigEstimateDue, sigOwnerWords:
 		return custody.ClassDecision()
 	}
 	switch {

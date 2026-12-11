@@ -243,6 +243,29 @@ input, never a rule.
   its notes the line's words, its project only one the open tasks have; its id comes from the line, so a round that
   stopped after creating it finds it instead of making another. A line whose task could not be created stays pending,
   with the lines that join it. A line the owner corrected is never overwritten.
+- **Telling the supervisor of a task waiting on the owner** (#29394): a line attached to an open task whose
+  `waiting_kind` is `owner_decision` or `owner_action` is often the answer the task waits for, written in another
+  conversation (the main chat, another chat, a terminal), and the task went on waiting. When a round attaches one,
+  the task's supervisor is told: a supervision message of kind `owner_words`, through the supervision outbox as every
+  other (`Host.WakeSupervisor`, the root's `ownerWordsHost`), to the conversation the task's supervision messages go to
+  (`digestTarget`). A task nobody supervises tells nobody. The text (`prompts/assistant/owner_words_wake.md`, in the
+  owner's language) quotes the newest five lines, each with the owner's time, where it was written (the conversation's
+  title, else the terminal tab's or its directory) and its words cut to 300 characters, and says the task is unchanged
+  and the triage can be wrong: the supervisor decides whether they answer the wait and, if so, acts on them and clears
+  `waiting_kind`. The triage changes nothing on the task, and the message is no push to the owner: it is not a
+  user-level signal, so a supervision round about it is push-held in the main chat and a leader's conversation and not
+  pushed from a side conversation ([unified-entry.md](unified-entry.md), "No push by default"). It is a decision for
+  the supervisor (delivered at once, its own entry for each message, kept inline in a long message). Code:
+  `triage/wake.go`.
+  - Only a round's attaches tell: a window run ("Sorting a past window") and the dry runs tell nobody.
+  - Only new lines: not one written before the loop saw the triage turned on (the backlog that sorts then), not one
+    the backfill wrote (`evidence.backfill`), not one written over an hour (or twice the owner's interval, when that is
+    longer) before its round began. Lines reach the queue within minutes (on one hub over two days, Persona
+    conversations' 90th percentile 6 minutes and 99th 35, terminals' 99th 5) and then wait at most the interval.
+  - A line written in the supervising conversation itself is not told: it was read there.
+  - At most one message per task in 15 minutes: lines attached meanwhile are held and go together in one message once
+    the 15 minutes have passed (the loop looks every minute), when the task still waits on the owner then. What is held
+    is in memory; a manager restart drops it.
 
 ### Measuring it
 

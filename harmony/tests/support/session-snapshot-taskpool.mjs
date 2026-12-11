@@ -24,7 +24,7 @@ export function registerSnapshotTaskpool() {
       if (context.parentURL?.endsWith('/ClientModel.ets') &&
         ['../core/CollaborationRoles', '../core/CollaborationTranscript', '../core/UIPlacementReads',
           '../core/UIPlacementsLegacyCompat', '../core/ConversationPlacements', '../core/SavedPromptPlacements',
-          '../core/SavedPrompts'].includes(specifier))
+          '../core/SavedPrompts', '../core/ChatDiagnostics'].includes(specifier))
         return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
       if (context.parentURL && specifier.startsWith('.') &&
         ['/UIPlacementReads.ts', '/ConversationPlacements.ts', '/UIPlacementProjection.ts',

@@ -240,6 +240,58 @@ function fixture() {
   return {model,writes};
 }
 
+test('delegated answers and side chats preserve machine, runtime session, and display row identities', () => {
+  const { model } = fixture();
+  const row = (machine, id, session) => ResourceRow.from({ machine_id: machine, id, session_id: session }, 'session');
+  const first = row('a', 'first', 'b:c');
+  const second = row('a:b', 'second', 'c');
+  const alias = row('a:b', 'different-display-id', 'c');
+  model.sessions = [first, second, alias];
+  model.capabilities = (candidate) => ({ canSend: candidate === second });
+  assert.equal(model.canChangeDelegatedAnswer({ machineId: 'a', sessionId: 'b:c' }), false);
+  assert.equal(model.canChangeDelegatedAnswer({ machineId: 'a:b', sessionId: 'c' }), true);
+
+  const side = createClient();
+  model.connected = false;
+  model.sideViews.add(side);
+  for (const manager of ['personal', 'new-manager']) {
+    model.profile.manager = manager;
+    side.selected = row('a:b', 'different-display-id', 'c');
+    side.selected.title = 'old';
+    model.syncSideViews();
+    assert.equal(side.selected, alias);
+  }
+});
+
+test('conversation lookups preserve the first exact or legacy machine match across roster replacements', () => {
+  const { model } = fixture();
+  const row = machine => ResourceRow.from({ machine_id: machine, id: 'display', session_id: 'runtime' }, 'conversation');
+  const foreign = row('foreign'), exact = row('chosen'), legacy = row('');
+  model.conversations = [foreign, legacy, exact];
+  assert.equal(model.revisionConversationRow(exact), legacy);
+  assert.equal(model.revisionConversationRow(legacy), foreign);
+  model.conversations = [foreign, exact, legacy];
+  assert.equal(model.revisionConversationRow(exact), exact);
+  assert.equal(model.revisionConversationRow(row('absent')), legacy);
+  model.conversations = [foreign, exact];
+  assert.equal(model.revisionConversationRow(row('absent')), undefined);
+});
+
+test('the hub dispatches scoped history errors to current and live side transcript readers', () => {
+  const { model } = fixture();
+  const active = [], side = [], retired = [];
+  model.transcript = { receive: frame => active.push(frame) };
+  model.sideViews.add({ retired: false, transcript: { receive: frame => side.push(frame) } });
+  model.sideViews.add({ retired: true, transcript: { receive: frame => retired.push(frame) } });
+  const scoped = { type: 'error', machine_id: 'machine-one', session_id: 'chat-one', code: 'bad_gateway' };
+  model.event(JSON.stringify(scoped));
+  model.event(JSON.stringify({ type: 'error', machine_id: 'machine-one' }));
+  model.event(JSON.stringify({ type: 'error', session_id: 'chat-one' }));
+  assert.deepEqual(active, [scoped]);
+  assert.deepEqual(side, [scoped]);
+  assert.deepEqual(retired, []);
+});
+
 test('Topics goes through the real repository PATCH to the announced public owner', async () => {
   const { HubRepository } = await import('../entry/src/main/ets/models/HubRepository.ets');
   const { model } = fixture();

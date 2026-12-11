@@ -27,7 +27,7 @@
 | [park-watch-auto-approve](#park-watch-auto-approve) | `P2` | `feature` | `experiment` | `experiment` | `experiment` | `experiment` | `gap` |
 | [task-dependencies-and-one-todo-home](#task-dependencies-and-one-todo-home) | `P1` | `sync-fix` | `gap` | `gap` | `gap` | `gap` | `gap` |
 | [automatic-memory-organization](#automatic-memory-organization) | `P2` | `feature` | `gap` | `gap` | `gap` | `gap` | `gap` |
-| [agent-communication-grants](#agent-communication-grants) | `P1` | `api-migration` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
+| [agent-communication-grants](#agent-communication-grants) | `P1` | `api-migration` | `experiment` | `experiment` | `gap` | `gap` | `experiment` |
 | [assistant-view-v15](#assistant-view-v15) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [labeled-task-deliverables](#labeled-task-deliverables) | `P1` | `sync-fix` | `gap` | `gap` | `gap` | `gap` | `gap` |
 | [settings-v2](#settings-v2) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
@@ -236,18 +236,18 @@
 1. **Client changes** (`api-migration`):
    - Show the default-off communication switch and complete grant scope with revocation on Settings, task and Agent surfaces.
    - Reuse the existing owner-only permission card for one complete grant approval.
-2. **Impact**: Native clients can answer the existing permission card but do not yet expose the new setting or scoped grant panel.
+2. **Impact**: Owners can inspect and revoke a grant for the task or session they are viewing.
 3. **Rollout**: Default off; exact-session grants enforce recipient, identity, deadline, task completion and revocation on the server. Delivery remains Draft pending owner acceptance and supervised deployment.
 4. **Client status**:
    - **Server** (`experiment`): Built-in default-off enforcement and auditable send/read through identity-aware connectors; topic is descriptive rather than semantic content classification.
    - **Web** (`experiment`): Default-off switch in outward-message settings; task details and Agent session information show exact scope and owner-confirmed revocation. Local full-app light/dark desktop/phone verification uses synthetic APIs; deployed transport acceptance remains pending.
    - **iOS** (`gap`): Existing permission card can confirm a scope; dedicated switch and scoped grant panel are pending.
    - **Android** (`gap`): Existing permission card can confirm a scope; dedicated switch and scoped grant panel are pending.
-   - **Harmony** (`gap`): Settings default-off agent communication switch (`202` owner-approval flow), scoped delegation list, and one-tap revocation shipped; Task Detail and Agent Session Info inline scope panels remain pending for Wave 44.
+   - **Harmony** (`experiment`): Settings exposes the default-off switch and owner approval. Task details and Agent session information show grants for that task or exact machine and session, with confirmed revocation on the selected manager. Device and deployed acceptance remain pending.
 5. **Exit bar**: Owner accepts the scoped workflow after deployment and mobile settings and revocation surfaces match the server contract.
 6. **Evidence**:
-   - Issues: [#22464](https://github.com/nwverse/persona/issues/22464)
-   - Paths: `server/internal/assistant/agent_communication.go`, `server/internal/assistant/agent_communication_test.go`, `web/src/views/settings/OutboundMessages.tsx`, `web/src/views/settings/StandingAuthorizations.tsx`, `harmony/entry/src/main/ets/core/AgentCommunication.ts`, `harmony/entry/src/main/ets/components/AgentCommunicationScopesCard.ets`, `harmony/tests/wave43b-autonomy-comms-held.test.mjs`
+   - Issues: [#22464](https://github.com/nwverse/persona/issues/22464), [#29288](https://github.com/nwverse/persona/issues/29288)
+   - Paths: `server/internal/assistant/agent_communication.go`, `server/internal/assistant/agent_communication_test.go`, `web/src/views/settings/OutboundMessages.tsx`, `web/src/views/settings/StandingAuthorizations.tsx`, `harmony/entry/src/main/ets/core/AgentCommunication.ts`, `harmony/entry/src/main/ets/components/AgentCommunicationScopesCard.ets`, `harmony/entry/src/main/ets/components/PhoneAgentSettingsPage.ets`, `harmony/entry/src/main/ets/components/SettingsV2Subpages.ets`, `harmony/entry/src/main/ets/components/CoreTasksView.ets`, `harmony/entry/src/main/ets/components/PhoneTodoDetailForm.ets`, `harmony/entry/src/main/ets/components/AgentListPage.ets`, `harmony/entry/src/main/ets/components/SessionTools.ets`, `harmony/entry/src/main/ets/components/PhoneSessionHeading.ets`, `harmony/tests/wave43b-autonomy-comms-held.test.mjs`, `harmony/tests/wave44b-comms-discovery-1pw.test.mjs`
 
 ### assistant-view-v15
 

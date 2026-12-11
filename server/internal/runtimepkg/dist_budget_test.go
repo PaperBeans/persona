@@ -486,7 +486,10 @@ func TestDistBudget(t *testing.T) {
 	// The OpenCode 2.x ACP startup/permission-ask fix (#29327) grows the packed acp.js and companion.js lib files
 	// (its test files are not packed) by 774 B (452,774 B -> 453,548 B), measured at main tip 365fe8f78a with the
 	// releasecheck tag and the module-pinned Go toolchain (issue #29350).
-	const budget = 453_548
+	// Main at 296342a39 measured 453,936 B after later runtime merges, and #29416 adds 58 B. Preserving a
+	// current_mode_update observed during an explicit set_mode request adds 95 B packed; the union measures
+	// 454,089 B after merging main b71868653. Raise the ceiling to that size rather than weakening the check.
+	const budget = 454_089
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

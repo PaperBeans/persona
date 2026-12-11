@@ -6,7 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -238,6 +241,61 @@ func TestRoutinePauseWithTagsRequiresConsent(t *testing.T) {
 			}
 			if len(stored) != 1 || !stored[0].Enabled || !reflect.DeepEqual(stored[0].Tags, old.Tags) {
 				t.Fatalf("changed without consent: %+v", stored)
+			}
+		})
+	}
+}
+
+// A task saved before tags has no tags field. Renaming or pausing it with selected content does not change its run
+// settings: the edit succeeds from every client, and nothing asks its computer to check the selections again (#29333).
+func TestTaskTagsMissingKeepsSelectedTaskEditsLocal(t *testing.T) {
+	const prompt = `<persona-context kind="skill" ref="review">Review</persona-context>` + "\n\nReview notes"
+	saved := `[{"id":"job","title":"Review","prompt":` + strconv.Quote(prompt) + `,"prompt_selections":true,` +
+		`"repeat":"daily","time":"12:00","weekdays":[1,3],"enabled":true,"machine_id":"box","session_id":"source"}]`
+	legacy := `{"routines":[{"id":"job","title":"Renamed","prompt":` + strconv.Quote(prompt) + `,"time":"12:00","weekdays":[1,3],"enabled":false}]}`
+	for _, tc := range []struct {
+		name, route, path, body, title string
+		enabled                        bool
+	}{
+		{"rename", "PUT /api/v1/assistant/tasks/{id}", "/api/v1/assistant/tasks/job", `{"title":"Renamed"}`, "Renamed", true},
+		{"pause", assistantwire.RoutePatchTask, "/api/v1/assistant/tasks/job", `{"enabled":false}`, "Review", false},
+		{"legacy routines client", "PUT /api/v1/assistant/routines", "/api/v1/assistant/routines", legacy, "Renamed", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &platformtest.MemStore{}
+			st.SetRaw(TasksKey, []byte(saved))
+			f := newFakeHubL4()
+			c := newServiceOnL4(t, f, st)
+			base := c.host.(*hostL4).FakeBase
+			c.host.(*hostL4).models = models.New(&tagsModelHost{&modelsTestHost{base: base}})
+			var mu sync.Mutex
+			var asked []string
+			base.HandleCalls(func(ctx context.Context, device, method string, params any) (any, error) {
+				mu.Lock()
+				asked = append(asked, device+" "+method)
+				mu.Unlock()
+				return f.call(ctx, device, method, params)
+			})
+			c.host = &tagsTestHost{c.host.(*hostL4)}
+			c.ScheduleRoutes()
+			method, _, _ := strings.Cut(tc.route, " ")
+			req := httptest.NewRequest(method, tc.path, strings.NewReader(tc.body))
+			req.SetPathValue("id", "job")
+			res := httptest.NewRecorder()
+			base.Route(tc.route)(res, req)
+			var stored []Task
+			if _, err := st.Setting(t.Context(), TasksKey, &stored); err != nil {
+				t.Fatal(err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if res.Code != http.StatusOK || len(stored) != 1 || slices.Contains(asked, "box assistant.content") {
+				t.Fatalf("edit: %d %s; asked %v; stored %+v", res.Code, res.Body.String(), asked, stored)
+			}
+			got := stored[0]
+			if got.Title != tc.title || got.Enabled != tc.enabled || got.Prompt != prompt || !got.PromptSelections ||
+				got.MachineID != "box" || got.SessionID != "source" || len(got.Tags) != 0 {
+				t.Fatalf("edit changed the task's selections, source or tags: %+v", got)
 			}
 		})
 	}

@@ -40,6 +40,7 @@ type Store struct {
 	// Workspace's links. Quiet are the tasks that are quiet (todos.quiet), by id.
 	Tasks     []db.TriageTask
 	Quiet     map[string]bool
+	Waiting   map[string]string // what each task waits on (todos.waiting_kind), by id
 	Turns     map[string][2][]db.SearchItemRow
 	Later     map[string][]db.SearchItemRow // how a line's conversation went on after its reply, by item (SearchLaterTurns)
 	Busy      bool

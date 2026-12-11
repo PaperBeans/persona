@@ -667,10 +667,12 @@ func languageName(l i18n.Lang) string {
 	return l.Name()
 }
 
-// liveGround is the manager's database and the Task Kernel's create path, as a round reads and writes them.
+// liveGround is the manager's database and the Task Kernel's create path, as a round reads and writes them. attached,
+// when set, collects the links it writes (a round's, for the supervisors it wakes: wake.go).
 type liveGround struct {
-	st   Store
-	host Host
+	st       Store
+	host     Host
+	attached *[]db.TaskWordsLink
 }
 
 // openTasks are a round's: the tasks open now or done since the batch's earliest line.
@@ -776,6 +778,9 @@ func (g liveGround) around(ctx context.Context, machine, session, item string) (
 
 func (g liveGround) sorted(ctx context.Context, s db.OwnerUtteranceSorting) error {
 	_, err := withTimeout(ctx, func(ctx context.Context) (struct{}, error) { return struct{}{}, g.st.SortOwnerUtteranceInto(ctx, s) })
+	if err == nil && s.Link != nil && g.attached != nil {
+		*g.attached = append(*g.attached, *s.Link)
+	}
 	return err
 }
 

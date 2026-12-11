@@ -48,6 +48,7 @@ import { ResourceRow, Wire } from '../models/Wire';
 import { Haptics } from '../platform/Haptics';
 import { HttpFailure } from '../platform/HubTransport';
 import { AgentCommunicationScopesCard } from './AgentCommunicationScopesCard';
+import { DiscoveredLaunchersSection } from './SettingsV2Subpages';
 import { AutonomyAuditSheet } from './AutonomyAuditSheet';
 
 @ComponentV2
@@ -1152,6 +1153,10 @@ export struct PhoneAgentSettingsPage {
               .width('100%')
           }
         }.width('100%').padding({left:15,right:12,top:8,bottom:8}).backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius)
+
+        if (this.page === 'phone_agent_followup' && this.model.connected && !this.model.demo) {
+          DiscoveredLaunchersSection({ model: this.model })
+        }
 
         if (this.page==='phone_default_permissions' && this.model.connected && !this.model.demo) {
           AgentCommunicationScopesCard({

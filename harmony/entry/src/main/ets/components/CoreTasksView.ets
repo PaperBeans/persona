@@ -26,6 +26,7 @@ import {
   CORE_TASKS_SEARCH_DEBOUNCE_MS,
   CORE_TASKS_TAB_FILTERS,
   coreTaskIdleCueKey,
+  coreTaskLinkInHistory,
   coreTaskPhaseLabelKey,
   coreTaskPhaseTone,
   coreTaskWaitLabelKey,
@@ -92,6 +93,8 @@ import { HttpFailure } from '../platform/HubTransport';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { PersonaEmptyState } from './PersonaEmptyState';
 import { PersonaSkeleton } from './PersonaSkeleton';
+import { displayView, viewPhase, viewReason, viewStatusKey } from '../models/AgentViews';
+import { AgentCommunicationScopesCard } from './AgentCommunicationScopesCard';
 import { CardLinksView } from './CardLinksView';
 import { SecondOpinionPanel } from './SecondOpinionPanel';
 import { TodoDecisionsSection } from './TodoDecisionsSection';
@@ -223,7 +226,6 @@ export struct CoreTasksView {
   private detailSeq: number = 0;
   private blockerLoadSeq: number = 0;
   private blockerSearchSeq: number = 0;
-  private opCounter: number = 0;
   private searchTimer: number = -1;
   private blockerSearchTimer: number = -1;
   private activeTextInputs: Set<string> = new Set<string>();
@@ -601,11 +603,6 @@ export struct CoreTasksView {
       defaultManager: this.model.rosterDefaultId,
       targetManager: managerId || this.activeManagerId()
     });
-  }
-
-  private nextOpId(prefix: string): string {
-    this.opCounter++;
-    return prefix + '-' + String(Date.now()) + '-' + String(this.opCounter);
   }
 
   private searchOnHub(): boolean {
@@ -1069,11 +1066,12 @@ export struct CoreTasksView {
     const owner = this.model;
     const gen = owner.connectionGeneration();
     const scope = owner.scope();
-    const req = buildCoreTaskCreateRequest(title, this.newNotes.trim(), this.activeManagerId(), this.nextOpId('create'));
+    const opId = util.generateRandomUUID();
+    const req = buildCoreTaskCreateRequest(title, this.newNotes.trim(), this.activeManagerId(), opId);
     this.creating = true;
     Haptics.impactMedium();
     try {
-      const reply = await owner.repo().call(req.path, req.method, req.body || {}, '', undefined, false, undefined, false, undefined, req.headers);
+      const reply = await owner.repo().call(req.path, req.method, req.body || {}, opId, undefined, false, undefined, false, undefined, req.headers);
       if (!this.mounted || owner !== this.model || !owner.owns(gen, scope)) return;
       const taskObj = Wire.object(reply, 'task');
       const createdId = Wire.text(taskObj, 'id').trim();
@@ -1557,6 +1555,97 @@ export struct CoreTasksView {
     .padding({ left: Tokens.page, right: Tokens.page, top: Tokens.spaceS, bottom: Tokens.spaceS })
   }
 
+  @Computed get linkedSessions(): Map<string, ResourceRow> {
+    const rows = new Map<string, ResourceRow>();
+    const manager = this.detail?.task.manager || this.selectedTaskManager || this.activeManagerId();
+    for (const row of this.model.sessions) {
+      if (row.group && row.group !== this.model.profile.id) continue;
+      if ((row.manager || this.model.profile.manager || this.model.rosterDefaultId) !== manager) continue;
+      rows.set(row.machine + '\u0000' + (row.session || row.id), row);
+    }
+    return rows;
+  }
+
+  private linkedSession(agent: TasksKernelAgentRef): ResourceRow | undefined {
+    return this.linkedSessions.get(agent.machine_id + '\u0000' + agent.session_id);
+  }
+
+  private linkedPhase(agent: TasksKernelAgentRef): string {
+    const row = this.linkedSession(agent);
+    if (!row) return '';
+    const data = row.readData(), view = displayView(row);
+    if (Wire.bool(data, 'archived') || Wire.text(data, 'closed_at') || viewReason(view) === 'not_running' ||
+        ['offline', 'closed', 'stopped', 'ended', 'finished'].includes(row.state)) return 'offline';
+    return viewPhase(view);
+  }
+
+  private linkedAgentLabel(agent: TasksKernelAgentRef, history: boolean): string {
+    if (agent.released_at || agent.dismissed_at) return tr('core_tasks_agent_released');
+    if (agent.start_error) return tr('failed');
+    const row = this.linkedSession(agent);
+    if (this.linkedPhase(agent) === 'offline') return tr('offline');
+    if (row) return tr(viewStatusKey(displayView(row)));
+    return tr(history ? 'wave44b_session_ended' : 'unknown');
+  }
+
+  @Computed get activeLinkedAgents(): TasksKernelAgentRef[] {
+    return (this.detail?.agents || []).filter((ag: TasksKernelAgentRef) =>
+      !coreTaskLinkInHistory(ag, !!this.detail?.task.done_at, this.linkedPhase(ag)));
+  }
+
+  @Computed get pastLinkedAgents(): TasksKernelAgentRef[] {
+    return (this.detail?.agents || []).filter((ag: TasksKernelAgentRef) =>
+      coreTaskLinkInHistory(ag, !!this.detail?.task.done_at, this.linkedPhase(ag)));
+  }
+
+  @Builder linkedAgentSection(agents: TasksKernelAgentRef[], history: boolean) {
+    Column({ space: Tokens.spaceXs }) {
+      Text(tr(history ? 'wave44b_past_sessions' : 'core_tasks_linked_agents'))
+        .fontSize(Tokens.typeSize('sectionHeader', this.isCompact))
+        .minFontScale(Tokens.typeMinScale('sectionHeader'))
+        .maxFontScale(Tokens.typeMaxScale('sectionHeader'))
+        .fontWeight(600)
+        .fontColor(Colors.secondary)
+        .width('100%')
+      ForEach(agents, (ag: TasksKernelAgentRef) => {
+        Row({ space: Tokens.spaceS }) {
+          Column({ space: Tokens.spaceXxs }) {
+            Text(ag.title || ag.session_id)
+              .fontSize(Tokens.typeSize('secondary', this.isCompact))
+              .minFontScale(Tokens.typeMinScale('secondary'))
+              .maxFontScale(Tokens.typeMaxScale('secondary'))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Colors.ink)
+              .width('100%')
+            if (ag.machine_id) {
+              Text(ag.machine_id)
+                .fontSize(Tokens.typeSize('caption', this.isCompact))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontColor(Colors.secondary)
+                .width('100%')
+            }
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+
+          PersonaStatusPill({
+            tone: !history && this.linkedPhase(ag) === 'working' ? 'working' : 'neutral',
+            label: this.linkedAgentLabel(ag, history)
+          })
+        }
+        .width('100%')
+        .padding({ top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+      }, (ag: TasksKernelAgentRef) => [ag.machine_id, ag.session_id, ag.title, this.linkedAgentLabel(ag, history)].join('\u0000'))
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding(Tokens.spaceL)
+    .backgroundColor(Colors.surface)
+    .borderRadius(PhoneStyle.cardRadius)
+    .id(history ? 'core_tasks.detail.past_agents' : 'core_tasks.detail.agents')
+  }
+
   @Builder detailBody(d: TasksKernelDetailResponse) {
     Scroll() {
       Column({ space: Tokens.spaceM }) {
@@ -1853,53 +1942,11 @@ export struct CoreTasksView {
           onLink: (address: string) => { this.openTaskLink(address, d.task.manager); }
         })
 
-        if (d.agents && d.agents.length > 0) {
-          Column({ space: Tokens.spaceXs }) {
-            Text(tr('core_tasks_linked_agents'))
-              .fontSize(Tokens.typeSize('sectionHeader', this.isCompact))
-              .minFontScale(Tokens.typeMinScale('sectionHeader'))
-              .maxFontScale(Tokens.typeMaxScale('sectionHeader'))
-              .fontWeight(600)
-              .fontColor(Colors.secondary)
-              .width('100%')
-            ForEach(d.agents, (ag: TasksKernelAgentRef) => {
-              Row({ space: Tokens.spaceS }) {
-                Column({ space: Tokens.spaceXxs }) {
-                  Text(ag.title || ag.session_id)
-                    .fontSize(Tokens.typeSize('secondary', this.isCompact))
-                    .minFontScale(Tokens.typeMinScale('secondary'))
-                    .maxFontScale(Tokens.typeMaxScale('secondary'))
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(Colors.ink)
-                    .width('100%')
-                  if (ag.machine_id) {
-                    Text(ag.machine_id)
-                      .fontSize(Tokens.typeSize('caption', this.isCompact))
-                      .minFontScale(Tokens.typeMinScale('caption'))
-                      .maxFontScale(Tokens.typeMaxScale('caption'))
-                      .fontColor(Colors.secondary)
-                      .width('100%')
-                  }
-                }
-                .layoutWeight(1)
-                .alignItems(HorizontalAlign.Start)
-
-                PersonaStatusPill({
-                  tone: !ag.released_at && !ag.start_error ? 'working' : 'neutral',
-                  label: tr(!ag.released_at && !ag.start_error ? 'core_tasks_agent_active' : 'core_tasks_agent_released')
-                })
-              }
-              .width('100%')
-              .padding({ top: Tokens.spaceXs, bottom: Tokens.spaceXs })
-            }, (ag: TasksKernelAgentRef) => ag.machine_id + '|' + ag.session_id + '|' + (ag.released_at || ''))
-          }
-          .width('100%')
-          .alignItems(HorizontalAlign.Start)
-          .padding(Tokens.spaceL)
-          .backgroundColor(Colors.surface)
-          .borderRadius(PhoneStyle.cardRadius)
-          .id('core_tasks.detail.agents')
-        }
+        AgentCommunicationScopesCard({
+          model: this.model, showSwitch: false, collapsible: true, todoId: d.task.id, managerOverride: d.task.manager || this.selectedTaskManager
+        })
+        if (this.activeLinkedAgents.length) this.linkedAgentSection(this.activeLinkedAgents, false)
+        if (this.pastLinkedAgents.length) this.linkedAgentSection(this.pastLinkedAgents, true)
 
         if (d.links.length > 0 || (d.deliverableLinks && d.deliverableLinks.length > 0) || d.criteriaCount > 0 || d.roundsCount > 0) {
           Column({ space: Tokens.spaceXs }) {

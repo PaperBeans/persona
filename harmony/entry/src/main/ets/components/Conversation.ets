@@ -98,7 +98,7 @@ import { ChatAttachments, ChatAttachment } from '../models/ChatAttachments';
 import { AttachmentStrip } from './AttachmentStrip';
 import { common } from '@kit.AbilityKit';
 import { previewAttachment } from '../platform/NativePreview';
-import { mergeConversationTimeline, reconcileTimelineRows, TimelineMessage, TimelineCard } from '../core/ConversationTimeline';
+import { mergeConversationTimeline, reconcileTimelineRows, TimelineMessage, TimelineCard, TimelinePositionIndex } from '../core/ConversationTimeline';
 import { ClientModel } from '../models/ClientModel';
 import { ChatMessage, Decision, ResourceRow, Wire } from '../models/Wire';
 import { EngineStretchesLoader } from '../models/EngineStretches';
@@ -216,6 +216,7 @@ import {
   ModelListPrice,
   ReplyTokenUsage,
   SessionContextDiagnostic,
+  chatTrace,
   collectReplyModelCatalogIds,
   extractSessionContextDiagnostic,
   findAdjacentUserTurnIndex,
@@ -227,15 +228,12 @@ import { nativeReadAloud, NativeReadAloudController } from '../platform/NativeRe
 import { buildTextSharedData, nativeHarmonyShare } from '../platform/NativeHarmonyShare';
 import { buildConversationSharePayload } from '../core/HarmonySharePayload';
 import { NativeVisionTools } from '../platform/NativeVisionTools';
-
 const EMPTY_AGENT_EVENT: AgentEventDisplay = { label: '', title: '', body: '', meta: '', tone: 'normal' };
-
 class ConversationFrame extends FrameCallback {
   private action: () => void;
   constructor(action: () => void) { super(); this.action = action; }
   onFrame(_time: number): void { this.action(); }
 }
-
 class ComposerChoice implements AttributeModifier<ListItemAttribute> {
   readonly session: ComposerOverlaySession; readonly key: string; readonly title: ResourceStr;
   readonly symbol: Resource | undefined; readonly action: (() => void) | undefined;
@@ -492,7 +490,7 @@ export struct Conversation {
     const nav = resolveChatEntityNavigation(address, this.model, manager, (kind: string): string => tr(kind === 'todo' ? 'todos' : kind === 'knowledge' ? 'knowledge' : kind === 'conversation' ? 'main_chat' : 'agents'));
     if (nav.action === 'jump_message' && nav.itemId) {
       if (!this.usesSideSplitPane && this.sideSheetOpen) this.sideSheetOpen = false;
-      const idx = this.lines.findIndex((line: ConversationLine) => line.message?.itemId === nav.itemId || line.message?.id === nav.itemId);
+      const idx = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'message', nav.itemId);
       void this.highlightsStore.jumpToTurn(this.jumpHost(), nav.itemId, idx, idx >= 0 ? (this.lines[idx].message?.at || 0) : 0);
       return;
     }
@@ -564,6 +562,8 @@ export struct Conversation {
   private lastBranchFeed: Record<string, Object>[] = [];
   private lastBranchBanner: BranchBannerState | null = null;
   private lastBranchSwitchers: Record<string, BranchSwitcherState> = {};
+  private linesPosVersion: number = 0;
+  private readonly lineIndexCache: TimelinePositionIndex = new TimelinePositionIndex();
   @Monitor('model.withdrawnNoticeId') private withdrawnToastChanged(): void {
     const id = this.model.withdrawnNoticeId;
     if (!id) return;
@@ -873,7 +873,7 @@ export struct Conversation {
     this.atEnd = false;
     const current = (): boolean => this.active && epoch === this.readingEpoch && this.relationAnchor === anchor;
     const visibleId = this.hiddenProcessAnchors.get(anchor.id) || anchor.id;
-    const found = this.lines.some(line => line.readingId === visibleId);
+    const found = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'reading', visibleId) >= 0;
     if (!found && !this.model.transcriptHistoryReady) return;
     if (!found && this.model.connected && this.model.hasMoreMessages) {
       const before = this.model.oldestTranscriptSeq;
@@ -894,7 +894,7 @@ export struct Conversation {
       if (epoch !== this.readingEpoch) return;
       if (!current()) { this.relationLoading = false; return; }
       const targetId = this.hiddenProcessAnchors.get(anchor.id) || anchor.id;
-      const target = this.lines.findIndex(line => line.readingId === targetId);
+      const target = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'reading', targetId);
       if (target < 0) { this.relationLoading = false; this.restoreRelationAnchor(); return; }
       const wantedY = targetId === anchor.id ? anchor.offset : 0;
       this.scroller.scrollToIndex(target + this.readingPrefix(), false, ScrollAlign.START,
@@ -906,7 +906,7 @@ export struct Conversation {
         this.relationLoading = false;
         if (!current()) return;
         this.relationAnchor = undefined;
-        const index = this.lines.findIndex(line => line.readingId === targetId);
+        const index = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'reading', targetId);
         if (index < 0) return;
         try {
           const rect = this.scroller.getItemRect(index + this.readingPrefix());
@@ -970,7 +970,7 @@ export struct Conversation {
         const focus = destination;
         this.getUIContext().postFrameCallback(new ConversationFrame(() => {
           if (!valid()) return;
-          const index = this.lines.findIndex(line => line.readingId === focus.id);
+          const index = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'reading', focus.id);
           if (index < 0) return;
           this.scroller.scrollToIndex(index + this.readingPrefix(), false, ScrollAlign.START, { extraOffset:LengthMetrics.vp(-focus.offset) });
         }));
@@ -1043,7 +1043,7 @@ export struct Conversation {
     if (!selected || !this.active || !this.mounted || !this.admission() || owner.selected.kind !== 'session' ||
       !owner.isForegroundChat() || this.readingRestoring || this.fieldFocused || this.draftEditorOpen || this.searchPresented ||
       this.actionsVisible || this.environment.keyboardHeightPx || this.transcriptHeight <= 0) return false;
-    const index = this.lines.findIndex((line: ConversationLine): boolean => line.id === selected);
+    const index = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'line', selected);
     if (index < 0) return false;
     const listIndex = this.readingPrefix()+index, before = this.scroller.getItemRect(listIndex);
     const top = Math.max(0,before.y), bottom = Math.min(this.transcriptHeight,before.y+before.height);
@@ -2177,7 +2177,7 @@ export struct Conversation {
       this.inspectingWork = false;
       if (!this.active || epoch !== this.readingEpoch || motion !== this.readingMotion) return;
       const visibleId = this.hiddenProcessAnchors.get(anchor.id) || anchor.id;
-      const index = this.lines.findIndex(line => line.readingId === visibleId);
+      const index = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'reading', visibleId);
       if (index < 0) return;
       const nativeIndex = this.readingPrefix() + index;
       try {
@@ -2955,6 +2955,13 @@ export struct Conversation {
   @Monitor('model.sessions') sessionReportChanged(): void {
     if (JSON.stringify(this.currentSessionData?.plan ?? null) !== this.shownPlanReport) this.syncTimeline();
   }
+  private insertTimelinePlan(lines: ConversationLine[], plan: ConversationPlan): void {
+    const card = new ConversationLine('plan:' + this.model.target());
+    card.plan = plan;
+    card.planPinned = planPinned(lines, plan, this.model.turnWorking());
+    const anchor = this.readingPlan === card.id ? lines.findIndex((line: ConversationLine) => line.id === this.beforePlan) : -1;
+    lines.splice(anchor >= 0 ? anchor + 1 : planPosition(lines, plan.sourceId, card.planPinned), 0, card);
+  }
   private syncTimeline(): void {
     this.timelinePending = false;
     const rawFeed: JsonObject[] = this.feed.items.map((item: Record<string, Object>) => item as Object as JsonObject);
@@ -3033,12 +3040,7 @@ export struct Conversation {
     const report = transcriptRecord(this.currentSessionData?.plan);
     this.shownPlanReport = JSON.stringify(report ?? null);
     const plan = view.viewing_history ? undefined : this.model.executionPlan(report);
-    if (plan) {
-      const card = new ConversationLine('plan:' + this.model.target());
-      card.plan = plan; card.planPinned = planPinned(lines, plan, this.model.turnWorking());
-      const anchor = this.readingPlan === card.id ? lines.findIndex((line: ConversationLine) => line.id === this.beforePlan) : -1;
-      lines.splice(anchor >= 0 ? anchor + 1 : planPosition(lines, plan.sourceId, card.planPinned), 0, card);
-    }
+    if (plan) this.insertTimelinePlan(lines, plan);
     if (!view.viewing_history) this.model.personaQuestions.forEach((request: Decision) => lines.push(new ConversationLine('persona-question:' + request.id, undefined, undefined, request)));
     if ((!plan || this.readingPlan !== 'plan:' + this.model.target()) && this.readingPlan) this.setPlanReading(this.readingPlan, false);
     const baseVisible = lines.filter((line: ConversationLine) =>
@@ -3071,8 +3073,10 @@ export struct Conversation {
     }
     this.markLatest(display);
     this.prefetchReplyCatalogPrices(displayMessages);
-    const place = this.readingPlace(), placed = place ? this.lines.findIndex(line => line.readingId === place.id) : -1;
-    reconcileTimelineRows(this.lines, display, ConversationLine.same);
+    const place = this.readingPlace(), placed = place ? this.lineIndexCache.get(this.lines, this.linesPosVersion, 'reading', place.id) : -1;
+    if (reconcileTimelineRows(this.lines, display, ConversationLine.same)) this.linesPosVersion++;
+    const traceKey = this.model.target();
+    if (chatTrace.isEnabled(traceKey)) chatTrace.noteLines(traceKey, display.length, this.model.turnWorking());
     this.restoreRelationAnchor();
     this.keepReadingPlace(place, placed);
     this.pinLatest();
@@ -3159,7 +3163,7 @@ export struct Conversation {
   /** Rows added or removed above the reader leave that row where it was, in the same layout pass. */
   private keepReadingPlace(place: ReadingAnchor | undefined, before: number): void {
     if (!place) return;
-    const index = this.lines.findIndex(line => line.readingId === place.id);
+    const index = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'reading', place.id);
     if (index < 0 || index === before) return;
     try {
       this.scroller.scrollToIndex(this.readingPrefix() + index, false, ScrollAlign.START, { extraOffset: LengthMetrics.vp(-place.offset) });
@@ -3256,7 +3260,7 @@ export struct Conversation {
     const opening = !this.openProcesses.includes(reply.itemId);
     const revision = ++this.processRevision, epoch = this.readingEpoch, motion = this.readingMotion;
     const headerId = 'process:' + reply.itemId;
-    const nativeIndex = this.lines.findIndex(line => line.id === headerId) + this.readingPrefix();
+    const nativeIndex = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'line', headerId) + this.readingPrefix();
     const offset = this.scroller.getItemRect(nativeIndex).y;
     this.holdWorkReading(() => {
       if (opening) {
@@ -3271,7 +3275,7 @@ export struct Conversation {
       if (!isOpen()) return;
       this.getUIContext().postFrameCallback(new ConversationFrame(() => {
         if (!isOpen() || this.processRevision !== revision || this.readingMotion !== motion || !Number.isFinite(offset)) return;
-        const index = this.lines.findIndex(line => line.id === headerId);
+        const index = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'line', headerId);
         if (index < 0) return;
         const nativeIndex = this.readingPrefix() + index, rect = this.scroller.getItemRect(nativeIndex);
         if (!rect.height || Math.abs(rect.y - offset) > Tokens.hairline) {
@@ -3319,7 +3323,7 @@ export struct Conversation {
   private setPlanReading(id: string, open: boolean): void {
     if (!open && id !== this.readingPlan) return;
     this.readingPlan = open ? id : '';
-    const index = open ? this.lines.findIndex((line: ConversationLine) => line.id === id) : -1;
+    const index = open ? this.lineIndexCache.get(this.lines, this.linesPosVersion, 'line', id) : -1;
     this.beforePlan = index > 0 ? this.lines[index - 1].id : '';
   }
   aboutToAppear(): void {
@@ -4140,7 +4144,7 @@ export struct Conversation {
   private cardReplyAttached(lineId: string): readonly CardReplyPlacementItem[] { return this.cardReplyPlan.attachedByCardLineId.get(lineId) || []; }
   private cardReplyReceipt(messageId: string): CardReplyPlacementItem | undefined { return this.cardReplyPlan.receiptByMessageId.get(messageId); }
   private jumpToCardLine(lineId: string): void {
-    const idx = this.lines.findIndex((line: ConversationLine) => line.id === lineId);
+    const idx = this.lineIndexCache.get(this.lines, this.linesPosVersion, 'line', lineId);
     if (idx >= 0) { this.atEnd = false; this.scroller.scrollToIndex(this.readingPrefix() + idx, !this.environment.reduceMotion, ScrollAlign.CENTER); }
   }
   private toggleBubbleFold(id: string): void {
@@ -5244,7 +5248,6 @@ export struct Conversation {
       unread: line.message?.unread === true
     }));
   }
-
   @Computed get firstUnreadLineId(): string {
     const source = this.liveSelectedRow();
     const seenAtStr = source ? Wire.text(source.data(), 'seen_at') : '';
@@ -5271,7 +5274,6 @@ export struct Conversation {
       this.scroller.scrollToIndex(this.readingPrefix() + idx, !this.environment.reduceMotion, ScrollAlign.START);
     } catch (_) {}
   }
-
   @Builder unreadSeparatorRow() {
     Row({ space: Tokens.spaceS }) {
       Divider().strokeWidth(Tokens.divider).color(Colors.link).layoutWeight(1)
@@ -5531,7 +5533,6 @@ export struct Conversation {
   // The iPhone glass button has a circular face inside a slightly wider native hit area.
   @Computed get latestDiameter(): number { return PhoneStyle.formSize(54, 66.7, this.environment.fontScale); }
   @Computed get latestArrowSize(): number { return PhoneStyle.formSize(18, 24, this.environment.fontScale); }
-
   private openQuestion(request: Decision): void {
     if (!this.active) return;
     if (this.chooser.session) this.closeChooser(this.chooser.session);
@@ -5559,7 +5560,6 @@ export struct Conversation {
     }.width('100%').height('100%').padding({ bottom: this.questionInset + Tokens.page }).id(this.questionNodeId)
       .onAreaChange(() => this.measureQuestion())
   }
-
   private async submitReanswer(changed: Record<string, string>): Promise<void> {
     if (!this.reanswerTarget || this.reanswerBusy) return;
     this.reanswerBusy = true;

@@ -18,7 +18,7 @@ import { image } from '@kit.ImageKit';
 import { ClientModel } from '../models/ClientModel';
 import { SessionWorkspace, WorkspaceEntry, WorkspaceGitFile, WorkspacePreviewServer, WorkspaceBranch, WorkspaceTrashItem } from '../models/SessionWorkspace';
 import { FileTransferMachine, FileTransferRecord, FileTransferSetting } from '../models/FileTransfer';
-import { Wire } from '../models/Wire';
+import { ResourceRow, Wire } from '../models/Wire';
 import { BoundRow, reconcileBoundRows } from '../models/RowBinding';
 import { Tokens } from '../design/Tokens';
 import { PhoneStyle } from '../design/PhoneStyle';
@@ -29,8 +29,12 @@ import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironm
 import { Haptics } from '../platform/Haptics';
 import { toastCenter } from '../models/ToastCenter';
 import { readerLink } from '../platform/ReaderLink';
+import { speedOptionsForSession, buildServiceTierPayload, type SpeedOption } from '../core/ModelSpeed';
+import { sessionModeAvailable } from '../models/SessionModes';
+import { isMeaningfulTime } from '../core/TimeRule';
 import { phoneWhenText } from '../core/PhoneDate';
 import { gitMarkBadgeLabel, summarizeUnifiedDiff } from '../core/WorkPresentation';
+import { AgentCommunicationScopesCard } from './AgentCommunicationScopesCard';
 import { FileInfoSheet } from './FileInfoSheet';
 import { FileEditSheet } from './FileEditSheet';
 import { RichFileContentView } from './RichFileContentView';
@@ -103,6 +107,7 @@ export struct SessionTools {
   @Local terminalInput: string = '';
   @Local transferError: string = '';
   @Local fileOpen: boolean = false;
+  @Local private accessOpen: boolean = false;
   @Local fileInfoOpen: boolean = false;
   @Local fileInfoEntry: WorkspaceEntry | undefined = undefined;
   @Local transferOpen: boolean = false;
@@ -956,6 +961,11 @@ export struct SessionTools {
 
   @Builder fileMenu() {
     Menu() {
+      if (this.model.selected.kind === 'session' && this.model.selected.machine && (this.model.selected.session || this.model.selected.id)) {
+        MenuItem({ content: tr('wave44b_session_controls') })
+          .constraintSize({ minHeight: Tokens.touch }).accessibilityText(tr('wave44b_session_controls'))
+          .onClick(() => { this.accessOpen = true; })
+      }
       MenuItem({content:tr('session_enter_path')}).onClick(() => this.editFolder())
       MenuItem({content:tr('project_copy_path')}).onClick(() => this.copyText(this.workspace.currentPath))
       MenuItem({content:tr('session_project_folder')}).onClick(() => this.goFolder(this.workspace.cwd))
@@ -2049,7 +2059,7 @@ export struct SessionTools {
   }
   private gitDate(value:string):string {
     const date=new Date(value);
-    return Number.isFinite(date.getTime()) && date.getTime()>0 ? date.toLocaleDateString(this.model.language==='default' ? i18n.getSystemLanguage() : this.model.language) : '';
+    return isMeaningfulTime(value) ? date.toLocaleDateString(this.model.language==='default' ? i18n.getSystemLanguage() : this.model.language) : '';
   }
   private gitMetric(regular:number, largest:number, other:number):number {
     return this.phoneSheetHeight === SheetSize.LARGE ? other : PhoneStyle.formSize(regular,largest,this.env.fontScale);
@@ -3123,6 +3133,12 @@ export struct SessionTools {
     return (size / (1024 * 1024 * 1024)).toFixed(1) + ' GB';
   }
 
+  @Builder accessSheet() {
+    if (this.accessOpen && this.model.selected.kind === 'session') {
+      AgentSessionControls({ model: this.model, row: this.model.selected })
+    }
+  }
+
   @Monitor('workspace.tab') workspacePageChanged(): void {
     Haptics.selection();
     if (this.workspace.tab === 0 && this.fileQuery.trim()) this.workspace.loadFileIndex();
@@ -3136,11 +3152,98 @@ export struct SessionTools {
       else if (this.workspace.tab === 2) this.terminalView()
       else this.previewView()
     }.width('100%').height('100%')
+      .bindSheet($$this.accessOpen, this.accessSheet(), {
+        title: { title: tr('wave44b_session_controls') }, height: SheetSize.LARGE, showClose: true
+      })
       .onAreaChange((_old: Area, area: Area) => {
         const width = Number(area.width);
         if (Number.isFinite(width) && width > 0 && Math.abs(width - this.paneWidth) > 1) {
           this.paneWidth = width;
         }
       })
+  }
+}
+
+
+@ComponentV2
+export struct AgentSessionControls {
+  @Require @Param model: ClientModel;
+  @Require @Param row: ResourceRow;
+  @Local private saving: boolean = false;
+  @Local private error: string = '';
+  private mounted: boolean = false;
+  private epoch: number = 0;
+
+  aboutToAppear(): void { this.mounted = true; }
+  aboutToDisappear(): void { this.mounted = false; this.epoch++; }
+
+  @Computed get identity(): string { return this.row.key(); }
+  @Monitor('identity', 'model', 'model.profile', 'model.connected')
+  reset(): void { this.epoch++; this.saving = false; this.error = ''; }
+
+  @Computed get liveRow(): ResourceRow | undefined {
+    if (!this.row.machine || !(this.row.session || this.row.id) ||
+        (this.row.group && this.row.group !== this.model.profile.id) ||
+        (this.row.manager && this.row.manager !== this.model.profile.manager && this.row.manager !== this.model.rosterDefaultId)) return undefined;
+    return this.model.sessions.find((candidate: ResourceRow) => candidate.key() === this.identity) ||
+      (this.model.selected.key() === this.identity ? this.model.selected : undefined);
+  }
+
+  private async changeSpeed(tier: string): Promise<void> {
+    const owner = this.model, row = this.liveRow;
+    if (!row || this.saving || !owner.connected || !sessionModeAvailable(row, 'service_tier')) return;
+    const key = this.identity, epoch = this.epoch, modelName = Wire.text(row.data(), 'model');
+    const generation = owner.connectionGeneration(), scope = owner.scope();
+    const current = (): boolean => this.mounted && this.epoch === epoch && owner === this.model &&
+      this.identity === key && owner.owns(generation, scope);
+    const admitted = (): boolean => {
+      const latest = this.liveRow;
+      return current() && !!latest && Wire.text(latest.data(), 'model') === modelName &&
+        sessionModeAvailable(latest, 'service_tier') && speedOptionsForSession(latest.data()).some((opt: SpeedOption) => opt.id === tier);
+    };
+    if (!admitted() || Wire.text(row.data(), 'service_tier') === tier) return;
+    this.saving = true;
+    this.error = '';
+    try {
+      const path = '/api/v1/sessions/' + encodeURIComponent(row.machine) + '/' + encodeURIComponent(row.session || row.id) + '/modes';
+      await owner.repo().call(path, 'POST', buildServiceTierPayload(tier), '', admitted);
+      if (current()) await owner.refresh();
+    } catch (_) {
+      if (current()) this.error = 'failed';
+    } finally {
+      if (current()) this.saving = false;
+    }
+  }
+
+  build() {
+    Scroll() {
+      Column({ space: Tokens.spaceM }) {
+        if (this.liveRow && sessionModeAvailable(this.liveRow!, 'service_tier')) {
+          Text(tr('session_speed'))
+            .fontSize(Tokens.typeSize('sectionHeader', nativeEnvironment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('sectionHeader')).maxFontScale(Tokens.typeMaxScale('sectionHeader'))
+            .fontColor(Colors.secondary)
+          ForEach(speedOptionsForSession(this.liveRow!.data()), (option: SpeedOption) => {
+            Button(tr(option.titleKey), { type: ButtonType.Capsule })
+              .fontSize(Tokens.typeSize('buttonSecondary', nativeEnvironment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('buttonSecondary')).maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+              .fontColor(Colors.ink).backgroundColor(Colors.control).constraintSize({ minHeight: Tokens.touch })
+              .accessibilityText(tr(option.titleKey)).accessibilitySelected(Wire.text(this.liveRow!.data(), 'service_tier') === option.id)
+              .enabled(!this.saving && Wire.text(this.liveRow!.data(), 'service_tier') !== option.id)
+              .onClick(() => { void this.changeSpeed(option.id); })
+          }, (option: SpeedOption) => option.id)
+          if (this.error) {
+            Text(tr(this.error))
+              .fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
+              .fontColor(Colors.danger)
+          }
+        }
+        if (this.row.machine && (this.row.session || this.row.id)) {
+          AgentCommunicationScopesCard({ model: this.model, showSwitch: false, machineId: this.row.machine,
+            sessionId: this.row.session || this.row.id, managerOverride: this.row.manager })
+        }
+      }.width('100%').alignItems(HorizontalAlign.Start).padding(PhoneStyle.page)
+    }.width('100%').height('100%')
   }
 }

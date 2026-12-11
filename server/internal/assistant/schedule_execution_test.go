@@ -281,10 +281,10 @@ func TestTaskExecutionLegacyEditMergesConcurrentRun(t *testing.T) {
 			if tc.want == http.StatusOK {
 				if after.Title != "Updated" || after.Prompt != "New prompt" || after.RunExecution == nil ||
 					after.RunSessionID == "" || after.LastSessionID != after.RunSessionID || !after.LastRun.Equal(now) ||
-					!after.At.Equal(now.Add(30*time.Minute)) {
+					!after.At.Equal(now.Add(30*time.Minute)) || len(after.Tags) != 0 {
 					t.Fatalf("edit lost the schedule or run: %+v", after)
 				}
-				beforeRelease.Title, beforeRelease.Prompt = after.Title, after.Prompt
+				beforeRelease.Title, beforeRelease.Prompt, beforeRelease.Tags = after.Title, after.Prompt, after.Tags // no tags: nil or []
 			}
 			if stillExists && !reflect.DeepEqual(beforeRelease, after) {
 				t.Fatalf("edit lost concurrent task state: before=%+v after=%+v", beforeRelease, after)

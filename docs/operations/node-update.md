@@ -210,6 +210,7 @@ after the existing restart barrier. A relay gives an unresponsive resident a bou
 On Unix, the resident retains a healthy listener while standby and hub connections take turns accepting from it.
 Checks compare the path with the entry recorded at bind time. A missing path can be rebound. The node probes a
 replacement socket and, after a refused connection, rechecks the directory entry under the lock before removing it.
+`node-attach.sock` is checked on the same periodic watchdog and repaired before `exec` if its path vanished or was replaced by an unanswered socket.
 At startup the resident can also acquire a standalone hook socket that accepts connections and stops answering the node ping.
 
 - **Unix (in-place exec).** The three-field `PERSONA_NODE_HANDOVER` attach and run-lock ticket keeps its original

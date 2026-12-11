@@ -13,6 +13,27 @@ func RenderOwnerWordsTriage(d OwnerWordsTriage) string {
 	return render("assistant/owner_words_triage", d)
 }
 
+// OwnerWordsWake is what a task's supervisor is told when the triage attaches the owner's new words to the task while
+// it waits on the owner (assistant/owner_words_wake, docs/assistant/owner-utterances.md "Triage", #29394): what the
+// task waits on (owner_decision or owner_action) and the lines, oldest first. Language is the owner's, as for the
+// triage.
+type OwnerWordsWake struct {
+	Language string
+	Waiting  string
+	Lines    []OwnerWordsWakeLine
+}
+
+// OwnerWordsWakeLine is one of the owner's lines: when (the owner's time), where (the conversation's title, else the
+// terminal tab's or its directory) and what was written.
+type OwnerWordsWakeLine struct {
+	At, Where, Text string
+}
+
+// RenderOwnerWordsWake renders what the supervisor is told.
+func RenderOwnerWordsWake(w OwnerWordsWake) string {
+	return render("assistant/owner_words_wake", w)
+}
+
 // OwnerWordsTriageInput is one batch as the triage model reads it: the user message, JSON data and never instructions.
 // SortedAt is when it is sorted; Lines are the owner's messages, oldest first; Tasks the tasks open while they were written;
 // Projects and Lanes what a new task may name;

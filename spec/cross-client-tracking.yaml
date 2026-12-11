@@ -280,7 +280,7 @@ items:
     client_changes:
       - Show the default-off communication switch and complete grant scope with revocation on Settings, task and Agent surfaces.
       - Reuse the existing owner-only permission card for one complete grant approval.
-    impact: Native clients can answer the existing permission card but do not yet expose the new setting or scoped grant panel.
+    impact: Owners can inspect and revoke a grant for the task or session they are viewing.
     rollout: Default off; exact-session grants enforce recipient, identity, deadline, task completion and revocation on the server. Delivery remains Draft pending owner acceptance and supervised deployment.
     clients:
       server:
@@ -296,11 +296,11 @@ items:
         status: gap
         note: Existing permission card can confirm a scope; dedicated switch and scoped grant panel are pending.
       harmony:
-        status: gap
-        note: Settings default-off agent communication switch (`202` owner-approval flow), scoped delegation list, and one-tap revocation shipped; Task Detail and Agent Session Info inline scope panels remain pending for Wave 44.
+        status: experiment
+        note: Settings exposes the default-off switch and owner approval. Task details and Agent session information show grants for that task or exact machine and session, with confirmed revocation on the selected manager. Device and deployed acceptance remain pending.
     exit_bar: Owner accepts the scoped workflow after deployment and mobile settings and revocation surfaces match the server contract.
     evidence:
-      issues: [22464]
+      issues: [22464, 29288]
       paths:
         - server/internal/assistant/agent_communication.go
         - server/internal/assistant/agent_communication_test.go
@@ -308,7 +308,15 @@ items:
         - web/src/views/settings/StandingAuthorizations.tsx
         - harmony/entry/src/main/ets/core/AgentCommunication.ts
         - harmony/entry/src/main/ets/components/AgentCommunicationScopesCard.ets
+        - harmony/entry/src/main/ets/components/PhoneAgentSettingsPage.ets
+        - harmony/entry/src/main/ets/components/SettingsV2Subpages.ets
+        - harmony/entry/src/main/ets/components/CoreTasksView.ets
+        - harmony/entry/src/main/ets/components/PhoneTodoDetailForm.ets
+        - harmony/entry/src/main/ets/components/AgentListPage.ets
+        - harmony/entry/src/main/ets/components/SessionTools.ets
+        - harmony/entry/src/main/ets/components/PhoneSessionHeading.ets
         - harmony/tests/wave43b-autonomy-comms-held.test.mjs
+        - harmony/tests/wave44b-comms-discovery-1pw.test.mjs
   - id: assistant-view-v15
     title: UI v15 visual answers contract
     priority: P2

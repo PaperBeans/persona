@@ -455,6 +455,10 @@ func taskEditConfig(t Task) Task {
 	if t.Repeat == RepeatInterval {
 		t.At = time.Time{} // due runs advance At; ArmedAt records a deliberate retime
 	}
+	// A task saved without tags reads back nil, and CheckTask stores no tags as an empty list: the same tags.
+	if len(t.Tags) == 0 {
+		t.Tags = nil
+	}
 	return t
 }
 

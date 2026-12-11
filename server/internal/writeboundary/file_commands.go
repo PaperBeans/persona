@@ -59,6 +59,12 @@ func fileOperands(args []shellWord, short string, long []string) ([]shellWord, b
 // fileOperandsWithShortArgs additionally accepts valued short options in valuedShort
 // (either attached, e.g. -k2,2n / -t: / -L2, or consuming the next argument).
 func fileOperandsWithShortArgs(args []shellWord, short, valuedShort string, long []string) ([]shellWord, bool) {
+	return fileOperandsWithArgs(args, short, valuedShort, long, nil)
+}
+
+// fileOperandsWithArgs additionally accepts valued long options in valuedLong
+// (either inline, e.g. --key=2,2, or consuming the next argument).
+func fileOperandsWithArgs(args []shellWord, short, valuedShort string, long, valuedLong []string) ([]shellWord, bool) {
 	var paths []shellWord
 	options := true
 	for i := 0; i < len(args); i++ {
@@ -70,9 +76,24 @@ func fileOperandsWithShortArgs(args []shellWord, short, valuedShort string, long
 			if word.text == "--" {
 				options = false
 			} else if strings.HasPrefix(word.text, "--") {
-				if !slices.Contains(long, word.text) {
-					return nil, false
+				flag, val, inline := strings.Cut(word.text, "=")
+				if !inline && slices.Contains(long, flag) {
+					continue
 				}
+				if slices.Contains(valuedLong, flag) {
+					if inline {
+						if val == "" {
+							return nil, false
+						}
+						continue
+					}
+					if i+1 >= len(args) || args[i+1].dynamic {
+						return nil, false
+					}
+					i++
+					continue
+				}
+				return nil, false
 			} else {
 				flags := word.text[1:]
 				for j := 0; j < len(flags); j++ {
@@ -241,7 +262,7 @@ func isInertSedScript(script string) bool {
 	}
 	for ; i < len(s); i++ {
 		c := s[i]
-		if c != 'g' && c != 'I' && c != 'p' && (c < '0' || c > '9') {
+		if c != 'g' && c != 'i' && c != 'I' && c != 'm' && c != 'M' && c != 'p' && (c < '0' || c > '9') {
 			return false
 		}
 	}

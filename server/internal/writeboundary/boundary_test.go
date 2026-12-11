@@ -511,3 +511,54 @@ func TestCheckCommandGitRefListFlags(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckCommandSedSortGitReadOnlyForms(t *testing.T) {
+	f := setup(t)
+	b := f.boundary(ModeEnforce)
+
+	allowed := []string{
+		"sed 's/foo/bar/gi' a.txt",
+		"sed 's/foo/bar/i' a.txt",
+		"sed 's/foo/bar/im' a.txt",
+		"sed 's/foo/bar/gM' a.txt",
+		"sed -i '' 's/foo/bar/gi' " + f.assistant + "/notes.md",
+		"sort --key=2,2 a.txt",
+		"sort --key 2,2n a.txt",
+		"sort --field-separator=: --key=2,2n a.txt",
+		"sort --field-separator : --key 1,1 a.txt",
+		"sort --field-separator=' ' --unique a.txt",
+		"git -C" + f.repo + " status",
+		"git -C" + f.repo + " -P log -n 5 --oneline",
+		"git -C. diff --stat",
+	}
+	for _, cmd := range allowed {
+		t.Run("allow/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.repo, cmd); got.Action() != Pass {
+				t.Errorf("%q should pass, got %+v", cmd, got)
+			}
+		})
+	}
+
+	refused := []string{
+		"sed 's/foo/bar/ie' a.txt",
+		"sed 's/foo/bar/iw out.txt' a.txt",
+		"sed -i '' 's/foo/bar/gi' " + f.repo + "/a.txt",
+		"sort --key",
+		"sort --key=",
+		"sort --field-separator",
+		"sort --field-separator=",
+		"sort --key=2,2 -o out.txt a.txt",
+		"sort --key=2,2 --output=out.txt a.txt",
+		"sort --field-separator=: --compress-program=sh a.txt",
+		"git -C" + f.repo + " commit -m test",
+		"git -C" + f.repo + " -c core.pager=sh log",
+		"git -C" + f.repo + " diff --output=out.patch",
+	}
+	for _, cmd := range refused {
+		t.Run("refuse/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.repo, cmd); got.Action() != Deny {
+				t.Errorf("%q should be denied, got %+v", cmd, got)
+			}
+		})
+	}
+}

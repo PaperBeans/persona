@@ -48,6 +48,20 @@ func (h ownerWordsHost) TriageSetting(ctx context.Context, key string) []byte {
 	return moduleStored(h.s.settings(ctx), key)
 }
 
+// sigOwnerWords tells a supervisor the owner's new words the triage attached to its task waiting on the owner (#29394).
+const sigOwnerWords = "owner_words"
+
+// Supervisor is where a supervision message about task goes ("" unsupervised); WakeSupervisor sends one (triage/wake.go).
+func (h ownerWordsHost) Supervisor(ctx context.Context, task string) string {
+	if t, ok := h.s.todoNow(task); ok && t.Supervision != nil {
+		return h.s.digestTarget(ctx, h.s.settings(ctx), superviseSignal{Todo: task, Kind: sigOwnerWords})
+	}
+	return ""
+}
+func (h ownerWordsHost) WakeSupervisor(task, key, detail string) {
+	h.s.signal(superviseSignal{Todo: task, Kind: sigOwnerWords, Key: key, Detail: detail})
+}
+
 // CreateTask is task_create's create path, with the triage's id for the task.
 func (h ownerWordsHost) CreateTask(ctx context.Context, id, title, notes, project string) error {
 	row := h.s.newTaskTodoRow(ctx, id, title, notes, "", "", project, "", "", "")
