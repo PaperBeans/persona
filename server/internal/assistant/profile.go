@@ -147,7 +147,7 @@ type Settings struct {
 	CacheKeepaliveCloudCode   assistantwire.CloudCodeKeepalive `json:"cache_keepalive_cloud_code,omitempty"`
 	IdleReleaseMinutes        *int                             `json:"idle_release_minutes,omitempty"` // #12008, idle_compact_settings.go
 	// AutoFreshSegment overrides only the fields the owner saves in Settings.
-	AutoFreshSegment *autoFreshSegmentPatch `json:"auto_fresh_segment,omitempty"`
+	AutoFreshSegment *assistantwire.AutoFreshSegmentPatch `json:"auto_fresh_segment,omitempty"`
 	// StartRequestedTasks: a task_plan task the user asked for in so many words starts without the card's "Start"
 	// (#2559). nil is on (the default).
 	StartRequestedTasks       *bool  `json:"start_requested_tasks,omitempty"`
@@ -1301,7 +1301,7 @@ type assistantView struct {
 	CacheKeepaliveCloudCode   assistantwire.CloudCodeKeepalive `json:"cache_keepalive_cloud_code"`
 	IdleReleaseMinutes        int                              `json:"idle_release_minutes"`
 
-	AutoFreshSegment *autoFreshSegmentView `json:"auto_fresh_segment,omitempty"`
+	AutoFreshSegment *assistantwire.AutoFreshSegmentSettings `json:"auto_fresh_segment,omitempty"`
 	// StartRequestedTasks is in effect, like MainTasksQuiet.
 	StartRequestedTasks             bool   `json:"start_requested_tasks"`
 	HerdrTerminalReclaim            bool   `json:"herdr_terminal_reclaim"`
@@ -1589,6 +1589,9 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 	out.Conversations = s.viewConversations(ctx, v, withArchived, sp)
 	if sp == "" {
 		out.Sidebar = sidebar.CountPtr(out.Conversations, s.managerIdentity())
+		if !s.fleetOn() {
+			s.fleet.sidebar.Observe(*out.Sidebar)
+		}
 	}
 	var (
 		topicsAvailable bool
@@ -1606,16 +1609,27 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 func (s *Service) viewConversations(ctx context.Context, v Settings, withArchived bool, space string) []proto.Session {
 	convs := []proto.Session{}
 	if d, ok := s.device(ctx, v.MachineID); ok {
-		convs = sidebar.Append(convs, s.viewMachineConversations(ctx, d), "", space, withArchived, func(c proto.Session) (string, bool) { return s.conversationRowSpace(ctx, c) })
+		convs = sidebar.Append(convs, s.viewMachineConversations(ctx, d), "", space, true, func(c proto.Session) (string, bool) { return s.conversationRowSpace(ctx, c) })
 	}
-	if space == "" && s.hasExtraViewMachines(ctx, v) {
-		convs = s.appendExtraViewConversations(ctx, v, withArchived, convs)
+	if space == "" {
+		convs = s.appendExtraViewConversations(ctx, v, true, convs)
+	}
+	// Choose the authoritative copy before an archived row can expose a stale remote duplicate.
+	if !withArchived {
+		convs = slices.DeleteFunc(convs, func(c proto.Session) bool { return c.Archived })
 	}
 	return convs
 }
 
 func (s *Service) publishSidebar(ctx context.Context) {
-	s.fleet.sidebar.Publish(s.managerIdentity(), func() []proto.Session { return s.viewConversations(ctx, s.settings(ctx), false, "") }, func(event assistantwire.SidebarEvent) { s.broadcastEvent(ctx, event) })
+	var devices []Device
+	for _, m := range s.fleetMachines() {
+		devices = append(devices, Device{ID: m.ID, Home: m.Home, DataDir: m.DataDir})
+	}
+	ctx = withRequestDevices(ctx, devices...)
+	s.fleet.sidebar.Publish(s.managerIdentity(), func() []proto.Session { return s.viewConversations(ctx, s.settings(ctx), false, "") }, func(event assistantwire.SidebarEvent) {
+		s.broadcastEvent(ctx, assistantwire.SidebarEvent{Type: "assistant_settings", Manager: event.Manager, Sidebar: event.Sidebar})
+	})
 }
 
 func (s *Service) viewMachineConversations(ctx context.Context, d Device) []proto.Session {

@@ -1,4 +1,5 @@
 {
+  "condition_cleared": "条件は解消しました。引き続き所有者の確認が必要です。",
   "acceptance_recheck_stale": "最新の再確認依頼を読み、その delivery_review_key を指定して承認してください。",
   "manual_terminal_resume": "エージェントのターミナルを開いて「再開」を選んでください。決定は保留中です。",
   "title": "タスクの進捗：{n} 件",

@@ -7,6 +7,7 @@ state settings = ["launchAtLogin": false, "island": false, "notifications": true
                   "dictationPaste": true, "dictationKey": "rightOption", "dictationLanguage": "auto", "hub": "", "device": ""]
 state permissions = ["microphone": "", "speech": "", "accessibility": false]
 state placements = ["status": "loading", "visibility": "pinned", "hasOverride": false, "canRetry": false, "feedback": ""]
+state savedPromptLayout = ["status": "loading", "assistant": "", "generation": 0, "prompts": []]
 let placementChoices = ["pinned", "more", "hidden"]
 let dictationKeys = ["rightOption", "rightCommand", "function"]
 let dictationLanguages = ["auto", "en-US", "zh-CN", "ja-JP"]
@@ -47,6 +48,11 @@ exclusive on editPlacement(choice) {
 }
 
 func placementStatus() = placements.status == "ready" ? placements.feedback : placements.status
+func savedPromptStatus() = savedPromptLayout.status == "ready" ? savedPromptLayout.feedback ?? "" : savedPromptLayout.status
+
+exclusive on editSavedPrompt(id, choice, generation) {
+    let result = await app.editSavedPromptPlacement(id, choice, generation)
+}
 
 exclusive on signOut() {
     try {
@@ -121,6 +127,42 @@ ZStack {
                         HStack {
                             Spacer()
                             Button(l10n("Layout.Retry")) { emit("editPlacement", "retry") }.id("retry-placement")
+                        }.padding(h: 14, v: 8)
+                    }
+                }
+                SectionTitle(text: l10n("Layout.SavedPrompts"))
+                Card {
+                    Text(savedPromptLayout.assistant == "" ? l10n("Layout.PromptScope") : l10n("Layout.NamedPromptScope", savedPromptLayout.assistant))
+                        .font(.caption).color(.secondary).padding(h: 14, v: 8).id("saved-prompt-scope")
+                    for prompt in slice(savedPromptLayout.prompts, 0, 100) key prompt.id {
+                        HStack(spacing: 10) {
+                            Text(prompt.name).lineLimit(1).grow()
+                            Segments(titles: [l10n("Layout.ShowPrompt"), l10n("Layout.more"), l10n("Layout.hidden")],
+                                     selected: indexOf(placementChoices, prompt.visibility))
+                                .onChange { emit("editSavedPrompt", prompt.id, placementChoices[newValue], savedPromptLayout.generation) }
+                                .disabled(prompt.status != "ready").accessibilityLabel(prompt.name)
+                                .frame(width: 300).id("prompt-placement-\(prompt.id)")
+                        }.padding(h: 14, v: 8)
+                        if prompt.hasOverride {
+                            HStack {
+                                Spacer()
+                                Button(l10n("Layout.Restore")) { emit("editSavedPrompt", prompt.id, "restore", savedPromptLayout.generation) }
+                                    .disabled(prompt.status != "ready").id("restore-prompt-\(prompt.id)")
+                            }.padding(h: 14, v: 8)
+                        }
+                    }
+                    if savedPromptStatus() != "" {
+                        Row(title: l10n("Layout.\(savedPromptStatus())")).id("saved-prompt-status")
+                    } else if count(savedPromptLayout.prompts) == 0 {
+                        Row(title: l10n("Layout.NoSavedPrompts"))
+                    } else {
+                        Text(l10n("Layout.FindPrompts")).font(.caption).color(.secondary).padding(h: 14, v: 8)
+                    }
+                    if savedPromptLayout.canRetry {
+                        HStack {
+                            Spacer()
+                            Button(l10n("Layout.Retry")) { emit("editSavedPrompt", "", "retry", savedPromptLayout.generation) }
+                                .id("retry-prompt-placement")
                         }.padding(h: 14, v: 8)
                     }
                 }

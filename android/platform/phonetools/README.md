@@ -73,3 +73,25 @@ Four confirmed write tools match iOS word for word: `phone_calendar_update_event
 - **Tests (written, not run in the lane).** `CalendarWriteToolsTest` and `ContactsWriteToolsTest` use fake providers; `PhoneToolRegistryTest` covers the preparation and arrival order (slow first, fast later and the reverse), preparation timeout, cancellation while preparing and while queued for a turn, a card that fails to queue, concurrency, same call-id, failure and uncertain paths; `CalendarContactSummaryShotsTest` renders the cards in three languages, light / dark and the largest font. Fake providers prove generated operations only.
 - **Real provider test.** `src/androidTest/.../CalendarContactsProviderTest.kt` runs on an emulator or a dedicated test phone, not a phone in daily use (`cd android && ./gradlew :platform:phonetools:connectedDebugAndroidTest`; it builds and runs; with a private adb server, install the `assembleDebugAndroidTest` APK and run `am instrument -w -e class …CalendarContactsProviderTest persona.platform.phonetools.test/androidx.test.runner.AndroidJUnitRunner`, as the Gradle test engine does not follow `ANDROID_ADB_SERVER_PORT`). It builds a throwaway local-account calendar (`CALLER_IS_SYNCADAPTER`) and placeholder contacts and removes only those afterwards; its projection check also reads, and ignores, real events in a small time window through the existing event query. First check: the Instances `RRULE` / `RDATE` projection of the existing `phone_calendar_events` query. Then one occurrence and this-and-future changes and deletes (COUNT, UNTIL, all-day, daylight saving), attendees and reminders copied once, a change made before a cut surviving a this-and-future change (with its attendee and reminder rows), a series in another zone than the phone's with EXDATE / RDATE seeded in the provider's `ZONE;dates`, the iCalendar `TZID=` and the UTC forms (the stored text is read back first and the tool's output is compared with that stored shape; a form the provider refuses is skipped, not passed), all-day length across clock changes, expected counts, a stale card, and contact create / add / replace / rename read-back. It ran on an API 35 Google APIs emulator only (22 tests pass; the `TZID=` date-list form is stored but not expanded by the provider, so those checks are skipped). Measured there: an exception of a series without a `_sync_id` is not applied to its instances, so the tools refuse it; the provider copies attendees and reminders onto an exception itself and rejects an exception DTEND; a shortened series is re-expanded only when DTSTART is written with the new rule. A phone maker's Calendar provider can differ and was not tried.
 - **Needs a real device.** Whether the system Calendar accepts exception inserts through `CONTENT_EXCEPTION_URI`, the split series and its attendee / reminder rows; COUNT / UNTIL / EXDATE / RDATE, all-day and DST series; account sync after an edit; contacts with several raw contacts; the card on a real lock screen. OEM behaviour is unverified; see `scripts/app/android_adaptive_scenes/calendar-contacts-write.json` for the checklist.
+
+## Remote screen control (`phone_control`)
+
+Settings › Connectors › This phone › Remote control lets extensions on the Persona server see this phone's screen and
+tap or type while a task runs. It is off by default and needs the app's accessibility service
+(`control/PhoneControlAccessibilityService`), which does nothing while the switch is off.
+
+- `control/PhoneControlRuntime` registers the `phone_control` channel on the device relay transport
+  (`persona.core.contracts.api.DeviceRelayTransport`) once the switch is on and the hub is connected. The registration
+  meta carries readiness, permissions, the safety policy and device state; it is sent again when one of them changes,
+  after every reconnect, and retried with a 250 / 500 / 1000 ms backoff when the socket refuses it. Turning the switch
+  off unregisters the channel and ends any running task.
+- Each relay call runs with the hub's deadline (`timeout` past it) and a relay cancel ends it (`cancelled`). Ops are
+  `device_state`, `observe`, `action`, `session` and `otp_consume`; `control/PhoneControlExecutor` runs them on the
+  default display only (foreground mode).
+- A running task holds a keep-alive lease: the app keeps the hub connection's foreground service while it runs. If the
+  hub stays away for 40 s the task is ended on the phone; nothing pauses it, since there is no on-phone control to resume.
+- Safety gates (`control/SafetyGatePolicy`) stop before payments and transfers (switchable, on by default), and always
+  before biometric prompts and puzzle or slider checks. A gated action is not performed: the call returns it as gated,
+  and the extension waits for the person to finish that step on the phone (until its own timeout).
+- Not here yet: a virtual display, the on-phone task overlay (pause, take over, stop) and verification codes read from
+  notifications. Until the notification listener lands, `otp_consume` finds no code.

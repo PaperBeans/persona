@@ -9,15 +9,36 @@ import (
 
 // Publisher serializes reads through delivery so an older total cannot follow a newer one. Its zero value is ready.
 type Publisher struct {
-	mu   sync.Mutex
-	last *assistantwire.Sidebar
+	mu       sync.Mutex
+	last     *assistantwire.Sidebar
+	observed *assistantwire.Sidebar
 }
 
 // Publish sends the first total, then only changes; read must return the manager's current assistant view rows.
 func (p *Publisher) Publish(manager string, read func() []proto.Session, send func(assistantwire.SidebarEvent)) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	next := Count(read(), manager)
+	p.publish(manager, Count(read(), manager), send)
+}
+
+// Observe retains a requested view total without adding a broadcast or another inventory read.
+func (p *Publisher) Observe(next assistantwire.Sidebar) {
+	p.mu.Lock()
+	p.observed = &next
+	p.mu.Unlock()
+}
+
+// PublishObserved never invents zero before an inventory has supplied a total.
+func (p *Publisher) PublishObserved(manager string, send func(assistantwire.SidebarEvent)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.observed != nil {
+		p.publish(manager, *p.observed, send)
+	}
+}
+
+func (p *Publisher) publish(manager string, next assistantwire.Sidebar, send func(assistantwire.SidebarEvent)) {
+	p.observed = &next
 	if p.last != nil && *p.last == next {
 		return
 	}

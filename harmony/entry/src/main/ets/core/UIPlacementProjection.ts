@@ -1,6 +1,8 @@
 import { parseUIPlacementVisibility } from '../models/UIPlacementsWire';
-import type { UIPlacementBucket, UIPlacementEntry, UIPlacementID, UIPlacementLayout,
-  UIPlacementRecommendation, UIPlacementRegionID, UIPlacementVariantID } from '../models/UIPlacementsWire';
+import type { UIPlacementBucket, UIPlacementEntry, UIPlacementID, UIPlacementLayout, UIPlacementOp, UIPlacementPatch,
+  UIPlacementRecommendation, UIPlacementRegionID, UIPlacementTarget, UIPlacementVariantID, UIPlacementVisibility } from '../models/UIPlacementsWire';
+import type { UIPlacementEditorStatus } from './UIPlacementReads';
+import type { UIPlacementRead } from './UIPlacementsLegacyCompat';
 
 export type UIPlacementFormFactor = 'compact' | 'regular';
 
@@ -82,4 +84,75 @@ export function projectUIPlacements(layout: UIPlacementLayout, recommendation: U
   }
   accepted.entries = entries;
   return accepted;
+}
+
+export type UIPlacementChoice = UIPlacementVisibility | 'restore';
+
+export interface UIPlacementOption {
+  id: UIPlacementID;
+  label: string;
+  defaultVisibility: UIPlacementVisibility;
+}
+
+export interface UIPlacementRow {
+  id: UIPlacementID;
+  label: string;
+  visibility: UIPlacementVisibility;
+  canEdit: boolean;
+  canRestore: boolean;
+}
+
+function hasHarmonyBinding(entry: UIPlacementEntry | undefined): boolean {
+  return entry?.binding?.hosts.includes('harmony') === true;
+}
+
+function entryIn(bucket: UIPlacementBucket | undefined, id: UIPlacementID): UIPlacementEntry | undefined {
+  return Array.isArray(bucket?.entries) ? bucket.entries.find((entry: UIPlacementEntry) => entry?.id === id) : undefined;
+}
+
+function scopedOverride(read: UIPlacementRead, region: UIPlacementRegion, formFactor: UIPlacementFormFactor): UIPlacementBucket | undefined {
+  return read.layout.overrides.find((bucket: UIPlacementBucket) =>
+    bucket?.scope === harmonyPlacementScope(formFactor) && bucket.region_id === region.id);
+}
+
+function hasVisibilityOverride(bucket: UIPlacementBucket | undefined, id: UIPlacementID): boolean {
+  const visibility = entryIn(bucket, id)?.visibility;
+  return visibility !== undefined && typeof parseUIPlacementVisibility(visibility) === 'string';
+}
+
+export function harmonyPlacementRows(read: UIPlacementRead | undefined, region: UIPlacementRegion, formFactor: UIPlacementFormFactor,
+  status: UIPlacementEditorStatus, options: UIPlacementOption[]): UIPlacementRow[] {
+  const projected = read ? projectUIPlacements(read.layout, read.recommendation, region, formFactor) : undefined;
+  const recommended = read ? resolveUIPlacementBuckets(region, formFactor, read.recommendation.baseline) : undefined;
+  const override = read ? scopedOverride(read, region, formFactor) : undefined;
+  const writable = !!read?.recommendation.digest && (status === 'ready' || status === 'conflict' || status === 'failed');
+  return options.map((option: UIPlacementOption): UIPlacementRow => {
+    const canEdit = writable && hasHarmonyBinding(entryIn(recommended, option.id));
+    return {
+      id: option.id, label: option.label, visibility: entryIn(projected, option.id)?.visibility ?? option.defaultVisibility,
+      canEdit, canRestore: canEdit && hasVisibilityOverride(override, option.id),
+    };
+  });
+}
+
+export function placementVisibilityPatch(read: UIPlacementRead, region: UIPlacementRegion, formFactor: UIPlacementFormFactor,
+  id: UIPlacementID, choice: UIPlacementChoice): UIPlacementPatch | undefined {
+  const recommended = resolveUIPlacementBuckets(region, formFactor, read.recommendation.baseline);
+  if (!read.recommendation.digest || !hasHarmonyBinding(entryIn(recommended, id))) return undefined;
+  const target: UIPlacementTarget = { scope: harmonyPlacementScope(formFactor), region_id: region.id, id };
+  const revision = read.layout.revision;
+  const operations: UIPlacementOp[] = [];
+  if (choice === 'restore') {
+    if (!hasVisibilityOverride(scopedOverride(read, region, formFactor), id)) return undefined;
+    operations.push({ op: 'clear_override', target, leaf: 'visibility' });
+  } else {
+    const accepted = resolveUIPlacementBuckets(region, formFactor, read.layout.baseline, read.layout.overrides);
+    if (!hasHarmonyBinding(entryIn(accepted, id))) {
+      // Choosing a position also confirms the new Harmony binding in this scope.
+      operations.push({ op: 'adopt_recommendation', revision, recommendation_digest: read.recommendation.digest,
+        confirmed: [{ target, leaf: 'binding' }] });
+    }
+    operations.push({ op: 'set_visibility', target, visibility: choice });
+  }
+  return { owner: read.layout.owner, revision, operations };
 }

@@ -672,7 +672,8 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 				if cur.DoneAt != nil {
 					return true
 				}
-				if verdict == reviewAccepted && !a.UserCheck && (cur.InboxItem != t.InboxItem || cur.PlanID != t.PlanID || !ownerDelivery.current(s, cur)) {
+				if verdict == reviewAccepted && !a.UserCheck &&
+					(cur.InboxItem != t.InboxItem || cur.PlanID != t.PlanID || cur.Audience != t.Audience || !ownerDelivery.current(s, cur)) {
 					ownerResultChanged = true
 					return false
 				}

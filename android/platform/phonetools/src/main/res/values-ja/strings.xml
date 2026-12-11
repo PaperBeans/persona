@@ -88,4 +88,23 @@
     <string name="phonetools_health_rationale_store">Personaは読み取るだけで書き込まず、スマートフォンにコピーも保存しません。読み取った集計はあなた自身のハブを経由し、そのチャットのコンテキストになります。</string>
     <string name="phonetools_health_rationale_off">いつでもオフにできます</string>
     <string name="phonetools_health_rationale_off_detail">Persona › 設定 › コネクタ › このスマートフォンで「ヘルスケア」をオフにすると、Personaからこのツールが見えなくなります。Health ConnectでPersonaの権限を取り消すこともできます。</string>
+    <!-- Remote screen control (phone_control) accessibility service. -->
+    <string name="phonetools_control_a11y_label">Persona リモート画面操作</string>
+    <string name="phonetools_control_a11y_description">Persona で「リモート画面操作」をオンにしている間だけ、Persona サーバーの拡張機能がこのスマートフォンの画面を読み取り、タップや入力を行えるようにします。</string>
+    <!-- Remote screen control (phone_control) settings. -->
+    <string name="phonetools_control_section_title">リモート操作</string>
+    <string name="phonetools_control_title">リモート画面操作</string>
+    <string name="phonetools_control_subtitle">既定ではオフです。オンにすると、タスクの実行中に Persona サーバーの拡張機能がこのスマートフォンの画面を見て、代わりにタップや入力を行えます。</string>
+    <string name="phonetools_control_status_off">オフ</string>
+    <string name="phonetools_control_status_needs_permission">ユーザー補助が必要</string>
+    <string name="phonetools_control_status_ready">準備完了</string>
+    <string name="phonetools_control_perm_a11y_title">ユーザー補助サービス</string>
+    <string name="phonetools_control_perm_a11y_detail">Android のユーザー補助設定で「Persona リモート画面操作」をオンにしてください。タスクの実行中だけ画面を読み取り、タップや入力を行います。</string>
+    <string name="phonetools_control_open_settings">設定を開く</string>
+    <string name="phonetools_control_bg_notice">Persona のバックグラウンド実行を制限しないでください。他のアプリに切り替えてもタスクが続きます。</string>
+    <string name="phonetools_control_bg_action">バッテリー設定</string>
+    <string name="phonetools_control_gate_payment_title">支払いと送金の前で止める</string>
+    <string name="phonetools_control_gate_payment_detail">支払いや送金の確認をタップする前にタスクを止め、このスマートフォンでの操作を待ちます。リモートからは解除できません。</string>
+    <string name="phonetools_control_safety_footnote">指紋・顔認証やパズル・スライダー認証は、常にこのスマートフォンでの操作を待ちます。</string>
+    <string name="phonetools_data_section">データへのアクセス</string>
 </resources>

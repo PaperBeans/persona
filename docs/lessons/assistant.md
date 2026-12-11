@@ -1,5 +1,10 @@
 # Lessons: assistant (headless Claude / Codex)
 
+- Sidebar totals must not turn every assistant snapshot into an inventory read (#29223). Read the local Fleet
+  inventory only for list publication, and replay an observed total for resync. Early reads populate device and
+  deletion caches before the relevant change; they also reach unrelated decoration dependencies. Deduplicate
+  authoritative conversation copies before excluding archived rows, or an old remote copy reappears.
+
 - Stateful lazy components must stay shared by routes, background loops and recovery, even on a zero-value
   `Service` (#29102). Group related component pointers without changing their atomic initialization; preserve
   in-flight tracking and check both the Service-field limit and root source/test line deltas before merging.

@@ -1211,7 +1211,7 @@ func (s *Service) inboxForwardWakeEntry(ctx context.Context, g superviseSignal, 
 	}
 	e := prompts.SuperviseEntry{ID: t.ID, Title: t.Title, Kind: sigInbox, Detail: g.Detail,
 		Link: todoLink(web, t.ID), Quiet: t.Quiet, Inbox: g.Inbox}
-	s.setEntryOrigin(ctx, t, web, &e)
+	s.setEntryTaskContext(ctx, t, web, &e)
 	return e, true, false
 }
 

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { registerHooks, stripTypeScriptTypes } from 'node:module';
+import { registerHooks } from 'node:module';
 import { resolveArkTSImport } from './support/arkts-import.mjs';
 
 registerHooks({
@@ -10,17 +10,11 @@ registerHooks({
       return resolveArkTSImport(specifier, context.parentURL);
     }
     return next(specifier, context);
-  },
-  load(url, context, next) {
-    if (url.endsWith('/UIPlacementsWire.ets')) {
-      return { format: 'module', source: stripTypeScriptTypes(readFileSync(new URL(url), 'utf8')), shortCircuit: true };
-    }
-    return next(url, context);
   }
 });
 
 const { projectUIPlacements } = await import('../entry/src/main/ets/core/UIPlacementProjection.ts');
-const { conversationTopicsEditor, conversationTopicsPatch, showsConversationTopics } =
+const { conversationHeaderLayout, conversationHeaderPatch, conversationHeaderRows } =
   await import('../entry/src/main/ets/core/ConversationPlacements.ts');
 const { cases } = JSON.parse(readFileSync(new URL('../../spec/fixtures/ui-placements/upgrades.json', import.meta.url), 'utf8'));
 const tasks = 'core/conversation.tasks';
@@ -117,102 +111,102 @@ test('unknown IDs, visibility values, variants, and scopes leave the inherited p
   );
 });
 
-test('the native Topics action keeps its default unless an accepted Harmony placement hides it', () => {
-  const { input } = cases.find(row => row.name === 'three_layers_resolve_each_sheet_before_applying_the_next');
-  const layout = structuredClone(input.layout);
-  const recommendation = structuredClone(input.after);
-  const id = 'core/conversation.topics';
-  const entry = { id, binding: { hosts: ['harmony'] }, visibility: 'more' };
-  recommendation.baseline[0].entries.push(entry);
-  assert.equal(showsConversationTopics(undefined, 'compact'), true);
-  assert.equal(showsConversationTopics({ layout, recommendation }, 'compact'), true, 'recommendation alone');
-  layout.baseline[0].entries.push(entry);
-  assert.equal(showsConversationTopics({ layout, recommendation }, 'compact'), true, 'native More slot');
-  layout.overrides.push(
-    { scope: 'web:compact', region_id: header.id, entries: [{ id, visibility: 'hidden' }] },
-  );
-  assert.equal(showsConversationTopics({ layout, recommendation }, 'compact'), true, 'another client');
-  layout.overrides.push(
-    { scope: 'harmony:compact', region_id: header.id, entries: [{ id, visibility: 'hidden' }] },
-  );
-  assert.equal(showsConversationTopics({ layout, recommendation }, 'compact'), false);
-  assert.equal(showsConversationTopics({ layout, recommendation }, 'regular'), true);
+const conversation = 'core/conversation.';
+const names = ['new-chat', 'share', 'ask-on-side', 'export', 'topics', 'files', 'terminal'];
+const headerEntries = names.map((name, index) => ({
+  id: conversation + name, visibility: index === 0 ? 'pinned' : 'more', binding: { hosts: ['harmony'] },
+}));
+const headerRecommendation = {
+  digest: 'current-catalog',
+  baseline: [
+    { scope: 'global', region_id: header.id, entries: headerEntries.slice(0, 5), limit: 4 },
+    { scope: 'harmony:compact', region_id: header.id, entries: headerEntries.slice(5) },
+  ],
+};
+const headerRead = (baseline = headerRecommendation.baseline, overrides = []) => ({
+  layout: { owner: { kind: 'hub_public', hub_scope: 'example-hub', manager_id: 'carrier' },
+    revision: 'accepted', baseline, overrides },
+  recommendation: headerRecommendation,
 });
+const override = (scope, id, visibility) => ({ scope, region_id: header.id, entries: [{ id, visibility }] });
 
-test('the first Topics edit adopts only the native binding and sets visibility in the same client scope and revision', () => {
-  const { input } = cases.find(row => row.name === 'three_layers_resolve_each_sheet_before_applying_the_next');
-  const layout = structuredClone(input.layout);
-  const recommendation = structuredClone(input.after);
-  const id = 'core/conversation.topics';
-  recommendation.baseline[0].entries.push({ id, binding: { hosts: ['harmony'] }, visibility: 'more' });
-  const snapshot = structuredClone({ layout, recommendation });
-  const { revision } = layout;
-  for (const [formFactor, visibility] of [['compact', 'hidden'], ['regular', 'more']]) {
-    const target = { scope: 'harmony:' + formFactor, region_id: header.id, id };
-    assert.deepEqual(conversationTopicsPatch({ layout, recommendation }, formFactor, visibility), {
-      owner: layout.owner, revision, operations: [
-        { op: 'adopt_recommendation', revision, recommendation_digest: recommendation.digest,
-          confirmed: [{ target, leaf: 'binding' }] },
-        { op: 'set_visibility', target, visibility },
-      ],
-    });
+test('native header defaults match the Harmony recommendation on older, upgraded and fresh Hubs', () => {
+  for (const scope of ['compact', 'regular']) {
+    const expected = headerEntries.slice(0, scope === 'compact' ? 7 : 5).map(({ id, visibility }) => [id, visibility]);
+    for (const read of [undefined, headerRead([]), headerRead()]) {
+      const layout = conversationHeaderLayout(read, scope);
+      assert.deepEqual([...layout.visibility], expected);
+      assert.deepEqual(layout.pinned, [conversation + 'new-chat']);
+    }
   }
-  assert.equal(conversationTopicsPatch({ layout, recommendation }, 'compact', 'restore'), undefined);
-  assert.deepEqual({ layout, recommendation }, snapshot, 'building edits leaves the accepted snapshot untouched');
 });
 
-test('already accepted Topics only writes visibility and restore clears exactly the Harmony override', () => {
-  const { input } = cases.find(row => row.name === 'three_layers_resolve_each_sheet_before_applying_the_next');
-  const layout = structuredClone(input.layout);
-  const recommendation = structuredClone(input.after);
-  const id = 'core/conversation.topics';
-  const entry = { id, binding: { hosts: ['harmony'] }, visibility: 'more' };
-  const target = { scope: 'harmony:compact', region_id: header.id, id };
-  layout.baseline[0].entries.push(entry);
-  recommendation.baseline[0].entries.push(entry);
-  const read = { layout, recommendation };
-  assert.deepEqual(conversationTopicsPatch(read, 'compact', 'hidden').operations, [
-    { op: 'set_visibility', target, visibility: 'hidden' },
+test('accepted pins and hidden actions apply only to their form factor and known host bindings', () => {
+  const topics = conversation + 'topics', files = conversation + 'files', share = conversation + 'share';
+  const read = headerRead(undefined, [
+    override('web:compact', share, 'hidden'),
+    { ...override('harmony:compact', topics, 'hidden'), entries: [
+      { id: topics, visibility: 'hidden' }, { id: files, visibility: 'pinned' },
+    ] },
+    { ...override('harmony:regular', topics, 'pinned'), entries: [
+      { id: topics, visibility: 'pinned' }, { id: files, visibility: 'pinned' },
+    ] },
   ]);
-  for (const scope of ['web:compact', 'ios:compact', 'android:compact', 'harmony:regular']) {
-    layout.overrides.push({ scope, region_id: header.id, entries: [{ id, visibility: 'hidden' }] });
+  const compact = conversationHeaderLayout(read, 'compact');
+  assert.equal(compact.visibility.get(share), 'more');
+  assert.equal(compact.visibility.get(topics), 'hidden');
+  assert.ok(compact.pinned.includes(files));
+  const regular = conversationHeaderLayout(read, 'regular');
+  assert.ok(regular.pinned.includes(topics));
+  assert.ok(!regular.visibility.has(files));
+});
+
+test('the first Harmony visibility edit adopts only the missing binding in the same conditional PATCH', () => {
+  const read = headerRead([]);
+  for (const [formFactor, count] of [['compact', 7], ['regular', 5]]) {
+    for (const id of headerEntries.slice(0, count).map(entry => entry.id)) {
+      const target = { scope: 'harmony:' + formFactor, region_id: header.id, id };
+      assert.deepEqual(conversationHeaderPatch(read, formFactor, id, 'hidden'), {
+        owner: read.layout.owner, revision: 'accepted', operations: [
+          { op: 'adopt_recommendation', revision: 'accepted', recommendation_digest: headerRecommendation.digest,
+            confirmed: [{ target, leaf: 'binding' }] },
+          { op: 'set_visibility', target, visibility: 'hidden' },
+        ],
+      });
+      assert.equal(conversationHeaderPatch(read, formFactor, id, 'restore'), undefined);
+    }
   }
-  assert.equal(conversationTopicsPatch(read, 'compact', 'restore'), undefined);
-  assert.equal(showsConversationTopics(read, 'compact'), true);
-  const localOverride = { scope: target.scope, region_id: header.id, entries: [{ id, visibility: 'hidden' }] };
-  layout.overrides.push(localOverride);
-  assert.deepEqual(conversationTopicsPatch(read, 'compact', 'restore').operations, [
+  assert.equal(conversationHeaderPatch(read, 'regular', conversation + 'terminal', 'pinned'), undefined);
+  assert.deepEqual(read.layout.baseline, []);
+});
+
+test('existing bindings require one visibility edit and restore clears only a known local override', () => {
+  const id = conversation + 'export';
+  const target = { scope: 'harmony:compact', region_id: header.id, id };
+  const read = headerRead(undefined, [override('web:compact', id, 'hidden'), override('harmony:regular', id, 'hidden')]);
+  assert.deepEqual(conversationHeaderPatch(read, 'compact', id, 'pinned').operations, [
+    { op: 'set_visibility', target, visibility: 'pinned' },
+  ]);
+  assert.equal(conversationHeaderPatch(read, 'compact', id, 'restore'), undefined);
+  const local = override(target.scope, id, 'pinned');
+  read.layout.overrides.push(local);
+  assert.deepEqual(conversationHeaderPatch(read, 'compact', id, 'restore').operations, [
     { op: 'clear_override', target, leaf: 'visibility' },
   ]);
-  localOverride.entries[0].visibility = 'future';
-  assert.equal(conversationTopicsPatch(read, 'compact', 'restore'), undefined, 'preserves an unrecognized leaf');
+  local.entries[0].visibility = 'future';
+  assert.equal(conversationHeaderPatch(read, 'compact', id, 'restore'), undefined);
 });
 
-test('the native editor keeps the effective value while saving or read-only, then uses the reread value', () => {
-  const { input } = cases.find(row => row.name === 'three_layers_resolve_each_sheet_before_applying_the_next');
-  const layout = structuredClone(input.layout);
-  const recommendation = structuredClone(input.after);
-  const id = 'core/conversation.topics';
-  const entry = { id, binding: { hosts: ['harmony'] }, visibility: 'more' };
-  const defaultState = { shown: true, canEdit: false, canRestore: false, status: 'legacy' };
-  assert.deepEqual(conversationTopicsEditor(undefined, 'compact', 'legacy'), defaultState);
-  assert.deepEqual(conversationTopicsEditor({ layout, recommendation }, 'compact', 'ready'), defaultState);
-  recommendation.baseline[0].entries.push(entry);
-  const read = { layout, recommendation };
-  assert.deepEqual(conversationTopicsEditor(read, 'compact', 'ready'), {
-    shown: true, canEdit: true, canRestore: false, status: 'ready',
-  });
-  layout.baseline.push({ scope: 'harmony:compact', region_id: header.id, entries: [entry] });
-  layout.overrides.push({ scope: 'harmony:compact', region_id: header.id, entries: [{ id, visibility: 'hidden' }] });
-  for (const status of ['saving', 'offline', 'unavailable', 'loading']) {
-    assert.deepEqual(conversationTopicsEditor(read, 'compact', status), {
-      shown: false, canEdit: false, canRestore: false, status,
-    });
+test('layout settings retain acknowledged values during saves and downgrade', () => {
+  const id = conversation + 'share';
+  const read = headerRead(undefined, [override('harmony:compact', id, 'hidden')]);
+  for (const status of ['saving', 'offline', 'unavailable', 'loading', 'legacy']) {
+    const rows = conversationHeaderRows(read, 'compact', status);
+    assert.equal(rows.find(row => row.id === id).visibility, 'hidden');
+    assert.ok(rows.every(row => !row.canEdit && !row.canRestore));
   }
-  assert.deepEqual(conversationTopicsEditor(read, 'compact', 'conflict'), {
-    shown: false, canEdit: true, canRestore: true, status: 'conflict',
-  });
-  assert.deepEqual(conversationTopicsEditor(read, 'regular', 'ready'), {
-    shown: true, canEdit: true, canRestore: false, status: 'ready',
-  });
+  const conflict = conversationHeaderRows(read, 'compact', 'conflict').find(row => row.id === id);
+  assert.equal(conflict.visibility, 'hidden');
+  assert.ok(conflict.canEdit && conflict.canRestore);
+  assert.equal(conversationHeaderRows(read, 'regular', 'ready').length, 5);
 });

@@ -12,6 +12,8 @@ import { ConversationRecap } from './ConversationRecap';
 import { AssistantWelcome } from './AssistantWelcome';
 import { agentBrand, agentBrandColor } from '../design/AgentBrand';
 import { ComposerIdentity, sessionComposerIdentity } from '../core/ComposerIdentity';
+import type { UIPlacementFormFactor } from '../core/UIPlacementProjection';
+import { SavedPromptShortcuts } from './SavedPromptShortcuts';
 import { messageSentTime, pendingDesktopProposal, waitsOnClaudeDesktop } from '../core/ConversationMetadata';
 import type { DesktopSessionProposal } from '../core/ConversationMetadata';
 import { deviceLookQuoteInk, DeviceLookColorSet } from '../core/DeviceLook';
@@ -435,6 +437,7 @@ class ConversationLine {
 @ComponentV2
 export struct Conversation {
   @Require @Param model: ClientModel;
+  @Param placementFormFactor: UIPlacementFormFactor = 'compact';
   @Param liftHost: PhoneMessageLiftHost = new PhoneMessageLiftHost();
   @Param readingHeader:AgentReadingHeader | undefined=undefined;
   @Param headerOwner:string='';
@@ -6306,15 +6309,9 @@ export struct Conversation {
   }
 
   @Builder composerDualShadowUnderlay() {
-    CraftDualShadowUnderlay({
-      radius: 25,
-      fillColor: this.dropHighlighted ? Colors.selection : this.composerSurface(),
-      tier: 'floating'
-    })
+    CraftDualShadowUnderlay({ radius: 25, fillColor: this.dropHighlighted ? Colors.selection : this.composerSurface(), tier: 'floating' })
   }
-  @Builder composerSpecularTopRim() {
-    CraftSpecularTopRim({ radius: 25 })
-  }
+  @Builder composerSpecularTopRim() { CraftSpecularTopRim({ radius: 25 }) }
   @Builder composer() {
     // The shell measures the decorated editor. Its extra paint area never changes editing layout or hit targets.
     ConversationVoiceHost({
@@ -6342,6 +6339,9 @@ export struct Conversation {
         })
       }
       if (this.model.hasForwardContext()) PhoneChatForwardTray({model:this.model})
+      if (!this.draftEditorOpen && !this.voiceHost.talkMode) SavedPromptShortcuts({ model: this.model,
+        formFactor: this.placementFormFactor, enabled: !this.sending,
+        admit: () => this.sendCurrent() && this.composerAvailable() && !this.sending && !this.draftEditorOpen && !this.voiceHost.talkMode })
       AttachmentStrip({ attachments: this.attachments.attachments, errorKey: this.attachments.errorKey, actionsEnabled: !this.sending && !this.attachments.busy,
           onRemove: (id: string) => this.attachments.remove(id), onEdit: (id: string) => this.editAttachmentImage(id), onPreview: (item: ChatAttachment) => this.preview(item) })
       ForEach(this.model.draftMessageQuotes(), (ref: Record<string, Object>) => {

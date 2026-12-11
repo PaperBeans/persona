@@ -1417,7 +1417,6 @@ func (s *Service) publish(ctx context.Context) {
 	s.directionTreeSoon() // invalidate before the hub can announce the snapshot (direction_tree.go)
 	_, err := s.currentHub().Snapshot(ctx, snap)
 	s.pubMu.Unlock()
-	s.publishSidebar(ctx)
 	if err != nil && !errors.Is(err, ErrStaleSnapshot) {
 		s.logf("assistant: snapshot: %v", err)
 	}
@@ -1428,7 +1427,12 @@ func (s *Service) publish(ctx context.Context) {
 	s.directionsSoon() // a leader, its title or its tasks may have changed (directions.go)
 }
 
-func (s *Service) Resync(ctx context.Context) { s.publish(ctx) }
+func (s *Service) Resync(ctx context.Context) {
+	s.publish(ctx)
+	s.fleet.sidebar.PublishObserved(s.managerIdentity(), func(event assistantwire.SidebarEvent) {
+		s.broadcastEvent(ctx, assistantwire.SidebarEvent{Type: "assistant_settings", Manager: event.Manager, Sidebar: event.Sidebar})
+	})
+}
 
 func (s *Service) seedBookSessionViews(_ context.Context, cfg Settings) (map[string]*SessionView, func(string, string) *SessionView, map[string]shownTitle, bool) {
 	views := map[string]*SessionView{}

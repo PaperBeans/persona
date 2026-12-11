@@ -11521,20 +11521,44 @@
       "value": "変更は HarmonyOS の広いウィンドウに適用されます。"
     },
     {
-      "name": "conversation_layout_topics_shown",
-      "value": "「その他」に表示中"
+      "name": "conversation_layout_in_title",
+      "value": "上部バーに表示"
     },
     {
-      "name": "conversation_layout_topics_hidden",
-      "value": "「その他」では非表示"
+      "name": "conversation_layout_in_more",
+      "value": "その他に表示"
     },
     {
-      "name": "conversation_layout_hide",
-      "value": "「その他」から隠す"
+      "name": "conversation_layout_hidden",
+      "value": "非表示"
     },
     {
-      "name": "conversation_layout_show",
-      "value": "「その他」に表示"
+      "name": "conversation_layout_prompt_shortcuts",
+      "value": "保存済みプロンプトのショートカット"
+    },
+    {
+      "name": "conversation_layout_prompt_scope",
+      "value": "この設定は現在のアシスタントに適用されます。"
+    },
+    {
+      "name": "conversation_layout_no_prompts",
+      "value": "保存済みのプロンプトはありません。"
+    },
+    {
+      "name": "conversation_layout_above_draft",
+      "value": "下書きの上に表示"
+    },
+    {
+      "name": "conversation_layout_in_quick_commands",
+      "value": "クイックコマンドに表示"
+    },
+    {
+      "name": "conversation_layout_fill_prompt",
+      "value": "下書きに{name}を挿入"
+    },
+    {
+      "name": "conversation_layout_title_overflow",
+      "value": "上部バーに収まらない操作は「その他」に表示されます。"
     },
     {
       "name": "conversation_layout_restore",

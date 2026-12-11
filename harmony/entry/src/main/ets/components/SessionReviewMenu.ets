@@ -72,6 +72,47 @@ export struct SessionReviewerSubmenu {
   }
 }
 
+@ComponentV2
+export struct TitleSessionActionsMenu {
+  @Require @Param model: ClientModel;
+  @Require @Param reviewMenu: SessionReviewMenuState;
+  @Require @Param actions: ChatActionEntry[];
+  @Require @Param revision: number;
+  @Local private env: NativeEnvironment = nativeEnvironment;
+
+  @Builder chatMenuGroupHeader(group: ChatMenuGroup) {
+    Text(chatMenuGroupTitle(group))
+      .fontSize(Tokens.typeSize('sectionHeader', this.env.isCompactSlab)).minFontScale(Tokens.typeMinScale('sectionHeader')).maxFontScale(Tokens.typeMaxScale('sectionHeader'))
+      .lineHeight(Tokens.typeLineHeightVp('sectionHeader', this.env.fontScale, this.env.isCompactSlab)).fontWeight(600).fontColor(Colors.secondary).padding({ left: 16, right: 16, top: 8, bottom: 4 }).width('100%')
+  }
+  @Builder sessionReviewSubmenu() { SessionReviewerSubmenu({ model: this.model, reviewMenu: this.reviewMenu }) }
+
+  build() {
+    Menu() {
+      ForEach(CHAT_MENU_GROUPS, (group: ChatMenuGroup) => {
+        if (chatMenuItemsForGroup(this.actions, group).length > 0) {
+          MenuItemGroup({ header: (): void => this.chatMenuGroupHeader(group) }) {
+            ForEach(chatMenuItemsForGroup(this.actions, group), (item: ChatActionEntry) => {
+              MenuItem({ content: item.title, symbolStartIcon: item.symbol ? new SymbolGlyphModifier(item.symbol) : undefined })
+                .constraintSize({ minHeight: Tokens.touch }).onClick(() => item.action()).id(item.identity || '')
+            }, (item: ChatActionEntry, index: number) => String(this.revision) + ':' + group + ':' + String(index) + ':' + (item.identity || ''))
+          }
+        }
+      }, (group: ChatMenuGroup) => String(this.revision) + ':' + group)
+      if (this.reviewMenu.eligible(this.model)) {
+        MenuItemGroup() {
+          MenuItem({ content: tr('session_review_this_work'), labelInfo: this.reviewMenu.disabledReason(this.model), symbolStartIcon: new SymbolGlyphModifier(Symbols.document) })
+            .constraintSize({ minHeight: Tokens.touch }).enabled(this.reviewMenu.canTrigger(this.model)).onClick(() => { void this.reviewMenu.startReview(this.model); }).id('chat.actions.session_review')
+          if (this.reviewMenu.showPicker(this.model)) {
+            MenuItem({ content: tr('session_review_with'), symbolStartIcon: new SymbolGlyphModifier(Symbols.agents), builder: (): void => this.sessionReviewSubmenu() })
+              .constraintSize({ minHeight: Tokens.touch }).enabled(this.reviewMenu.canTrigger(this.model)).id('chat.actions.session_review_with')
+          }
+        }
+      }
+    }
+  }
+}
+
 /**
  * Fallback/inline session actions menu for Conversation.ets with Session Review actions.
  */

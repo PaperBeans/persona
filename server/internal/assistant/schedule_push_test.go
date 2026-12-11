@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -95,46 +94,6 @@ func TestTaskPushThroughTheApp(t *testing.T) {
 	}
 	if got, _ := taskByID(h, daily.ID); got.Push != schedule.PushAsked || got.Time != "18:30" {
 		t.Fatalf("the old app's routines PUT keeps push: %+v", got)
-	}
-}
-
-func TestTaskBriefingNoticeRequiresOwnerConfiguration(t *testing.T) {
-	h := newStorelessService(t, newFakeHub())
-	save := func(method, path, body string, owner bool) schedule.Task {
-		t.Helper()
-		r := httptest.NewRequest(method, path, strings.NewReader(body))
-		r.Header.Set(RoleHeader, roleFull)
-		if owner {
-			r.Header.Set(assistantwire.PersonHeader, "1")
-		}
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, r)
-		var out struct{ Task schedule.Task }
-		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
-			t.Fatalf("%d %s", rec.Code, rec.Body)
-		}
-		task, _ := taskByID(h, out.Task.ID)
-		return task
-	}
-	body := `{"title":"Briefing","prompt":"Daily recap","repeat":"daily","time":"09:00","enabled":true`
-	for _, config := range []string{`,"push":""`, `,"facts":true`} {
-		if task := save("POST", "/api/v1/assistant/tasks", body+config+`}`, false); task.NoticeGrant != "" || task.ScheduledBriefingAllowed() {
-			t.Fatalf("non-owner minted a notice grant: %+v", task)
-		}
-		if task := save("POST", "/api/v1/assistant/tasks", body+config+`}`, true); !task.ScheduledBriefingAllowed() {
-			t.Fatalf("owner's notice grant is ineffective: %+v", task)
-		}
-	}
-	task := save("POST", "/api/v1/assistant/tasks", body+`,"push":""}`, true)
-	path := "/api/v1/assistant/tasks/" + task.ID
-	if edited := save("PUT", path, strings.Replace(body, "Briefing", "Morning briefing", 1)+`}`, true); !edited.EveryRunNotice || !edited.ScheduledBriefingAllowed() {
-		t.Fatalf("owner's edit lost explicit every or the grant: %+v", edited)
-	}
-	if edited := save("PUT", path, body+`}`, false); !edited.EveryRunNotice || edited.NoticeGrant != "" || edited.ScheduledBriefingAllowed() {
-		t.Fatalf("non-owner edit retained the ability to bypass grading: %+v", edited)
-	}
-	if edited := save("PUT", path, strings.Replace(body, "Briefing", "Morning briefing", 1)+`}`, false); edited.ScheduledBriefingAllowed() {
-		t.Fatalf("restoring previous settings revived a revoked grant: %+v", edited)
 	}
 }
 

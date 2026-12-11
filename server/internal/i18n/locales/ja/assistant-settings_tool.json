@@ -2,7 +2,7 @@
   "title_promise_check": "フォローの約束を確認",
   "change_promise_check": "「フォローの約束を確認」：{before} → {after}",
   "title_auto_fresh_segment": "会話に新しい区切りを自動で作る",
-  "describe_auto_fresh_segment": "{state}、待ち時間 {minutes} 分、履歴の要約 {count} 回",
+  "describe_auto_fresh_segment": "{state}、待ち時間 {minutes} 分、履歴の要約 {count} 回、履歴 {items} 件、{tokens} トークン",
   "auto_fresh_segment_changed": "確認を待つ間に設定が変わりました。現在の設定を確認して、もう一度お試しください。",
   "auto_fresh_segment_saved": "会話の区切りの設定を保存しました。",
   "list_summary": "確認や変更の依頼ができる設定です。",

@@ -275,12 +275,9 @@ func (c *shellCheck) sed(args []shellWord, state *shellState) {
 			case strings.HasPrefix(arg.text, "--expression="):
 				scripts = append(scripts, shellWord{text: strings.TrimPrefix(arg.text, "--expression=")})
 				continue
-			case strings.HasPrefix(arg.text, "-i") || arg.text == "--in-place" || strings.HasPrefix(arg.text, "--in-place="):
+			case arg.text == "--in-place" || strings.HasPrefix(arg.text, "--in-place="):
 				inPlace = true
-				// BSD sed may take a separate empty backup suffix. Only the empty suffix has no second write path.
-				if arg.text == "-i" && i+1 < len(args) && args[i+1].text == "" && !args[i+1].dynamic {
-					i++
-				} else if arg.text != "-i" && arg.text != "--in-place" && arg.text != "--in-place=" {
+				if arg.text != "--in-place" && arg.text != "--in-place=" {
 					c.refuse("unverified sed backup path", "sed "+arg.text)
 					return
 				}
@@ -293,6 +290,16 @@ func (c *shellCheck) sed(args []shellWord, state *shellState) {
 				for j := 0; j < len(flags); j++ {
 					switch flags[j] {
 					case 'n', 'E', 'r', 'u':
+					case 'i':
+						inPlace = true
+						if j+1 < len(flags) {
+							c.refuse("unverified sed backup path", "sed "+arg.text)
+							return
+						}
+						// BSD sed may take a separate empty backup suffix. Only the empty suffix has no second write path.
+						if i+1 < len(args) && args[i+1].text == "" && !args[i+1].dynamic {
+							i++
+						}
 					case 'e':
 						if j+1 < len(flags) {
 							scripts = append(scripts, shellWord{text: flags[j+1:]})

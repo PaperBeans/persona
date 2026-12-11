@@ -1467,6 +1467,13 @@ export interface AutoFreshSegmentSettings {
   idle_minutes_max: number;
   min_compactions_default: number;
   min_compactions_max: number;
+  // Older managers omit the item and token settings.
+  max_items?: number;
+  max_items_default?: number;
+  max_items_max?: number;
+  max_tokens?: number;
+  max_tokens_default?: number;
+  max_tokens_max?: number;
 }
 
 export interface AssistantInfo extends TodoReadMetadata {

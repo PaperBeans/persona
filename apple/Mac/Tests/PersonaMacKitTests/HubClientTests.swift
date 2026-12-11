@@ -57,6 +57,30 @@ final class HubClientTests: XCTestCase {
         XCTAssertEqual(try JSON.decoder.decode(UIPlacementPatch.self, from: data), patch)
     }
 
+    func testPrivatePlacementsAndPromptLibraryUseIndependentAssistantRoutes() async throws {
+        let transport = MockTransport([(200, "{}"), (200, "{}"), (200, #"{"prompts":[{"id":"p1","name":"Plan","text":"Fill the draft"}]}"#)])
+        let client = HubClient(base: URL(string: "https://hub.example.com")!, token: "t", transport: transport)
+        let assistant = UIPlacementManagerID("assistant-b")
+        let owner = UIPlacementOwnerRef(kind: .assistantPrivate, hubScope: "example", managerId: assistant)
+        let entry = SavedPromptPlacement.entry("p1")
+        let target = UIPlacementTarget(scope: UIPlacementScope("macos:regular"), regionId: SavedPromptPlacement.region.id, id: entry)
+        let patch = UIPlacementPatch(owner: owner, revision: UIPlacementRevision("rev"),
+                                     operations: [.setVisibility(.init(target: target, visibility: .pinned))])
+        _ = try await client.placements(privateManager: assistant)
+        _ = try await client.placements(patch, privateManager: assistant)
+        let library = try await client.savedPrompts(for: assistant)
+        XCTAssertEqual(library.map(\.id), ["p1"])
+        XCTAssertEqual(transport.requests.map { $0.url?.path }, [
+            "/api/v1/managers/assistant-b/navigation/placements",
+            "/api/v1/managers/assistant-b/navigation/placements",
+            "/api/v1/assistant/saved-prompts",
+        ])
+        XCTAssertEqual(transport.requests.map(\.httpMethod), ["GET", "PATCH", "GET"])
+        XCTAssertNil(transport.requests[0].value(forHTTPHeaderField: "X-Persona-Manager"))
+        XCTAssertEqual(transport.requests[2].value(forHTTPHeaderField: "X-Persona-Manager"), assistant.rawValue)
+        XCTAssertEqual(try JSON.decoder.decode(UIPlacementPatch.self, from: XCTUnwrap(transport.requests[1].httpBody)), patch)
+    }
+
     func testOnlyAPIPathsAreAllowed() {
         XCTAssertTrue(HubClient.isAllowed("/api/v1/sessions"))
         XCTAssertTrue(HubClient.isAllowed("/api/v1/sessions/m/s/screen?lines=60"))

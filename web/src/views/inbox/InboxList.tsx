@@ -628,6 +628,30 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
   const whole = ready && empty && (failed || away || Boolean(unconnected));
   const emptyCleared = emptyKind === "filtered" || emptyKind === "no_match";
 
+  // Host-protected Inbox toolbar actions (bulk cleanup + overflow menu for Muted / Rules / Folders / Subscriptions):
+  // rendered inline beside the Source/Kind filters when filters are visible, and on their own right-aligned row when
+  // `core/inbox.filters` is hidden so Inbox settings and cleanup remain reachable.
+  const protectedToolbarActions = (
+    <div className="flex shrink-0 items-center gap-1.5" data-ui-protected="true" data-inbox-protected-actions>
+      <button
+        type="button"
+        disabled={cleanAllDisabled}
+        title={scope ? t("inbox-inboxlist.clean_all_scope", { scope }) : undefined}
+        onClick={runBulk}
+        data-clean-all
+        className={cx(
+          "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-control bg-surface px-2.5 text-label whitespace-nowrap text-ink-2 shadow-btn transition-colors duration-150 hover:bg-hover hover:text-ink disabled:pointer-events-none disabled:opacity-45",
+          toolbarPlacement.showFilters && "max-sm:hidden @max-[520px]/inbox-list:hidden",
+        )}
+      >
+        <Icon name="check" size={12} stroke={2.6} />
+        {t("inbox-inboxlist.clean_all")}
+        {scope && <span className="text-ink-3">{scope}</span>}
+      </button>
+      <IconButton icon="more" label={t("inbox-inboxlist.more")} onClick={more.open} active={Boolean(more.anchor)} />
+    </div>
+  );
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
     {/* the section bar stays in sight over the list's scroller, with the counts of the choices not shown, in the list's
@@ -666,19 +690,7 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
                     )}
                     <FilterMenu id="kind" icon="filter" header={t("inbox-inboxlist.kind_header")} name={kindName} label={t("inbox-inboxlist.filter_kind", { name: kindName })} on={Boolean(kind)} items={kindItems} />
                   </div>
-                  <button
-                    type="button"
-                    disabled={cleanAllDisabled}
-                    title={scope ? t("inbox-inboxlist.clean_all_scope", { scope }) : undefined}
-                    onClick={runBulk}
-                    data-clean-all
-                    className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-control bg-surface px-2.5 text-label whitespace-nowrap text-ink-2 shadow-btn transition-colors duration-150 hover:bg-hover hover:text-ink disabled:pointer-events-none disabled:opacity-45 max-sm:hidden @max-[520px]/inbox-list:hidden"
-                  >
-                    <Icon name="check" size={12} stroke={2.6} />
-                    {t("inbox-inboxlist.clean_all")}
-                    {scope && <span className="text-ink-3">{scope}</span>}
-                  </button>
-                  <IconButton icon="more" label={t("inbox-inboxlist.more")} onClick={more.open} active={Boolean(more.anchor)} />
+                  {protectedToolbarActions}
                 </div>
               );
             }
@@ -687,6 +699,11 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
             }
             return null;
           })}
+          {!toolbarPlacement.showFilters && (
+            <div className="flex items-center justify-end gap-1.5">
+              {protectedToolbarActions}
+            </div>
+          )}
         </div>
         {more.anchor && (
           <Menu anchor={more.anchor} onClose={more.close} align="right" width={240}

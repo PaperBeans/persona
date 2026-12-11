@@ -11521,20 +11521,44 @@
       "value": "Changes apply to wide HarmonyOS windows."
     },
     {
-      "name": "conversation_layout_topics_shown",
-      "value": "Shown in More"
+      "name": "conversation_layout_in_title",
+      "value": "In the top bar"
     },
     {
-      "name": "conversation_layout_topics_hidden",
-      "value": "Hidden from More"
+      "name": "conversation_layout_in_more",
+      "value": "In More"
     },
     {
-      "name": "conversation_layout_hide",
-      "value": "Hide from More"
+      "name": "conversation_layout_hidden",
+      "value": "Hidden"
     },
     {
-      "name": "conversation_layout_show",
-      "value": "Show in More"
+      "name": "conversation_layout_prompt_shortcuts",
+      "value": "Saved Prompt shortcuts"
+    },
+    {
+      "name": "conversation_layout_prompt_scope",
+      "value": "These shortcuts belong to the current assistant."
+    },
+    {
+      "name": "conversation_layout_no_prompts",
+      "value": "No Saved Prompts yet."
+    },
+    {
+      "name": "conversation_layout_above_draft",
+      "value": "Above the draft"
+    },
+    {
+      "name": "conversation_layout_in_quick_commands",
+      "value": "In Quick Commands"
+    },
+    {
+      "name": "conversation_layout_fill_prompt",
+      "value": "Insert {name} into draft"
+    },
+    {
+      "name": "conversation_layout_title_overflow",
+      "value": "When the top bar is full, extra actions appear in More."
     },
     {
       "name": "conversation_layout_restore",

@@ -21,10 +21,10 @@ struct ConversationHeaderPlacementTests {
         let hidden = UIPlacementBucket(scope: UIPlacementScope("ios:regular"), regionId: region.id,
                                       entries: [UIPlacementEntry(id: id, visibility: .hidden)])
         func shows(_ layout: UIPlacementLayout, _ scope: AppleUIPlacementScope) -> Bool {
-            action.shows(in: UIPlacementProjection(layout: layout, recommendation: recommendation, scope: scope, region: region))
+            let projection = UIPlacementProjection(layout: layout, recommendation: recommendation, scope: scope, region: region)
+            return action.visibility(in: projection, on: scope) != .hidden
         }
 
-        #expect(action.shows(in: nil))
         for scope in AppleUIPlacementScope.allCases {
             #expect(shows(UIPlacementLayout(), scope))
             #expect(shows(UIPlacementLayout(baseline: [recommended]), scope))
@@ -33,5 +33,25 @@ struct ConversationHeaderPlacementTests {
         #expect(shows(changed, .iPhone))
         #expect(!shows(changed, .iPad))
         #expect(shows(changed, .mac))
+    }
+
+    @Test func phaseThreeCatalogMatchesTheAppleHostBindingsAndDefaults() {
+        typealias Action = ConversationHeaderPlacement
+        let small: [Action: UIPlacementVisibility] = [
+            .overview: .pinned, .files: .more, .share: .more, .newChat: .pinned,
+            .knowledge: .more, .rename: .more, .terminal: .more,
+        ]
+        var wide = small
+        wide[.newChat] = nil
+        wide[.share] = .pinned
+        let expected: [AppleUIPlacementScope: [Action: UIPlacementVisibility]] = [
+            .iPhone: small, .iPad: wide, .mac: [.terminal: .pinned],
+        ]
+        for (scope, defaults) in expected {
+            #expect(Set(Action.actions(on: scope)) == Set(defaults.keys))
+            for (action, visibility) in defaults {
+                #expect(action.defaultVisibility(on: scope) == visibility)
+            }
+        }
     }
 }

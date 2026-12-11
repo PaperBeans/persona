@@ -191,13 +191,15 @@ import { clipboardOfferWatcher, NativeClipboardOfferWatcher } from '../platform/
 import { DocumentScanner, DocumentScannerConfig, DocType, SaveOption } from '@kit.VisionKit';
 import type { DocumentScanRequest, InteractiveDocumentScannerHandler } from '../platform/NativeVisionTools';
 import { documentScanBridge, NativeVisionTools } from '../platform/NativeVisionTools';
-import { ConversationTopicsHeaderBadge, ConversationTopicsSection } from '../components/ConversationTopicsSection';
+import { ConversationTopicsSection } from '../components/ConversationTopicsSection';
 import { conversationTopicsStore } from '../models/ConversationTopicsStore';
-import { CONVERSATION_TOPICS_MENU_ID, showsConversationTopics } from '../core/ConversationPlacements';
+import { conversationHeaderLayout, NEW_CHAT_PLACEMENT } from '../core/ConversationPlacements';
+import type { ConversationHeaderLayout } from '../core/ConversationPlacements';
 import type { UIPlacementFormFactor } from '../core/UIPlacementProjection';
 import { toastCenter } from '../models/ToastCenter';
 import { SessionReviewMenuState } from '../models/SessionReviewMenuState';
-import { CHAT_MENU_GROUPS, ChatActionEntry, ChatMenuGroup, chatMenuGroupTitle, chatMenuItemsForGroup, SessionReviewerSubmenu } from '../components/SessionReviewMenu';
+import { ChatActionEntry, TitleSessionActionsMenu } from '../components/SessionReviewMenu';
+import { ConversationHeaderShortcuts, guardConversationLayoutActions, overflowConversationActions, pinnedConversationActions } from '../components/ConversationHeaderShortcuts';
 import { isHubStateKey } from '../core/StorageOwnership';
 import { isHubPageHidden, parseHiddenHubPages } from '../core/HubModules';
 import { arrangeHarmonyNavigationPages, DEFAULT_HARMONY_SIDEBAR_KEYS, harmonySpaceForPageKey, isCanonicalPageHidden } from '../core/SidebarNavigation';
@@ -1149,35 +1151,22 @@ struct Index {
         } else Blank().layoutWeight(1)
         if (this.compactPaletteOnRight()) {
           Row({ space: this.compactChromeGap() }) {
-            if (this.detailModel.selected.kind === 'conversation' && (this.detailModel.selected.session || this.detailModel.selected.id) &&
-              (this.phonePeer() && this.compactPeerIndex() === 0 || this.phoneTop === 'conversation')) {
-              ConversationTopicsHeaderBadge({
-                model: this.detailModel,
-                conversationId: this.detailModel.selected.session || this.detailModel.selected.id,
-                onOpen: () => {
-                  this.topicsConversationId = this.detailModel.selected.session || this.detailModel.selected.id;
-                  this.topicsSheetShown = true;
-                }
-              })
+            if (this.phonePeer() && this.compactPeerIndex() === 0 || this.phoneTop === 'conversation') {
+              this.placedChatTitleActions(this.phoneTop, this.phoneParam, this.peerActionSize())
             }
             if (this.model.profile.id) {
               this.quickPaletteButton(this.phonePeer() ? this.peerActionSize() : PhoneStyle.bar)
             }
-            PhoneIconButton({symbol: this.phonePeer() || this.model.section === 0 ? Symbols.edit : Symbols.plus, label: tr(this.model.section === 0 ? 'new_chat' : 'new_agent'), identity:'shell.new', controlDiameter:this.phonePeer() ? this.peerActionSize() : PhoneStyle.bar, action:() => this.startFromPlace()})
-              .responseRegion(ButtonStyles.touchRegion(this.phonePeer() ? this.peerActionSize() : PhoneStyle.bar))
+            if (this.model.section !== 0 || this.newChatInTitle()) {
+              PhoneIconButton({symbol: this.phonePeer() || this.model.section === 0 ? Symbols.edit : Symbols.plus, label: tr(this.model.section === 0 ? 'new_chat' : 'new_agent'), identity:'shell.new', controlDiameter:this.phonePeer() ? this.peerActionSize() : PhoneStyle.bar, action:() => {
+                if (this.model.section !== 0 || this.newChatInTitle()) this.startFromPlace();
+              }})
+                .responseRegion(ButtonStyles.touchRegion(this.phonePeer() ? this.peerActionSize() : PhoneStyle.bar))
+            }
           }.alignItems(VerticalAlign.Center).flexShrink(0)
         } else if (this.compactChatMenu(this.phoneTop) && !this.mainDestination(this.phoneTop,this.phoneParam)) {
           Row({ space: this.compactChromeGap() }) {
-            if (this.detailModel.selected.kind === 'conversation' && (this.detailModel.selected.session || this.detailModel.selected.id)) {
-              ConversationTopicsHeaderBadge({
-                model: this.detailModel,
-                conversationId: this.detailModel.selected.session || this.detailModel.selected.id,
-                onOpen: () => {
-                  this.topicsConversationId = this.detailModel.selected.session || this.detailModel.selected.id;
-                  this.topicsSheetShown = true;
-                }
-              })
-            }
+            this.placedChatTitleActions(this.phoneTop, this.phoneParam, this.sessionActionSize())
             if (this.selectedComputer() && (this.detailModel.selected.kind === 'session' || this.detailModel.selected.kind === 'conversation')) {
               PhoneIconButton({
                 symbol: $r('sys.symbol.display'),
@@ -1896,6 +1885,9 @@ struct Index {
         selectedAccentInk: deviceLookSelectedFilterInk(this.look.palette(this.model.style), this.environment.dark) }) {
         QuickCommandSheet({
           model: this.model,
+          placementFormFactor: this.placementFormFactor(),
+          promptDraftVisible: this.detailModel === this.model &&
+            (this.shownName === 'conversation' || this.shownName === 'session') && this.targetReady(this.shownName, this.shownParam),
           showWorkbench: this.wide() && this.foldLayout.supportsInspector,
           showLiveView: true,
           showExportChat: this.detailModel.isChat() && this.detailModel.messages.length > 0,
@@ -3690,10 +3682,14 @@ struct Index {
   }
   @Builder shellMenu() {
     Row({ space: this.foldLayout.supportsInspector ? Tokens.spaceXs : Tokens.spaceS }) {
+      if (!this.rail() && this.mainDestination(this.shownName, this.shownParam)) {
+        this.placedChatTitleActions(this.shownName, this.shownParam, Tokens.chrome, false)
+      }
       if (!this.rail() && this.model.profile.id) {
         this.quickPaletteButton(36, true)
       }
       if (!this.rail()) ForEach(this.menus(), (item: NavigationMenuItem, index: number) => {
+        if (index !== 0 || this.peer() === 1 || this.newChatInTitle()) {
         Button({ type: ButtonType.Circle }) { SymbolGlyph(index === 0 ? Symbols.plus : Symbols.spaces).fontSize('16vp').fontColor([Colors.ink]) }
           .width(36).height(36).padding(0).flexShrink(0)
           .backgroundColor(Colors.styleID === 'glass' ? Colors.elevatedGlass : Colors.surface)
@@ -3701,7 +3697,10 @@ struct Index {
           .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: Colors.styleEdge || Colors.hairlineGlass, radius: 18 })
           .shadow(PhoneStyle.floatingElevation(this.environment.dark))
           .responseRegion(ButtonStyles.touchRegion(36))
-          .accessibilityText(item.value as string).onClick(() => { Haptics.tap(); item.action?.(); }).id(index === 0 ? 'shell.new' : 'shell.spaces')
+          .accessibilityText(item.value as string).onClick(() => {
+            if (index !== 0 || this.peer() === 1 || this.newChatInTitle()) { Haptics.tap(); item.action?.(); }
+          }).id(index === 0 ? 'shell.new' : 'shell.spaces')
+        }
       })
       if (!this.rail() && this.wide() && this.foldLayout.supportsInspector) {
         Button({ type: ButtonType.Circle }) {
@@ -3748,15 +3747,8 @@ struct Index {
   }
   @Builder destinationMenus(name: string, param: Object) {
     if (!this.mainDestination(name, param)) Row({ space: Tokens.spaceS }) {
-      if (name === 'conversation' && this.detailModel.selected.kind === 'conversation' && (this.detailModel.selected.session || this.detailModel.selected.id)) {
-        ConversationTopicsHeaderBadge({
-          model: this.detailModel,
-          conversationId: this.detailModel.selected.session || this.detailModel.selected.id,
-          onOpen: () => {
-            this.topicsConversationId = this.detailModel.selected.session || this.detailModel.selected.id;
-            this.topicsSheetShown = true;
-          }
-        })
+      if (name === 'session' || name === 'conversation') {
+        this.placedChatTitleActions(name, param, Tokens.chrome)
       }
       if (name==='knowledge' && this.routeRow(param).path==='recordings') {
         Button({type:ButtonType.Circle}) {
@@ -4438,43 +4430,33 @@ struct Index {
   private chatMenuOptions(revision: number): MenuOptions {
     return { onDisappear: () => this.closeChatActions(revision) };
   }
-  @Builder chatMenuGroupHeader(group: ChatMenuGroup) {
-    Text(chatMenuGroupTitle(group))
-      .fontSize(Tokens.typeSize('sectionHeader', this.environment.isCompactSlab)).minFontScale(Tokens.typeMinScale('sectionHeader')).maxFontScale(Tokens.typeMaxScale('sectionHeader'))
-      .lineHeight(Tokens.typeLineHeightVp('sectionHeader', this.environment.fontScale, this.environment.isCompactSlab)).fontWeight(600).fontColor(Colors.secondary).padding({ left: 16, right: 16, top: 8, bottom: 4 }).width('100%')
+  @Computed get chatHeaderLayout(): ConversationHeaderLayout {
+    return conversationHeaderLayout(this.detailModel.publicPlacementRead, this.placementFormFactor());
   }
-  @Builder sessionReviewSubmenu() { SessionReviewerSubmenu({ model: this.detailModel, reviewMenu: this.sessionReviewMenu }) }
+  private newChatInTitle(): boolean {
+    return conversationHeaderLayout(this.model.publicPlacementRead, this.placementFormFactor())
+      .visibility.get(NEW_CHAT_PLACEMENT) === 'pinned';
+  }
+  private hasChatActionTitle(name: string, param: Object): boolean {
+    if (this.mainDestination(name, param)) return this.wide() ? !this.rail() : this.compactPaletteOnRight();
+    return this.wide() ? !this.hideChatTitle(name, param) : this.compactChatMenu(name);
+  }
+  private pinnedChatActions(name: string, param: Object): ChatActionEntry[] {
+    return this.hasChatActionTitle(name, param) ?
+      pinnedConversationActions(this.chatHeaderLayout, () => this.collectChatActions(name, param)) : [];
+  }
+  @Builder placedChatTitleActions(name: string, param: Object, diameter: number, showTopicsBadge: boolean = true) {
+    ConversationHeaderShortcuts({ model: this.detailModel, layout: this.chatHeaderLayout, actions: this.pinnedChatActions(name, param),
+      diameter: diameter, showTopicsBadge: showTopicsBadge,
+      onTopics: () => { this.topicsConversationId = this.detailModel.selected.session || this.detailModel.selected.id; this.topicsSheetShown = true; },
+      canRun: (menuID: string) => this.pinnedChatActions(name, param).some((action: ChatActionEntry) => action.identity === menuID) })
+  }
   @Computed get placedChatMenuActions(): ChatActionEntry[] {
-    return this.topicsActionVisible(this.detailModel) ? this.chatMenuActions :
-      this.chatMenuActions.filter((item: ChatActionEntry) => item.identity !== CONVERSATION_TOPICS_MENU_ID);
-  }
-  private topicsActionVisible(owner: ClientModel): boolean {
-    return showsConversationTopics(owner.publicPlacementRead, this.placementFormFactor());
+    return overflowConversationActions(this.chatMenuActions, this.chatHeaderLayout, this.pinnedChatActions(this.shownName, this.shownParam));
   }
   private placementFormFactor(): UIPlacementFormFactor { return this.wide() ? 'regular' : 'compact'; }
   @Builder chatActionsMenu() {
-    Menu() {
-      ForEach(CHAT_MENU_GROUPS, (group: ChatMenuGroup) => {
-        if (chatMenuItemsForGroup(this.placedChatMenuActions, group).length > 0) {
-          MenuItemGroup({ header: (): void => this.chatMenuGroupHeader(group) }) {
-            ForEach(chatMenuItemsForGroup(this.placedChatMenuActions, group), (item: ChatActionEntry) => {
-              MenuItem({ content: item.title, symbolStartIcon: item.symbol ? new SymbolGlyphModifier(item.symbol) : undefined })
-                .constraintSize({ minHeight: Tokens.touch }).onClick(() => item.action()).id(item.identity || '')
-            }, (item: ChatActionEntry, index: number) => String(this.chatMenuRevision) + ':' + group + ':' + String(index) + ':' + (item.identity || ''))
-          }
-        }
-      }, (group: ChatMenuGroup) => String(this.chatMenuRevision) + ':' + group)
-      if (this.sessionReviewMenu.eligible(this.detailModel)) {
-        MenuItemGroup() {
-          MenuItem({ content: tr('session_review_this_work'), labelInfo: this.sessionReviewMenu.disabledReason(this.detailModel), symbolStartIcon: new SymbolGlyphModifier(Symbols.document) })
-            .constraintSize({ minHeight: Tokens.touch }).enabled(this.sessionReviewMenu.canTrigger(this.detailModel)).onClick(() => { void this.sessionReviewMenu.startReview(this.detailModel); }).id('chat.actions.session_review')
-          if (this.sessionReviewMenu.showPicker(this.detailModel)) {
-            MenuItem({ content: tr('session_review_with'), symbolStartIcon: new SymbolGlyphModifier(Symbols.agents), builder: (): void => this.sessionReviewSubmenu() })
-              .constraintSize({ minHeight: Tokens.touch }).enabled(this.sessionReviewMenu.canTrigger(this.detailModel)).id('chat.actions.session_review_with')
-          }
-        }
-      }
-    }
+    TitleSessionActionsMenu({ model: this.detailModel, reviewMenu: this.sessionReviewMenu, actions: this.placedChatMenuActions, revision: this.chatMenuRevision })
   }
   private closeChatActions(revision: number): void {
     if (revision !== this.chatMenuRevision) return;
@@ -4502,12 +4484,16 @@ struct Index {
       (row: ResourceRow) => { this.agentSharingRow = row; this.agentSharingSheetOpen = true; },
       (deletedId: string) => { this.onConversationDeleted(deletedId); });
   }
-  private showChatActions(name: string, param: Object): void {
+  private collectChatActions(name: string, param: Object): ChatActionEntry[] {
     const owner = this.detailModel, key = owner.selected.key(), generation = owner.connectionGeneration(), scope = owner.scope();
     const valid = (): boolean => this.activeChild === this.childKey(name, param) && this.targetReady(name, param) &&
       this.detailModel === owner && owner.owns(generation, scope) && owner.selected.key() === key;
-    if (!valid()) { this.dismissChatActions(); return; }
+    if (!valid()) return [];
     const sheets: ChatActionEntry[] = [];
+    if (this.mainDestination(name, param)) {
+      sheets.push({ title: tr('new_chat'), identity: 'chat.actions.new_chat', group: 'chat', symbol: Symbols.edit,
+        action: () => { if (valid()) this.newConversation(); } });
+    }
     const computer = this.selectedComputer();
     if (owner.connected && owner.selected.kind==='conversation' && owner.repo().isDefaultManager() && this.directionPermissionRoutes.hasFiling() &&
       this.directionPermissionRoutes.directions.some((direction:ChatDirection)=>direction.id===(owner.selected.session || owner.selected.id))) {
@@ -4562,11 +4548,11 @@ struct Index {
     if (owner.selected.kind === 'conversation' && (owner.selected.session || owner.selected.id)) {
       sheets.push({
         title: tr('topics_title'),
-        identity: CONVERSATION_TOPICS_MENU_ID,
+        identity: 'chat.actions.topics',
         group: 'chat',
         symbol: $r('sys.symbol.list_bullet'),
         action: () => {
-          if (valid() && this.topicsActionVisible(owner)) {
+          if (valid()) {
             this.topicsConversationId = owner.selected.session || owner.selected.id;
             this.topicsSheetShown = true;
           }
@@ -4609,9 +4595,17 @@ struct Index {
     }
     const identity = JSON.stringify([owner.scope(), owner.connectionGeneration(), owner.target()]);
     if (owner.canStop() && this.inlineStopIdentity !== identity) sheets.push({ title: tr('stop'), group:'chat', symbol:$r('sys.symbol.stop_circle'), action: () => { if (valid()) owner.stop(valid); } });
-    this.chatMenuRevision++; this.chatMenuActions = sheets;
-    this.sessionReviewMenu?.syncTarget(owner);
-    if (this.sessionReviewMenu?.eligible(owner)) { void this.sessionReviewMenu.refresh(owner); }
+    return sheets;
+  }
+  private showChatActions(name: string, param: Object): void {
+    if (this.activeChild !== this.childKey(name, param) || !this.targetReady(name, param)) {
+      this.dismissChatActions();
+      return;
+    }
+    this.chatMenuRevision++;
+    this.chatMenuActions = guardConversationLayoutActions(this.collectChatActions(name, param), () => this.placedChatMenuActions);
+    this.sessionReviewMenu?.syncTarget(this.detailModel);
+    if (this.sessionReviewMenu?.eligible(this.detailModel)) { void this.sessionReviewMenu.refresh(this.detailModel); }
     const body = this.mainDestination(name, param) || this.hideChatTitle(name, param);
     this.chatTitleMenuVisible = !body; this.chatBodyMenuVisible = body;
   }
@@ -6648,7 +6642,7 @@ struct Index {
           if (this.activeChild === this.childKey(name,param) && this.targetReady(name,param) && this.selectedComputer()?.key() === row.key()) this.openComputer(row);
         }, onOpenInChatScreen:(row:ResourceRow) => {
           if (this.activeChild === this.childKey(name,param) && this.targetReady(name,param) && this.selectedComputer()?.key() === row.key()) this.openInChatScreen(row);
-        }, readingHeader:this.agentReadingHeader,headerOwner:this.activeChild===this.childKey(name,param) ? this.readingHeaderOwner : '', onOpenTriage: () => { if (this.activeChild === this.childKey(name, param)) this.openSettings('triage', true); }, onOpenVoiceSettings: (settingsPage: string, row: ResourceRow) => { if (this.activeChild === this.childKey(name, param)) this.openSettingsDetail(settingsPage, row); }, liftHost:this.messageLift, forwardState:this.chatForward, onForwardOrigin:(row:ResourceRow,item:string):void => this.openPickedChat(row,item), searchPresented:this.chatSearchShown, searchHitId:this.searchHitFor(param), decisionTool:this.decisionToolFor(param), model: this.detailModel, onPlace: (kind: string) => { if (this.activeChild === this.childKey(name, param)) this.openSpace(kind); }, admission: (): boolean => this.activeChild === this.childKey(name, param) && this.targetReady(name, param), onOpenFile: (path: string) => this.openTools(path), onOpenTerminal: () => { if (this.activeChild === this.childKey(name, param)) this.openTools('', 2); }, active: this.activeChild === this.childKey(name, param), onOpenResource: (row: ResourceRow) => this.openFrom(name, param, row), onLink: (address: string) => this.openReader(address), onScopedLink: (address: string, manager: string) => this.openReader(address, manager), showContextMenu: this.mainDestination(name, param) || this.hideChatTitle(name, param), onOpenCard: (itemId: string, kind: string) => { if (this.activeChild === this.childKey(name, param) && this.targetReady(name, param)) this.openAssistantCard(itemId, kind); }, onLongDraftHeader: (floating: boolean) => {
+        }, readingHeader:this.agentReadingHeader,headerOwner:this.activeChild===this.childKey(name,param) ? this.readingHeaderOwner : '', onOpenTriage: () => { if (this.activeChild === this.childKey(name, param)) this.openSettings('triage', true); }, onOpenVoiceSettings: (settingsPage: string, row: ResourceRow) => { if (this.activeChild === this.childKey(name, param)) this.openSettingsDetail(settingsPage, row); }, liftHost:this.messageLift, forwardState:this.chatForward, onForwardOrigin:(row:ResourceRow,item:string):void => this.openPickedChat(row,item), searchPresented:this.chatSearchShown, searchHitId:this.searchHitFor(param), decisionTool:this.decisionToolFor(param), model: this.detailModel, placementFormFactor: this.placementFormFactor(), onPlace: (kind: string) => { if (this.activeChild === this.childKey(name, param)) this.openSpace(kind); }, admission: (): boolean => this.activeChild === this.childKey(name, param) && this.targetReady(name, param), onOpenFile: (path: string) => this.openTools(path), onOpenTerminal: () => { if (this.activeChild === this.childKey(name, param)) this.openTools('', 2); }, active: this.activeChild === this.childKey(name, param), onOpenResource: (row: ResourceRow) => this.openFrom(name, param, row), onLink: (address: string) => this.openReader(address), onScopedLink: (address: string, manager: string) => this.openReader(address, manager), showContextMenu: this.mainDestination(name, param) || this.hideChatTitle(name, param), onOpenCard: (itemId: string, kind: string) => { if (this.activeChild === this.childKey(name, param) && this.targetReady(name, param)) this.openAssistantCard(itemId, kind); }, onLongDraftHeader: (floating: boolean) => {
           const child = this.childKey(name, param);
           if (floating && this.activeChild === child && this.targetReady(name, param)) this.longDraftIdentity = child;
           else if (!floating && this.longDraftIdentity === child) this.longDraftIdentity = '';

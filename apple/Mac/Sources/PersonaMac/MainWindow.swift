@@ -2,6 +2,7 @@ import AppKit
 import LoomCore
 import LoomUI
 import PersonaMacKit
+import PersonaWire
 
 /// The main window: the sidebar screen on the left, the current route's screen on the right.
 @MainActor
@@ -15,6 +16,14 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private var current: HostedScreen?
     private(set) var currentRoute: AppRoute = .persona
     private var appearanceObservation: NSKeyValueObservation?
+    private var promptTarget: PromptTarget?
+    private var promptTargetRevision = 0
+
+    private struct PromptTarget: Equatable {
+        let machine: String
+        let session: String
+        let manager: String?
+    }
 
     static func makeWindow() -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
@@ -80,6 +89,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         guard current != nil else { return }
         controller.unwatchSession()
         current = nil
+        promptTarget = nil
         detail.view.subviews.forEach { $0.removeFromSuperview() }
     }
 
@@ -100,7 +110,10 @@ final class MainWindow: NSObject, NSWindowDelegate {
         sidebarItem.isCollapsed = false
         var state = ["params": HostedScreen.params(route.params)]
         if route.name == "session" { state["terminalPlacement"] = .string(controller.sessionTerminalPlacement.rawValue) }
-        if route.name == "settings" { state["placements"] = controller.placementEditorValue() }
+        if route.name == "settings" {
+            state["placements"] = controller.placementEditorValue()
+            state["savedPromptLayout"] = controller.savedPromptEditorValue()
+        }
         guard let screen = HostedScreen.make(route.name, controller: controller, state: state) else {
             controller.openWeb(path: route.path)
             return
@@ -118,6 +131,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     private func replace(with screen: HostedScreen) {
         controller.unwatchSession() // the screen that watched a session is going; the new one watches its own
+        promptTarget = nil
         current = screen
         embed(screen.view, in: detail.view)
         screen.appear()
@@ -135,8 +149,56 @@ final class MainWindow: NSObject, NSWindowDelegate {
         current?.set("placements", editor)
     }
 
+    func selectPromptConversation(machine: String, session: String, manager: String?, from libraries: HostLibraries) {
+        guard let current, current.uses(libraries), current.name == "persona" || current.name == "session" else { return }
+        let target = PromptTarget(machine: machine, session: session, manager: manager)
+        guard !machine.isEmpty, !session.isEmpty, target != promptTarget else { return }
+        promptTarget = target
+        promptTargetRevision += 1
+        if current.name == "persona" { controller.selectPromptAssistant(manager) }
+        savedPromptLayoutChanged()
+    }
+
+    func savedPromptLayoutChanged() {
+        guard let current else { return }
+        if current.name == "settings" {
+            current.set("savedPromptLayout", controller.savedPromptEditorValue())
+        } else if current.name == "persona" || current.name == "session" {
+            current.set("savedPromptChoices", .list(savedPromptChoices()))
+        }
+    }
+
+    private func savedPromptChoices() -> [Value] {
+        let layout = controller.savedPrompts
+        guard let target = promptTarget, let manager = layout.manager,
+              manager == controller.promptManager(for: target.manager) else { return [] }
+        let projection = layout.placements.projection
+        let pinned = SavedPromptPlacement.pinned(in: projection, library: layout.prompts)
+        let more = layout.prompts.filter { SavedPromptPlacement.visibility($0.id, in: projection) == .more }
+        return (pinned + more).map { prompt in
+            .record([
+                "id": .string(prompt.id), "name": .string(prompt.name),
+                "machine": .string(target.machine), "session": .string(target.session),
+                "generation": .int(layout.generation), "targetRevision": .int(promptTargetRevision),
+                "pinned": .bool(SavedPromptPlacement.visibility(prompt.id, in: projection) == .pinned)
+            ])
+        }
+    }
+
+    func savedPromptDraft(_ choice: Value, from libraries: HostLibraries) -> Value {
+        let layout = controller.savedPrompts
+        guard current?.uses(libraries) == true, let target = promptTarget, let manager = layout.manager,
+              manager == controller.promptManager(for: target.manager), case .record(let row) = choice,
+              row["machine"]?.asString == target.machine, row["session"]?.asString == target.session,
+              row["targetRevision"]?.asInt == promptTargetRevision,
+              let id = row["id"]?.asString, let generation = row["generation"]?.asInt,
+              let text = layout.draftText(id, generation: generation, pinned: row["pinned"]?.isTruthy == true) else { return .null }
+        return .string(text)
+    }
+
     func openTerminalMenu(path: String) {
-        guard let view = current?.view, let button = view.element(id: "session-more") else { return }
+        guard controller.sessionTerminalPlacement == .more,
+              let view = current?.view, let button = view.element(id: "session-more") else { return }
         let menu = NSMenu()
         let item = menu.addItem(withTitle: controller.l10n("Session.Terminal"), action: #selector(openTerminal(_:)), keyEquivalent: "")
         item.target = self
@@ -146,7 +208,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     }
 
     @objc private func openTerminal(_ item: NSMenuItem) {
-        if let path = item.representedObject as? String { controller.open(path: path) }
+        if controller.sessionTerminalPlacement == .more, let path = item.representedObject as? String { controller.open(path: path) }
     }
 
     func linkChanged(_ name: String) { sidebar?.set("link", .string(name)) }

@@ -1962,9 +1962,22 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   `Todo`, a gate as its record, the task as written, and the decisions store's absence as its error. `task_tools.go`
   (#19908's lane) compiles unchanged through one-line forwarders. The rest of the Core Task's root code stays: the reads
   (`task_reads.go`) and the stages (`task_stages.go`, `task_stage_kind.go`) read and write the to-do book, the task view
-  and revision books, the reports' stage book and the fleet's interactions under their locks, and `task_writes.go` and
-  `task_links.go` hold the root's side of `assistant/task/taskapp`'s `Host`. The root's integration tests of the tools
-  stay in the root; the tools' own tests are the component's, on a `platformtest.FakeBase`.
+  and revision books, the reports' stage book and the fleet's interactions under their locks. The root's integration
+  tests of the tools stay in the root; the tools' own tests are the component's, on a `platformtest.FakeBase`.
+- **The Core Task's write routes** are `assistant/task/routes`, beside its read routes (#7891; step 1 of the move plan
+  on #19908): they install a task's write routes behind the kernel's setting and an extension's scope, and answer the
+  quiet write, the owner's check before a task's links and prerequisites, a missing task's 404 and the link routes'
+  errors. `task_writes.go` and `task_links.go` moved with the codemod (`server/scripts/assistant_extract/taskroutes.map`
+  has the replay command and the hand edits, so an open branch of #19908 can replay the move). They hold no state, so
+  the root makes them at each use through `taskRoutesOf(s)` (`taskroutes_wire.go`, with their `Host` over
+  `platform.Base` and `platform.Routes`), and the `Service` gains neither a field nor a method. Their `Host` asks the
+  to-do book in narrow words: whether an extension may see a task, an edit answered as the task written, whether a task
+  is found, and the book's error when it cannot be loaded. `service.go`, `bus.go` and the to-do and task files (#19908's
+  lane) compile unchanged through one-line forwarders. The root's own part of the writes and links stays in
+  `taskroutes_wire.go`: the task as written from the root's `Todo`, and the root's side of `assistant/task/taskapp`'s
+  `Host` (the inbox commit, the repository links), which read and write the to-do book under its locks. The root's
+  integration tests of the routes stay in the root; the routes' own tests are the component's, on a
+  `platformtest.FakeBase`.
 - **Tell Health** is `assistant/healthtell` (#7891, #14714): the receipt route (`POST /api/v1/assistant/health/tell`),
   the training chat's pointer, and the single worker that delivers the kept sentences in order to the day's training
   chat or to a new Health conversation. `health_tell.go` moved with the codemod

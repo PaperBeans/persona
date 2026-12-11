@@ -4713,6 +4713,9 @@ final class AppModel {
             #endif
             let previousSurfaceCapabilities = extensionSurfaceCapabilities
             link(group)?.received(hello)
+            #if os(iOS)
+            if isHub { refreshSavedPromptPlacements(reconnect: true) }
+            #endif
             countsHello(hello, group: group)
             if let link = link(group), !link.isDemo { Task { await link.agentsDisplay.refresh() } }
             // The hub may turn modules off, or on again (#13849, docs/apple/ios.md "Modules"); kept per hub.
@@ -4872,7 +4875,19 @@ final class AppModel {
             }
         case .savedPrompts(let manager):
             // another device changed the list: only the shown assistant's is read again (#9436)
-            if isHub, SavedPromptStore.concerns(eventManager: manager, shownManager: api?.shownManager) { SavedPromptStore.shared.reload() }
+            guard isHub else { break }
+            #if os(iOS)
+            if let active = promptPlacementManager {
+                if active == (manager ?? ManagerRoster.assistant) {
+                    SavedPromptStore.shared.reload()
+                    SavedPromptStore.shared.placements.recommendationChanged()
+                }
+                break
+            }
+            #endif
+            if SavedPromptStore.concerns(eventManager: manager, shownManager: api?.shownManager) {
+                SavedPromptStore.shared.reload()
+            }
         case .starredMessages(let manager):
             #if os(iOS)
             if isHub { StarredStore.shared.invalidate(manager: manager) }
@@ -4937,6 +4952,9 @@ final class AppModel {
             #if os(iOS)
             // This belongs to the connection's public owner, independently of the shown assistant.
             link(group)?.uiPlacements.invalidate(event)
+            if isHub, event.owner.managerId.rawValue == promptPlacementManager {
+                SavedPromptStore.shared.placements.invalidate(event)
+            }
             #else
             _ = event
             #endif
@@ -7013,6 +7031,9 @@ final class AppModel {
         TodoStore.shared.forget()
         TodoStore.shared.reload()
         SavedPromptStore.shared.forget()
+        #if os(iOS)
+        refreshSavedPromptPlacements()
+        #endif
         SavedPromptStore.shared.reload()
         ConversationTopicsStore.shared.forget()
         WebPublishingAvailability.shared.reset()
@@ -7085,6 +7106,9 @@ final class AppModel {
             releaseAllSeen(keeping: shownThisVisit)
             // the "/" list offers the new assistant's saved prompts, never the one before's (#9436)
             SavedPromptStore.shared.forget()
+            #if os(iOS)
+            refreshSavedPromptPlacements()
+            #endif
             SavedPromptStore.shared.reload()
             ConversationTopicsStore.shared.forget()
         }

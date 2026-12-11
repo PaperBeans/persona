@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
@@ -31,19 +32,21 @@ import persona.feature.chat.SavedPromptPlacementSource
 
 @Composable
 internal fun SavedPromptsHost(connection: OkHttpHubConnection?, content: @Composable () -> Unit) {
-    val scope = rememberCoroutineScope()
-    val placements = remember(scope, connection) {
-        connection?.let { UIPlacementsReader(scope, it, AssistantManagerChoice.current) }
-    }
     SavedPromptsHost(connection, connection?.http?.hubId, { manager -> connection?.let { HttpSavedPrompts(it, manager) } },
-        placements = placements, content = content)
+        createPlacements = { scope -> connection?.let { UIPlacementsReader(scope, it, AssistantManagerChoice.current) } },
+        content = content)
 }
 
 @Composable
 internal fun SavedPromptsHost(
     connection: HubConnection?, hubId: String?, api: (String?) -> SavedPromptsApi?,
-    placements: UIPlacementEditor? = null, content: @Composable () -> Unit,
+    createPlacements: (CoroutineScope) -> UIPlacementEditor? = { null }, content: @Composable () -> Unit,
 ) {
+    val placements = key(connection) {
+        // The connection can be replaced while the host remains mounted.
+        val scope = rememberCoroutineScope()
+        remember { createPlacements(scope) }
+    }
     val choice by AssistantManagerChoice.current.collectAsState()
     val store = remember(connection, hubId, choice) {
         if (connection == null || hubId != choice.hubId) null else api(choice.shown)?.let(::SavedPromptsStore)

@@ -42,6 +42,7 @@ durablehistory        9    # embeds platform.Base, platform.Routes
 pageroutine           9    # embeds platform.Base
 ownerwords/progress   8    # embeds triage.Host
 searchindex           8    # embeds platform.Base, platform.Routes
+task/routes           8    # embeds platform.Base, platform.Routes
 northstar             6    # embeds platform.Base, platform.Routes
 notifylog             6    # embeds platform.Base, platform.Routes
 ownerstyle            6    # embeds platform.Base, platform.Routes

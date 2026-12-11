@@ -483,7 +483,10 @@ func TestDistBudget(t *testing.T) {
 	// (#28619: kiro/package.json, companion.mjs and lib/*.js, without tests or the README; the shared runtime-sdk blob
 	// is reused) adds 12,663 B packed, with comments stripped (440,111 B -> 452,774 B, measured after merging
 	// e29baf8074). The node starts this companion itself, as it does opencode's, so its code has to ship.
-	const budget = 452_774
+	// The OpenCode 2.x ACP startup/permission-ask fix (#29327) grows the packed acp.js and companion.js lib files
+	// (its test files are not packed) by 774 B (452,774 B -> 453,548 B), measured at main tip 365fe8f78a with the
+	// releasecheck tag and the module-pinned Go toolchain (issue #29350).
+	const budget = 453_548
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

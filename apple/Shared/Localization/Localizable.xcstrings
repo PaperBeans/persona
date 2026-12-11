@@ -45467,6 +45467,28 @@
         }
       }
     },
+    "Conversation Header": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversation Header"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会話ヘッダー"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话顶栏"
+          }
+        }
+      }
+    },
     "Conversation Layout": {
       "extractionState": "manual",
       "localizations": {
@@ -247035,6 +247057,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "这些设置会从它这里取值；保存设置就等于长期允许它们取用。"
+          }
+        }
+      }
+    },
+    "These shortcuts apply only to %@ on this type of device.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These shortcuts apply only to %@ on this type of device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "これらのショートカットは、この種類のデバイスの %1$@ にのみ適用されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这些快捷项仅适用于此类设备上的 %1$@。"
+          }
+        }
+      }
+    },
+    "These shortcuts apply only to the current assistant on this type of device.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These shortcuts apply only to the current assistant on this type of device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "これらのショートカットは、この種類のデバイスで使用中のアシスタントにのみ適用されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这些快捷项仅适用于此类设备上的当前助手。"
           }
         }
       }

@@ -55,15 +55,19 @@ final class HubLink: Identifiable {
             uiPlacements.reset()
         }
         // Bind edits to the authenticated route that supplied the owner and revision.
-        var boundAPI = api
-        boundAPI.requestRoute = nil
-        let client = boundAPI
+        let client = placementAPI
         uiPlacements.hello(
             UIPlacementHello(features: hello.features, owner: hello.readOnly ? nil : hello.uiPlacementsOwner),
             write: { try await client.requestUIPlacements($0) }
         ) {
             try await client.requestUIPlacements()
         }
+    }
+
+    var placementAPI: APIClient {
+        var client = api
+        client.requestRoute = nil
+        return client
     }
 
     private(set) var questionReads: ChatQuestionReads?
@@ -200,10 +204,11 @@ final class HubLink: Identifiable {
 }
 
 #if os(iOS)
-private extension APIClient {
-    func requestUIPlacements(_ patch: UIPlacementPatch? = nil) async throws -> Data {
+extension APIClient {
+    func requestUIPlacements(_ patch: UIPlacementPatch? = nil, privateManager: UIPlacementManagerID? = nil) async throws -> Data {
         do {
-            return try await request(patch == nil ? "GET" : "PATCH", UIPlacementHello.path, body: patch, followRedirects: false)
+            let path = try privateManager.map(UIPlacementHello.privatePath) ?? UIPlacementHello.path
+            return try await request(patch == nil ? "GET" : "PATCH", path, body: patch, followRedirects: false)
         } catch let error as APIError {
             throw UIPlacementReader.HTTPFailure(status: error.status, code: error.code)
         }
@@ -212,6 +217,19 @@ private extension APIClient {
 #endif
 
 extension AppModel {
+    #if os(iOS)
+    /// This comes from the assistant roster. The fixed public layout owner can be another assistant.
+    var promptPlacementManager: String? {
+        guard let hub, !hub.isDemo, !rostersKept.contains(hub.group),
+              hub.surfaceCapabilitiesConfig == hub.config else { return nil }
+        return managerRoster?.owner(assistantManagerID)
+    }
+
+    func refreshSavedPromptPlacements(reconnect: Bool = false) {
+        SavedPromptStore.shared.followPlacements(hub: hub, manager: promptPlacementManager, reconnect: reconnect)
+    }
+    #endif
+
     /// Sends the error reports kept on disk to `group`'s hub (the caller passes the hub-level one), or deletes them when its last hello has no
     /// `error_reports` (#5621, docs/protocol/protocol.md "Error reports"). The watch and visionOS do not report yet.
     func flushErrorReports(_ group: String) {

@@ -87,7 +87,7 @@ vi.mock("../../lib/store", async (original) => {
   };
 });
 
-import { initI18n } from "../../i18n";
+import { initI18n, t } from "../../i18n";
 import { resetInboxForTests } from "../../lib/inbox";
 import { resetInboxScopesForTests } from "../../lib/inbox-scopes";
 import { Inbox } from "./Inbox";
@@ -250,5 +250,64 @@ describe("Inbox and InboxList runtime placement wiring", () => {
     expect(compactControls).toEqual([INBOX_FILTERS]);
     expect(host.querySelector(`[data-ui-placement="${INBOX_SOURCE_SCOPES}"]`)).toBeNull();
     expect(host.querySelector("[data-inbox-bar]")).not.toBeNull();
+  });
+
+  it("keeps Clean up all and the overflow settings menu host-protected when core/inbox.filters is hidden", async () => {
+    placementsState.value = makeSnapshot([
+      {
+        scope: uIPlacementScope("web:regular"),
+        region_id: uIPlacementRegionID(INBOX_LIST_TOOLBAR_REGION),
+        entries: [{ id: uIPlacementID(INBOX_FILTERS), visibility: "hidden" }],
+      },
+      {
+        scope: uIPlacementScope("web:compact"),
+        region_id: uIPlacementRegionID(INBOX_LIST_TOOLBAR_REGION),
+        entries: [{ id: uIPlacementID(INBOX_FILTERS), visibility: "hidden" }],
+      },
+    ]);
+
+    await act(async () => {
+      root.render(<Inbox onToggleSidebar={() => {}} />);
+    });
+    for (let i = 0; i < 6; i++) {
+      await act(async () => {
+        await Promise.resolve();
+        await new Promise((r) => setTimeout(r, 0));
+      });
+    }
+
+    // Source/Kind filter menus are hidden by core/inbox.filters = hidden.
+    expect(host.querySelector("[data-inbox-filters]")).toBeNull();
+    expect(host.querySelector("[data-filter-menu]")).toBeNull();
+
+    // Host-protected toolbar actions (Clean up all + overflow menu) remain reachable.
+    const protectedActions = host.querySelector<HTMLElement>('[data-inbox-toolbar] [data-ui-protected="true"]');
+    expect(protectedActions).not.toBeNull();
+    const cleanAllBtn = protectedActions?.querySelector<HTMLButtonElement>("[data-clean-all]");
+    expect(cleanAllBtn).not.toBeNull();
+    const moreBtn = protectedActions?.querySelector<HTMLButtonElement>(`button[aria-label="${t("inbox-inboxlist.more")}"]`);
+    expect(moreBtn).not.toBeNull();
+
+    await act(async () => {
+      moreBtn!.click();
+    });
+    const menuText = document.body.textContent ?? "";
+    expect(menuText).toContain(t("inbox-inboxlist.clean_all"));
+    expect(menuText).toContain(t("inbox-inboxlist.muted_list"));
+    expect(menuText).toContain(t("inbox-inboxlist.rules_list"));
+    expect(menuText).toContain(t("inbox-folders.settings_menu"));
+
+    // Compact scope with filters hidden also keeps protected overflow actions reachable.
+    placementsState.narrow = true;
+    await act(async () => {
+      root.render(<Inbox onToggleSidebar={() => {}} />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(host.querySelector("[data-inbox-filters]")).toBeNull();
+    expect(
+      host.querySelector(`[data-inbox-toolbar] [data-ui-protected="true"] button[aria-label="${t("inbox-inboxlist.more")}"]`),
+    ).not.toBeNull();
   });
 });

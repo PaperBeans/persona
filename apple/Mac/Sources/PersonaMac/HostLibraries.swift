@@ -82,6 +82,29 @@ final class HostLibraries {
                 call.reply(.null)
             }
         }
+        libs.implementAction("app.selectPromptConversation") { [weak self] args, _ in
+            guard let self, let controller = self.controller, args.count == 3,
+                  let machine = args[0].asString, let session = args[1].asString else { return }
+            let manager = args[2].asString.flatMap { $0.isEmpty ? nil : $0 }
+            controller.window.selectPromptConversation(machine: machine, session: session, manager: manager, from: self)
+        }
+        libs.implement("app.savedPromptDraft") { [weak self] args in
+            guard let self, let choice = args.first else { return .null }
+            return self.controller?.window.savedPromptDraft(choice, from: self) ?? .null
+        }
+        libs.implementAsync("app.editSavedPromptPlacement") { [weak self] args, call in
+            guard let controller = self?.controller, args.count == 3,
+                  let id = args[0].asString, let choice = args[1].asString, let generation = args[2].asInt else {
+                return call.fail(.string("http"))
+            }
+            Task { @MainActor in
+                if generation == controller.savedPrompts.generation {
+                    if choice == "retry" { controller.savedPrompts.retry() }
+                    else { await controller.savedPrompts.edit(id, choice: choice, generation: generation) }
+                }
+                call.reply(.null)
+            }
+        }
         libs.implementAsync("app.dictationPermissions") { _, call in
             call.reply(DictationController.permissions())
         }

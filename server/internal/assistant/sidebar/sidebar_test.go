@@ -124,3 +124,23 @@ func TestPublisherSerializesReadThroughDelivery(t *testing.T) {
 		t.Fatalf("counts %v", counts)
 	}
 }
+
+func TestObservedTotalDoesNotReadOrBroadcastUntilRequested(t *testing.T) {
+	var p sidebar.Publisher
+	var counts []int
+	send := func(e assistantwire.SidebarEvent) { counts = append(counts, e.Sidebar.UnarchivedChatCount) }
+	p.PublishObserved("manager", send)
+	p.Reset()
+	p.PublishObserved("manager", send)
+	p.Observe(sidebar.Count([]proto.Session{chat("main"), chat("main")}, "manager"))
+	if len(counts) != 0 {
+		t.Fatalf("observation broadcast: %v", counts)
+	}
+	p.PublishObserved("manager", send)
+	p.PublishObserved("manager", send)
+	p.Observe(assistantwire.Sidebar{})
+	p.PublishObserved("manager", send)
+	if !reflect.DeepEqual(counts, []int{1, 0}) {
+		t.Fatalf("counts %v", counts)
+	}
+}

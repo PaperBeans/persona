@@ -89,4 +89,23 @@
     <string name="phonetools_health_rationale_store">Persona only reads, never writes, and doesn\'t keep a copy on the phone. The totals go through your own hub and become part of that chat\'s context.</string>
     <string name="phonetools_health_rationale_off">Turn it off any time</string>
     <string name="phonetools_health_rationale_off_detail">Turn off Health in Persona › Settings › Connectors › This phone and Persona no longer sees this tool. You can also revoke Persona\'s access in Health Connect.</string>
+    <!-- Remote screen control (phone_control) accessibility service. -->
+    <string name="phonetools_control_a11y_label">Persona Remote Screen Control</string>
+    <string name="phonetools_control_a11y_description">Lets extensions on your Persona server read the screen and tap or type on this phone, only while Remote screen control is on in Persona.</string>
+    <!-- Remote screen control (phone_control) settings. -->
+    <string name="phonetools_control_section_title">Remote control</string>
+    <string name="phonetools_control_title">Remote screen control</string>
+    <string name="phonetools_control_subtitle">Off by default. When on, extensions on your Persona server can see this phone\'s screen and tap or type for you while a task runs.</string>
+    <string name="phonetools_control_status_off">Off</string>
+    <string name="phonetools_control_status_needs_permission">Accessibility needed</string>
+    <string name="phonetools_control_status_ready">Ready</string>
+    <string name="phonetools_control_perm_a11y_title">Accessibility service</string>
+    <string name="phonetools_control_perm_a11y_detail">Turn on “Persona Remote Screen Control” in Android\'s accessibility settings. It reads the screen and taps or types only during a task.</string>
+    <string name="phonetools_control_open_settings">Open settings</string>
+    <string name="phonetools_control_bg_notice">Let Persona run unrestricted in the background so a task keeps going when you switch apps.</string>
+    <string name="phonetools_control_bg_action">Battery settings</string>
+    <string name="phonetools_control_gate_payment_title">Stop at payments and transfers</string>
+    <string name="phonetools_control_gate_payment_detail">Before tapping a payment or transfer confirmation, the task stops and waits for you on this phone. This cannot be bypassed remotely.</string>
+    <string name="phonetools_control_safety_footnote">Fingerprint or face prompts and puzzle or slider checks always wait for you on this phone.</string>
+    <string name="phonetools_data_section">Data access</string>
 </resources>

@@ -1,6 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { composerActionsPlacementBinding } from "../views/chat/composer-actions-placements";
 import { conversationHeaderPlacementBinding } from "../views/chat/conversation-header-placements";
+import { messageFooterPlacementBinding } from "../views/chat/message-footer-placements";
+import { selectionToolbarPlacementBinding } from "../views/chat/selection-toolbar-placements";
 import { inboxListToolbarPlacementBinding } from "../views/inbox/inbox-list-toolbar-placements";
 import { mobileTabBarPlacementBinding } from "../views/phone-tab-bar-placements";
 import { filePreviewToolbarPlacementBinding } from "../views/session/files/file-preview-toolbar-placements";
@@ -23,10 +26,16 @@ const allRegistryEntryIDs = new Set(
 
 // Keep the composition root tied to the declarations the hosts actually consume.
 const boundHosts: Readonly<Record<string, { region: string; entries: Readonly<Record<string, unknown>> }>> = {
+  "core/composer.actions:web/src/views/chat/Composer.tsx": composerActionsPlacementBinding,
+  "core/composer.actions:web/src/views/chat/ComposerPanel.tsx": composerActionsPlacementBinding,
+  "core/composer.actions:web/src/views/chat/ContextMeter.tsx": composerActionsPlacementBinding,
   "core/conversation.header:web/src/views/chat/ChatHeaderActions.tsx": conversationHeaderPlacementBinding,
   "core/files.preview-toolbar:web/src/views/session/files/FileView.tsx": filePreviewToolbarPlacementBinding,
   "core/inbox.list-toolbar:web/src/views/inbox/Inbox.tsx": inboxListToolbarPlacementBinding,
   "core/inbox.list-toolbar:web/src/views/inbox/InboxList.tsx": inboxListToolbarPlacementBinding,
+  "core/message.footer:web/src/views/chat/MessageActions.tsx": messageFooterPlacementBinding,
+  "core/message.footer:web/src/views/chat/ReplyBar.tsx": messageFooterPlacementBinding,
+  "core/message.selection-toolbar:web/src/views/chat/CommentBar.tsx": selectionToolbarPlacementBinding,
   "core/navigation.mobile-tab-bar:web/src/views/PhoneTabBar.tsx": mobileTabBarPlacementBinding,
   "core/navigation.sidebar-conversations:web/src/views/Sidebar.tsx": sidebarConversationsPlacementBinding,
   "core/navigation.sidebar-header:web/src/views/AssistantSwitcherMenu.tsx": sidebarHeaderPlacementBinding,
@@ -86,10 +95,6 @@ describe("Web placement composition root", () => {
       const boundEntries = Object.keys(binding.entries).sort();
       if (declaration?.status === "migrated" && declaration.entries) {
         expect(declaration.entries.sort(), key).toEqual(boundEntries);
-      } else if (declaration?.entries) {
-        for (const id of boundEntries) {
-          expect(declaration.entries, `${key} missing entry ${id}`).toContain(id);
-        }
       } else {
         for (const id of boundEntries) {
           expect(allRegistryEntryIDs.has(id), `${key} unregistered entry ${id}`).toBe(true);

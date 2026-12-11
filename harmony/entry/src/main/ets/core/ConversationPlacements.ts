@@ -1,82 +1,85 @@
-import { harmonyPlacementScope, projectUIPlacements, resolveUIPlacementBuckets } from './UIPlacementProjection';
-import type { UIPlacementFormFactor, UIPlacementRegion } from './UIPlacementProjection';
+import { harmonyPlacementRows, placementVisibilityPatch, projectUIPlacements } from './UIPlacementProjection';
+import type { UIPlacementChoice, UIPlacementFormFactor, UIPlacementRegion, UIPlacementRow } from './UIPlacementProjection';
+import type { UIPlacementRead } from './UIPlacementsLegacyCompat';
 import type { UIPlacementEditorStatus } from './UIPlacementReads';
-import type { PublicUIPlacementRead } from './UIPlacementsLegacyCompat';
-import { parseUIPlacementVisibility } from '../models/UIPlacementsWire';
-import type { UIPlacementBucket, UIPlacementEntry, UIPlacementOp, UIPlacementPatch, UIPlacementTarget } from '../models/UIPlacementsWire';
+import type { UIPlacementPatch, UIPlacementVisibility } from '../models/UIPlacementsWire';
 
-const TOPICS: string = 'core/conversation.topics';
-export const CONVERSATION_TOPICS_MENU_ID: string = 'chat.actions.topics';
-export type ConversationTopicsEdit = 'more' | 'hidden' | 'restore';
+export type ConversationHeaderAction = 'core/conversation.new-chat' | 'core/conversation.share' |
+  'core/conversation.ask-on-side' | 'core/conversation.export' | 'core/conversation.topics' |
+  'core/conversation.files' | 'core/conversation.terminal';
 
-export interface ConversationTopicsEditorState {
-  shown: boolean;
-  canEdit: boolean;
-  canRestore: boolean;
-  status: UIPlacementEditorStatus;
+export interface ConversationHeaderBinding {
+  id: ConversationHeaderAction;
+  menuID: string;
+  label: string;
+  compactOnly: boolean;
+  defaultVisibility: UIPlacementVisibility;
 }
 
-const CONVERSATION_HEADER: UIPlacementRegion = {
-  id: 'core/conversation.header',
-  entries: [TOPICS],
-  variants: [],
-};
+export const NEW_CHAT_PLACEMENT: ConversationHeaderAction = 'core/conversation.new-chat';
+export const TOPICS_PLACEMENT: ConversationHeaderAction = 'core/conversation.topics';
 
-function topicsEntry(bucket: UIPlacementBucket | undefined): UIPlacementEntry | undefined {
-  const entries = bucket?.entries;
-  return Array.isArray(entries) ? entries.find((entry: UIPlacementEntry) => entry?.id === TOPICS) : undefined;
+const headerID = 'core/conversation.header';
+const HEADER_ACTIONS: readonly ConversationHeaderBinding[] = [
+  { id: NEW_CHAT_PLACEMENT, menuID: 'chat.actions.new_chat', label: 'new_chat', compactOnly: false, defaultVisibility: 'pinned' },
+  { id: 'core/conversation.share', menuID: 'chat.actions.share', label: 'assistant_share_title', compactOnly: false, defaultVisibility: 'more' },
+  { id: 'core/conversation.ask-on-side', menuID: 'chat.actions.ask_side', label: 'ask_on_side', compactOnly: false, defaultVisibility: 'more' },
+  { id: 'core/conversation.export', menuID: 'chat.actions.export', label: 'export_chat', compactOnly: false, defaultVisibility: 'more' },
+  { id: TOPICS_PLACEMENT, menuID: 'chat.actions.topics', label: 'topics_title', compactOnly: false, defaultVisibility: 'more' },
+  { id: 'core/conversation.files', menuID: 'session.mode.files', label: 'files', compactOnly: true, defaultVisibility: 'more' },
+  { id: 'core/conversation.terminal', menuID: 'session.mode.terminal', label: 'terminal', compactOnly: true, defaultVisibility: 'more' },
+];
+
+export function conversationHeaderBinding(menuID: string): ConversationHeaderBinding | undefined {
+  return HEADER_ACTIONS.find((action: ConversationHeaderBinding) => action.menuID === menuID);
 }
 
-export function showsConversationTopics(read: PublicUIPlacementRead | undefined, formFactor: UIPlacementFormFactor): boolean {
-  if (!read) return true;
-  const projection = projectUIPlacements(read.layout, read.recommendation, CONVERSATION_HEADER, formFactor);
-  // The native action has one slot in More. Both visible intents use that slot.
-  return topicsEntry(projection)?.visibility !== 'hidden';
+function headerActions(formFactor: UIPlacementFormFactor): ConversationHeaderBinding[] {
+  return HEADER_ACTIONS.filter((action: ConversationHeaderBinding) => formFactor === 'compact' || !action.compactOnly);
 }
 
-export function canEditConversationTopics(read: PublicUIPlacementRead, formFactor: UIPlacementFormFactor): boolean {
-  const recommended = resolveUIPlacementBuckets(CONVERSATION_HEADER, formFactor, read.recommendation.baseline);
-  return typeof read.recommendation.digest === 'string' && !!read.recommendation.digest &&
-    topicsEntry(recommended)?.binding?.hosts.includes('harmony') === true;
+function headerRegion(actions: ConversationHeaderBinding[]): UIPlacementRegion {
+  return { id: headerID, entries: actions.map((action: ConversationHeaderBinding) => action.id), variants: [] };
 }
 
-export function hasConversationTopicsOverride(read: PublicUIPlacementRead, formFactor: UIPlacementFormFactor): boolean {
-  const scope = harmonyPlacementScope(formFactor);
-  const bucket = read.layout.overrides.find((layer: UIPlacementBucket) =>
-    layer?.scope === scope && layer.region_id === CONVERSATION_HEADER.id);
-  const visibility = topicsEntry(bucket)?.visibility;
-  return visibility !== undefined && typeof parseUIPlacementVisibility(visibility) === 'string';
+export interface ConversationHeaderLayout {
+  // Defaults cover entries that were already shown natively before the Hub accepted a binding.
+  visibility: Map<ConversationHeaderAction, UIPlacementVisibility>;
+  pinned: ConversationHeaderAction[];
+  limit: number;
 }
 
-export function conversationTopicsEditor(read: PublicUIPlacementRead | undefined, formFactor: UIPlacementFormFactor,
-  status: UIPlacementEditorStatus): ConversationTopicsEditorState {
-  const fresh = status === 'ready' || status === 'conflict' || status === 'failed';
-  const canEdit = !!read && fresh && canEditConversationTopics(read, formFactor);
-  return {
-    shown: showsConversationTopics(read, formFactor),
-    canEdit,
-    canRestore: canEdit && !!read && hasConversationTopicsOverride(read, formFactor),
-    status: fresh && !canEdit ? 'legacy' : status,
-  };
-}
-
-export function conversationTopicsPatch(read: PublicUIPlacementRead, formFactor: UIPlacementFormFactor,
-  edit: ConversationTopicsEdit): UIPlacementPatch | undefined {
-  if (!canEditConversationTopics(read, formFactor)) return undefined;
-  const target: UIPlacementTarget = { scope: harmonyPlacementScope(formFactor), region_id: CONVERSATION_HEADER.id, id: TOPICS };
-  const revision = read.layout.revision;
-  const operations: UIPlacementOp[] = [];
-  if (edit === 'restore') {
-    if (!hasConversationTopicsOverride(read, formFactor)) return undefined;
-    operations.push({ op: 'clear_override', target, leaf: 'visibility' });
-  } else {
-    const accepted = resolveUIPlacementBuckets(CONVERSATION_HEADER, formFactor, read.layout.baseline, read.layout.overrides);
-    if (!topicsEntry(accepted)?.binding?.hosts.includes('harmony')) {
-      // The explicit visibility choice also confirms this entry's native binding in this scope.
-      operations.push({ op: 'adopt_recommendation', revision, recommendation_digest: read.recommendation.digest,
-        confirmed: [{ target, leaf: 'binding' }] });
+export function conversationHeaderLayout(read: UIPlacementRead | undefined, formFactor: UIPlacementFormFactor): ConversationHeaderLayout {
+  const actions = headerActions(formFactor);
+  const projection = read ? projectUIPlacements(read.layout, read.recommendation, headerRegion(actions), formFactor) : undefined;
+  const visibility = new Map<ConversationHeaderAction, UIPlacementVisibility>();
+  for (const action of actions) visibility.set(action.id, action.defaultVisibility);
+  const pinned: ConversationHeaderAction[] = [];
+  for (const entry of projection?.entries ?? []) {
+    const action = actions.find((candidate: ConversationHeaderBinding) => candidate.id === entry.id);
+    if (action && entry.visibility) {
+      visibility.set(action.id, entry.visibility);
+      if (entry.visibility === 'pinned') pinned.push(action.id);
     }
-    operations.push({ op: 'set_visibility', target, visibility: edit });
   }
-  return { owner: read.layout.owner, revision, operations };
+  if (visibility.get(NEW_CHAT_PLACEMENT) === 'pinned' && !pinned.includes(NEW_CHAT_PLACEMENT)) {
+    pinned.unshift(NEW_CHAT_PLACEMENT);
+  }
+  // These are the additional native title slots available alongside navigation and More.
+  const capacity = formFactor === 'compact' ? 1 : 2;
+  return { visibility, pinned, limit: Math.min(projection?.limit ?? capacity, capacity) };
+}
+
+export function conversationHeaderRows(read: UIPlacementRead | undefined, formFactor: UIPlacementFormFactor,
+  status: UIPlacementEditorStatus): UIPlacementRow[] {
+  const actions = headerActions(formFactor);
+  return harmonyPlacementRows(read, headerRegion(actions), formFactor, status,
+    actions.map((entry: ConversationHeaderBinding) => ({
+      id: entry.id, label: entry.label, defaultVisibility: entry.defaultVisibility,
+    })));
+}
+
+export function conversationHeaderPatch(read: UIPlacementRead, formFactor: UIPlacementFormFactor,
+  id: ConversationHeaderAction, choice: UIPlacementChoice): UIPlacementPatch | undefined {
+  return placementVisibilityPatch(read, headerRegion(headerActions(formFactor)), formFactor, id, choice);
 }

@@ -5,6 +5,7 @@ import PersonaKit
 import PhotosUI
 import SwiftUI
 #if os(iOS)
+import PersonaModuleAPI
 import UIKit
 #endif
 #if DEBUG
@@ -4952,6 +4953,9 @@ struct ChatView: View {
                 .accessibilityLabel("Share")
                 .accessibilityIdentifier("chat.compactShare")
             }
+            #if os(iOS)
+            pinnedAgentShortcut(compact: true)
+            #endif
             moreMenu {
                 ThemedIcon(Theme.Icon.more).font(Theme.Font.secondaryStrong).dynamicTypeSize(...DynamicTypeSize.xxLarge)
                     .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
@@ -5065,6 +5069,12 @@ struct ChatView: View {
         #if os(iOS)
         if style == .dev, let host { hostedMenuItems(host) }
         if style == .dev, let session {
+            if headerVisibility(.overview) == .more, model.connection.shown == .online {
+                Button { overviewUI.openOverview() } label: {
+                    Label("Session overview [Session Overview]", systemImage: Theme.Icon.info)
+                }
+                .accessibilityIdentifier("chat-overview-action")
+            }
             // Not the header's to observe: the facts read the machines, links and pins (#10231).
             AnyView(AgentActionMenuReader(session: session, currentPane: pane, hosted: host != nil, showsSpace: openSpace != nil,
                                           showsLinkedTodo: host?.showsLinkedTodo ?? true,
@@ -5277,7 +5287,7 @@ struct ChatView: View {
         if style == .dev, let session {
             control.contextMenu {
                 AgentActionMenuReader(session: session, currentPane: pane, hosted: host != nil, showsSpace: openSpace != nil,
-                                      sides: sides, handlers: agentMenuHandlers)
+                                      sides: sides, usesHeaderPlacements: true, handlers: agentMenuHandlers)
             }
         } else { control }
         #else
@@ -5304,7 +5314,7 @@ struct ChatView: View {
                 }
                 if model.connection.shown != .online {
                     Button { showLink = true } label: { Label("Connection Details", systemImage: Theme.Icon.info) }
-                } else {
+                } else if showsTitleOverview {
                     Button { overviewUI.openOverview() } label: { Label("Session overview [Session Overview]", systemImage: Theme.Icon.info) }
                 }
             } label: {
@@ -5364,14 +5374,20 @@ struct ChatView: View {
 
     private var infoTitleButton: some View {
         let link = model.connection.shown
-        return Button {
-            Haptics.tap()
-            if link != .online { showLink = true } else { overviewUI.openOverview() }
-        } label: {
-            titleLabel(chevron: false)
+        return Group {
+            if showsTitleOverview || link != .online {
+                Button {
+                    Haptics.tap()
+                    if link != .online { showLink = true } else { overviewUI.openOverview() }
+                } label: {
+                    titleLabel(chevron: false)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(link != .online ? String(localized: "\(shownTitle), \(ConnectionLabel.text(link, hubRestarting: model.hubUpdate?.restarting == true)), view connection details") : String(localized: "\(shownTitle), view session info"))
+            } else {
+                titleLabel(chevron: false)
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(link != .online ? String(localized: "\(shownTitle), \(ConnectionLabel.text(link, hubRestarting: model.hubUpdate?.restarting == true)), view connection details") : String(localized: "\(shownTitle), view session info"))
         .accessibilityIdentifier("chat.title")
         #if DEBUG
         .modifier(UITestSessionProof(session: key.path))
@@ -5465,8 +5481,79 @@ struct ChatView: View {
     // and in which order, is unchanged.
 
     private var canShareAgentSession: Bool {
-        style == .dev && !model.isDemo && session != nil && session?.assistant == false
+        guard style == .dev, !model.isDemo, session?.assistant == false else { return false }
+        #if os(iOS)
+        return (headerVisibility(.share) ?? .pinned) == .pinned
+        #else
+        return true
+        #endif
     }
+
+    private var showsTitleOverview: Bool {
+        #if os(iOS)
+        return style != .dev || (headerVisibility(.overview) ?? .pinned) == .pinned
+        #else
+        return true
+        #endif
+    }
+
+    #if os(iOS)
+    private var conversationPlacements: UIPlacementProjection? { model.link(key.group)?.uiPlacementProjection }
+
+    private func headerVisibility(_ action: ConversationHeaderPlacement) -> UIPlacementVisibility? {
+        conversationPlacements?.visibility(of: action.id)
+    }
+
+    /// The title and Share keep their own native positions. One additional pin fits beside them.
+    private var pinnedAgentAction: ConversationHeaderPlacement? {
+        guard style == .dev, let session, let placements = conversationPlacements else { return nil }
+        return placements.entries.lazy.filter { $0.visibility == .pinned }
+            .compactMap { ConversationHeaderPlacement(rawValue: $0.id.rawValue) }.first { action in
+                switch action {
+                case .files: self.panes.contains(.files) && self.pane != .files
+                case .rename: session.canRename
+                case .terminal: session.canTerminal
+                case .overview, .newChat, .share, .knowledge: false
+                }
+            }
+    }
+
+    @inline(never) private func pinnedAgentShortcut(compact: Bool) -> AnyView {
+        guard let action = pinnedAgentAction else { return AnyView(EmptyView()) }
+        let title: LocalizedStringKey
+        let symbol: String
+        let run: () -> Void
+        switch action {
+        case .files:
+            title = "Files"
+            symbol = SessionPane.files.symbol
+            run = { withAnimation(Theme.Motion.standard) { pane = .files } }
+        case .rename:
+            title = "Rename Agent"
+            symbol = Theme.Icon.edit
+            run = { if let session, session.canRename { renaming = session } }
+        case .terminal:
+            title = "Terminal"
+            symbol = Theme.Icon.terminal
+            run = { if session?.canTerminal == true { openTerminal() } }
+        case .overview, .newChat, .share, .knowledge:
+            return AnyView(EmptyView())
+        }
+        return AnyView(Button {
+            Haptics.tap()
+            run()
+        } label: {
+            ThemedIcon(symbol)
+                .font(compact ? Theme.Font.secondaryStrong : Theme.Font.heading)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(title))
+        .accessibilityIdentifier("chat-pinned-\(action.rawValue)"))
+    }
+    #endif
 
     @inline(never) private func headerRowOne() -> AnyView {
         // One container for the row's glass (back, share, ⋯): drawn together instead of as separate glasses.
@@ -5490,6 +5577,9 @@ struct ChatView: View {
                     .accessibilityLabel("Share")
                     .accessibilityIdentifier("chat.share")
                 }
+                #if os(iOS)
+                pinnedAgentShortcut(compact: false)
+                #endif
                 // Files (a swipe to the left now quotes a message, #1058), the terminal (it comes up from the
                 // bottom, TerminalCover) and Git are in ···: one button there (#1205).
                 moreMenu {
@@ -5720,6 +5810,9 @@ struct ChatView: View {
                     }
                 }
             }
+            #if os(iOS)
+            if pinnedAgentAction == .rename { pinnedAgentShortcut(compact: true) }
+            #endif
             if canShareAgentSession {
                 Button { Haptics.tap(); sharingAgentSession = true } label: { Label("Share", systemImage: Theme.Icon.share) }
                     .accessibilityIdentifier("chat.share")
@@ -5733,8 +5826,15 @@ struct ChatView: View {
     /// ones; ⋯ has every one of them (`moreMenuItems`), so what has no room is still a tap away there.
     private var sideButtons: [SessionPane] {
         var all: [SessionPane] = pane != .chat ? [.chat] : []
-        if session?.canTerminal == true { all.append(.terminal) }
-        all += panes.filter { ($0 == .git || $0 == .files) && $0 != pane }
+        #if os(iOS)
+        let terminalOnBar = (headerVisibility(.terminal) ?? .pinned) == .pinned
+        let filesOnBar = (headerVisibility(.files) ?? .pinned) == .pinned
+        #else
+        let terminalOnBar = true
+        let filesOnBar = true
+        #endif
+        if session?.canTerminal == true, terminalOnBar { all.append(.terminal) }
+        all += panes.filter { ($0 == .git || ($0 == .files && filesOnBar)) && $0 != pane }
         let back = !hidesBack
         return Array(all.prefix(TabSwitchLayout.pageButtons(all.count, back: back, room: sideColumn?.room)))
     }
@@ -7319,6 +7419,9 @@ enum ChatComposerKind {
 struct Composer: View, Equatable {
     /// Where a refused send's card button goes (`ReadinessSheets`).
     @State private var failureRoute: ReadinessRoute?
+    #if os(iOS)
+    @State private var activePromptDraft: SessionKey?
+    #endif
     @Environment(\.scenePhase) private var phase
     /// What the page hands in; the rest it reads from the model itself. The page re-evaluates on every hub push for its
     /// conversation, and the composer (a text field, its buttons, the mode chips) used to go with it.
@@ -7590,7 +7693,7 @@ struct Composer: View, Equatable {
         // The main conversation adds `/clear` (#5100). The quick messages, /loop, /permissions, saved prompts (#9436) and extension prompts stay.
         var commands = PromptItems.commands(clear: canClear && !offersMainClear && !status.isActive && !clearing, loop: canLoop,
                                             permissions: canPickPermissions, includeMaintenance: composerOffersMaintenance)
-            + PromptItems.saved(savedPrompts.prompts)
+            + PromptItems.saved(visibleSavedPrompts)
             + declarations.prompts.map {
             PromptCommand(String(localized: "/extension/\($0.title)", comment: "Menu name of a prompt an extension adds"), detail: $0.ownerName, insert: $0.text)
         }
@@ -7602,6 +7705,29 @@ struct Composer: View, Equatable {
         }
         return commands
     }
+
+    private var visibleSavedPrompts: [SavedPrompt] {
+        #if os(iOS)
+        guard savedPrompts.placementManager != nil else { return savedPrompts.prompts }
+        guard savedPrompts.matchesDraft(key, model: model) else { return [] }
+        let projection = savedPrompts.placements.projection
+        return savedPrompts.prompts.filter { SavedPromptPlacement.visibility($0.id, in: projection) != .hidden }
+        #else
+        return savedPrompts.prompts
+        #endif
+    }
+
+    #if os(iOS)
+    private func fillSavedPrompt(_ id: String, epoch: Int, pinned: Bool) {
+        guard (model.assistantCurrent == key || activePromptDraft == key), !covered,
+              savedPrompts.matchesDraft(key, model: model),
+              let replacement = savedPrompts.draftText(id, epoch: epoch, pinned: pinned) else { return }
+        text = replacement
+        slashPicked = replacement
+        selection = TextSelection(insertionPoint: replacement.endIndex)
+        focused = true
+    }
+    #endif
 
     private var composerOffersMaintenance: Bool {
         #if os(iOS)
@@ -7643,7 +7769,7 @@ struct Composer: View, Equatable {
         let agentList = !shellChat && !assistant && plain
         // The prompt bar has its own "/" menu; this list is the shell's and the plain input line's.
         let mainList = isMainAssistantChat && plain
-        let saved = plain ? savedPrompts.prompts : []
+        let saved = plain ? visibleSavedPrompts : []
         if assistant, !mainList {
             var base = (!shellChat && plain && canPickPermissions) ? [SlashMenuRow.permissions] : []
             if plain, directionClear != nil { base.append(.directionClear) }
@@ -7659,7 +7785,13 @@ struct Composer: View, Equatable {
 
     /// A "/" row picked: its text in the box to send or edit, as on the web; an agent's /clear asks first, as the + menu's.
     /// The main conversation's /clear runs at once; /permissions opens the mode list (#6513).
-    private func pickSlash(_ row: SlashMenuRow) {
+    private func pickSlash(_ row: SlashMenuRow, promptEpoch: Int) {
+        #if os(iOS)
+        if let id = row.savedID {
+            fillSavedPrompt(id, epoch: promptEpoch, pinned: false)
+            return
+        }
+        #endif
         if row == .directionClear, let action = directionClear {
             text = ""
             action.start()
@@ -7787,6 +7919,11 @@ struct Composer: View, Equatable {
     /// call the voice bar takes the box's place (docs/assistant/voice.md 6.2); what goes with a typed message waits, kept.
     private var composerStack: some View {
         composerNotes
+            #if os(iOS)
+            .onAppear { activePromptDraft = key }
+            .onChange(of: key) { activePromptDraft = key }
+            .onDisappear { activePromptDraft = nil }
+            #endif
             .readinessSheets($failureRoute)
             .modifier(MainReadinessRefresh(enabled: isMain))
             // The Claude quota beside ultracode's switch (#1307): kept no older than two minutes while the chat offers the
@@ -8000,7 +8137,8 @@ struct Composer: View, Equatable {
                 // outside its bounds (#518).
                 let slash = slashRows
                 if !slash.isEmpty {
-                    SlashMenu(rows: slash, pick: pickSlash)
+                    let epoch = savedPrompts.epoch
+                    SlashMenu(rows: slash) { pickSlash($0, promptEpoch: epoch) }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if let token = mentionToken {
@@ -8069,6 +8207,11 @@ struct Composer: View, Equatable {
                                      } : nil)
                 } top: {
                     if assistantChrome { ComposerTopSlot(key: key) }
+                    #if os(iOS)
+                    if !covered, allowsSend {
+                        PinnedSavedPromptRow(key: key) { id, epoch in fillSavedPrompt(id, epoch: epoch, pinned: true) }
+                    }
+                    #endif
                 }
             } else if AppStyle.current.usesBeautifulUI {
                 // The BeautifulUI style's prompt bar; every other style keeps the original input line. Its direct
@@ -8552,6 +8695,42 @@ struct Composer: View, Equatable {
         #endif
     }
 }
+
+#if os(iOS)
+private struct PinnedSavedPromptRow: View {
+    @Environment(AppModel.self) private var model
+    let key: SessionKey
+    let fill: (String, Int) -> Void
+
+    var body: some View {
+        let store = SavedPromptStore.shared
+        if let projection = store.placements.projection, store.matchesDraft(key, model: model) {
+            let prompts = SavedPromptPlacement.pinned(in: projection, library: store.prompts)
+            let epoch = store.epoch
+            if !prompts.isEmpty {
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: Theme.Space.s) {
+                        ForEach(prompts) { prompt in
+                            Button { fill(prompt.id, epoch) } label: {
+                                Chip(text: prompt.name, symbol: Theme.Icon.insert, shrinks: true)
+                                    .scaledFrame(maxWidth: Theme.Size.box240)
+                                    .tapTargetHeight()
+                                    .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Fills the input box.")
+                            .accessibilityIdentifier("pinned-saved-prompt-\(prompt.id)")
+                        }
+                    }
+                    .padding(.horizontal, Theme.Space.m)
+                }
+                .scrollIndicators(.hidden)
+                .scaledFrame(height: Theme.Size.tapTarget)
+            }
+        }
+    }
+}
+#endif
 
 /// The composer's "/" menu: Claude Code's own commands, and Persona' quick messages under a short word. Picking one
 /// types `text` into the draft; send sends it.

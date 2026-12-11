@@ -89,15 +89,16 @@ func (s *Component) Eligible(ctx context.Context, logical segmentrotate.Ref, now
 	return segmentrotate.NewActiveSegment(phys, row.Rev, row.UpdatedAt).WithTaskBoundaryOnly(taskBoundaryOnly).WithTokens(tokens), true
 }
 
-// ProbeMetrics counts the compactions and items of seg's physical session, from the durable history when it has
-// the segment's revision, else from its machine; ok is false when neither could be read.
+// ProbeMetrics reads the physical segment's history position and counts compaction markers in its recent page.
+// It uses durable history at the segment's revision and falls back to the machine. The history position can
+// exceed the page limit, so reaching the item threshold does not require reading that many items.
 func (s *Component) ProbeMetrics(ctx context.Context, seg segmentrotate.ActiveSegment, policy segmentrotate.Policy) (compactions, itemCount int, ok bool) {
 	phys := seg.Physical()
 	if hs, hasHistory := s.host.Store().(durablehistory.PageStore); hasHistory {
 		hist, err := hs.ConversationHistory(ctx, phys.Machine(), phys.Session())
 		if err == nil && hist != nil && hist.TailSeq != nil && (seg.Rev() == 0 || hist.Revision == seg.Rev()) {
 			itemCount = *hist.TailSeq
-			if policy.MaxItems() > 0 && itemCount >= policy.MaxItems() {
+			if !seg.TaskBoundaryOnly() && policy.MaxItems() > 0 && itemCount >= policy.MaxItems() {
 				return 0, itemCount, true
 			}
 			if policy.MinCompactions() <= 0 || itemCount == 0 {
@@ -126,10 +127,12 @@ func (s *Component) ProbeMetrics(ctx context.Context, seg segmentrotate.ActiveSe
 		return 0, 0, false
 	}
 	itemCount = len(page.Items)
-	if page.ToSeq != nil && *page.ToSeq > itemCount {
-		itemCount = *page.ToSeq
+	if page.ToSeq != nil {
+		itemCount = max(itemCount, *page.ToSeq)
 	}
 	for _, it := range page.Items {
+		// Some older sources report a position on each item without the page's tail.
+		itemCount = max(itemCount, it.Seq)
 		if segmentrotate.IsCompactionItem(it) {
 			compactions++
 		}

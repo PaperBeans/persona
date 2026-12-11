@@ -30,6 +30,17 @@ final class AppController {
     private(set) var link: HubLink = .signedOut
     private(set) var sessions: [Value] = []
     private(set) var sessionTerminalPlacement: UIPlacementVisibility = .pinned
+    private var placementHello: UIPlacementHello?
+    private var promptManagerRead: Task<Void, Never>?
+    private var selectedPromptManager: String?
+    private var defaultPromptManager: String?
+    private var promptManagerNames: [String: String] = [:]
+
+    lazy var savedPrompts: SavedPromptLayout = {
+        let layout = SavedPromptLayout()
+        layout.onChange = { [weak self] in self?.window.savedPromptLayoutChanged() }
+        return layout
+    }()
 
     private lazy var uiPlacements: UIPlacementReader = {
         let reader = UIPlacementReader(scope: .mac, region: ConversationHeaderPlacement.region)
@@ -104,7 +115,10 @@ final class AppController {
         guard let client, let account else { return }
         let socket = HubSocket(client: client, pin: account.pin)
         socket.onLink = { [weak self] state in self?.linkChanged(state) }
-        socket.onEvent = { [weak self] event in self?.received(event) }
+        socket.onEvent = { [weak self, weak socket] event in
+            guard let self, self.socket === socket else { return }
+            self.received(event)
+        }
         self.socket = socket
         if let watched { socket.watch(machineID: watched.machineID, sessionID: watched.sessionID) }
         socket.start()
@@ -129,12 +143,28 @@ final class AppController {
         case "hello":
             if let client, let hello = try? JSON.decoder.decode(UIPlacementHello.self, from: event.json) {
                 uiPlacements.hello(hello, write: { try await client.placements($0) }) { try await client.placements() }
+                if let previous = placementHello, previous.owner?.hubScope != hello.owner?.hubScope {
+                    resetSavedPrompts()
+                }
+                placementHello = hello
+                followPromptAssistant(reconnect: true)
+                refreshPromptManagers()
             }
         case UIPlacementHello.invalidationType:
             if let change = try? JSON.decoder.decode(UIPlacementInvalidation.self, from: event.json) {
-                uiPlacements.invalidate(change)
+                switch change.owner.kind {
+                case .hubPublic: uiPlacements.invalidate(change)
+                case .assistantPrivate: savedPrompts.placements.invalidate(change)
+                case .unknown: break
+                }
             }
             return
+        case "assistant_saved_prompts":
+            let event = try? JSON.decoder.decode(SavedPromptEvent.self, from: event.json)
+            if let event { savedPrompts.libraryChanged(manager: event.manager) }
+            return
+        case "managers":
+            refreshPromptManagers()
         default: break
         }
         if event.type == "counts", counts.take(event: event.json) { countsChanged() }
@@ -143,6 +173,52 @@ final class AppController {
         let payload = (try? ValueJSON.value(data: event.json)) ?? .null
         window.deliver(type: event.type, event: payload)
         island.deliver(type: event.type, event: payload)
+    }
+
+    private struct SavedPromptEvent: Decodable {
+        let manager: String?
+    }
+
+    private func refreshPromptManagers() {
+        guard let client, placementHello?.owner != nil else { return }
+        promptManagerRead?.cancel()
+        promptManagerRead = Task { [weak self] in
+            guard let data = try? await client.get("/api/v1/managers"), !Task.isCancelled,
+                  let self, self.client === client, case .record(let roster) = try? ValueJSON.value(data: data) else { return }
+            let managers = (roster["managers"]?.asList ?? []).compactMap { row -> (id: String, name: String, isDefault: Bool)? in
+                guard case .record(let manager) = row, let id = manager["id"]?.asString, !id.isEmpty else { return nil }
+                return (id, manager["name"]?.asString ?? "", manager["default"]?.isTruthy == true)
+            }
+            self.promptManagerNames = Dictionary(managers.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+            let defaultID = roster["default"]?.asString
+            self.defaultPromptManager = defaultID.flatMap { $0.isEmpty ? nil : $0 } ?? managers.first { $0.isDefault }?.id
+            self.followPromptAssistant()
+            self.window.savedPromptLayoutChanged()
+        }
+    }
+
+    func selectPromptAssistant(_ manager: String?) {
+        selectedPromptManager = manager
+        followPromptAssistant()
+    }
+
+    func promptManager(for manager: String?) -> UIPlacementManagerID? {
+        (manager ?? defaultPromptManager).map { UIPlacementManagerID($0) }
+    }
+
+    private func followPromptAssistant(reconnect: Bool = false) {
+        guard let client, let placementHello else { return }
+        savedPrompts.follow(promptManager(for: selectedPromptManager), hello: placementHello, client: client, reconnect: reconnect)
+    }
+
+    private func resetSavedPrompts() {
+        promptManagerRead?.cancel()
+        promptManagerRead = nil
+        placementHello = nil
+        selectedPromptManager = nil
+        defaultPromptManager = nil
+        promptManagerNames = [:]
+        savedPrompts.reset()
     }
 
     func refreshSessions() {
@@ -175,6 +251,7 @@ final class AppController {
     func hubSaidUnauthorized() {
         socket?.stop()
         uiPlacements.reset()
+        resetSavedPrompts()
         window.showSetup()
     }
 
@@ -189,6 +266,7 @@ final class AppController {
         do {
             let account = try await Pairing(store: store).pair(link)
             uiPlacements.reset()
+            resetSavedPrompts()
             self.account = account
             client = HubClient(account: account)
             connect()
@@ -205,6 +283,7 @@ final class AppController {
         socket?.stop()
         socket = nil
         uiPlacements.reset()
+        resetSavedPrompts()
         await Pairing(store: store).signOut()
         account = nil
         client = nil
@@ -220,14 +299,31 @@ final class AppController {
 
     func placementEditorValue() -> Value {
         let terminal = ConversationHeaderPlacement.terminal
-        let editor = uiPlacements.editor(for: terminal.id)
-        return .record([
+        return .record(placementEditorValue(uiPlacements.editor(for: terminal.id), fallback: terminal.defaultVisibility(on: .mac)))
+    }
+
+    func savedPromptEditorValue() -> Value {
+        let reader = savedPrompts.placements
+        var settings = placementEditorValue(reader.editor(), fallback: .more)
+        settings["assistant"] = .string(savedPrompts.manager.flatMap { promptManagerNames[$0.rawValue] } ?? "")
+        settings["generation"] = .int(savedPrompts.generation)
+        settings["prompts"] = .list(savedPrompts.prompts.map { prompt in
+            var entry = placementEditorValue(reader.editor(for: SavedPromptPlacement.entry(prompt.id)), fallback: .more)
+            entry["id"] = .string(prompt.id)
+            entry["name"] = .string(prompt.name)
+            return .record(entry)
+        })
+        return .record(settings)
+    }
+
+    private func placementEditorValue(_ editor: UIPlacementReader.Editor, fallback: UIPlacementVisibility) -> [String: Value] {
+        [
             "status": .string(editor.status.rawValue),
-            "visibility": .string((editor.visibility ?? terminal.defaultVisibility(on: .mac)).rawValue),
+            "visibility": .string((editor.visibility ?? fallback).rawValue),
             "hasOverride": .bool(editor.hasOverride),
             "canRetry": .bool(editor.canRetry),
             "feedback": .string(editor.feedback?.rawValue ?? ""),
-        ])
+        ]
     }
 
     func editTerminalPlacement(_ choice: String) async {

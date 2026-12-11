@@ -78,26 +78,6 @@ func (h *taskExecutionUpgradeHub) strictCalls() []DeviceCall {
 	return append([]DeviceCall(nil), h.strict...)
 }
 
-func newTaskExecutionWaitService(t *testing.T, f *fakeHub, h Hub, assistantConfig string) *Service {
-	t.Helper()
-	if assistantConfig != "" {
-		file := filepath.Join(t.TempDir(), ManagerFile)
-		raw := `{"assistant":` + assistantConfig + `}`
-		if err := os.WriteFile(file, []byte(raw), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		c, err := readOwnConfig(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.mu.Lock()
-		f.hello = c.over(f.hello)
-		f.mu.Unlock()
-	}
-	st := &memStore{}
-	return withSettings(t, f, New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t)}))
-}
-
 type taskExecutionWaitFixture struct {
 	s    *Service
 	f    *fakeHub

@@ -102,3 +102,13 @@ test "ids are escaped as one path segment and one query value" {
     tap("web")
     expectCall("app.openWeb", args: ["/s/m%201/a%2Fb"], count: 1)
 }
+
+test "the session's saved prompt fills without sending" {
+    set(params: ["mid": "laptop", "sid": "s-1"])
+    set(savedPromptChoices: [["id": "p1", "name": "Plan", "pinned": true, "machine": "laptop", "session": "s-1"]])
+    tap("saved-prompt-p1")
+    expect(state("draft") == "Review the plan.")
+    expectCall("hub.post", count: 0)
+    handle("fillSavedPrompt", args: [["id": "p1", "machine": "laptop", "session": "s-2"]])
+    expectCall("app.savedPromptDraft", count: 1)
+}

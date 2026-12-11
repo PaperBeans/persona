@@ -793,3 +793,41 @@ func TestOwnerLinesCarryTheReplyTheyAnswer(t *testing.T) {
 		t.Errorf("a line with no reply before it carries %q", r)
 	}
 }
+
+// A node restarted between the Agent's reply and the owner's answer to it still sends the answer with that reply
+// (#29254): the reader that starts over from the saved position reads the reply back from before it. One whose
+// transcript was replaced reads it cold, from its start.
+func TestOwnerLinesCarryTheReplyAcrossARestart(t *testing.T) {
+	f := newOwnerLinesFixture(t, olReceiver)
+	f.round()
+	at := f.clock
+	f.append(olReceiver, olUser("u0", at.Add(time.Second), "run the replay"),
+		olSaid("a1", at.Add(2*time.Second), "The slim version is twice as fast.", "Merge it? Reply 合 and I open the MR."))
+	f.round()
+	f.round()
+	f.clock = f.clock.Add(time.Minute)
+	f.round() // the position, after the reply, is saved
+	info, err := os.Stat(f.path(olReceiver))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := f.savedState().Tails[f.path(olReceiver)]; m.Off != info.Size() {
+		t.Fatalf("saved position %+v, want the end (%d bytes)", m, info.Size())
+	}
+	f.r = f.report() // the node starts again
+	f.round()
+	f.append(olReceiver, olUser("u1", f.clock.Add(time.Second), "合"))
+	f.clock = f.clock.Add(2 * time.Second)
+	f.round()
+	f.round()
+	var got *assistantwire.OwnerLine
+	for _, l := range f.all() {
+		if l.Item == "u1#0" {
+			got = &l
+		}
+	}
+	want := "The slim version is twice as fast.\nMerge it? Reply 合 and I open the MR."
+	if got == nil || got.Reply != want {
+		t.Fatalf("合 after a restart: %+v, want the reply %q", got, want)
+	}
+}

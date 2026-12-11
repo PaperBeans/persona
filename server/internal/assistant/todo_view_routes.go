@@ -463,7 +463,6 @@ func (s *Service) todoViewRoutes() {
 }
 
 func (s *Service) todoReconcileRoutes() {
-	store, _ := s.store().(reconcile.Store)
 	record := func(ctx context.Context, decision db.TodoDecisionRow) error {
 		todoStore, _ := s.store().(todoStore)
 		if todoStore == nil {
@@ -472,8 +471,7 @@ func (s *Service) todoReconcileRoutes() {
 		_, err := s.saveTodoDecision(ctx, todoStore, decision)
 		return err
 	}
-	s.handle(assistantwire.RouteTodoReconcileConfirm, reconcile.ConfirmHandler(store, fullRole, record, s.ownerDoneTodo))
-	s.handle(assistantwire.RouteTodoReconcileDismiss, reconcile.DismissHandler(store, fullRole))
+	reconcile.RegisterRoutes(s.handle, s.reconciler(), fullRole, record, s.ownerDoneTodo)
 }
 
 // overviewDigestRoutes registers the Overview's manager-owned read pair. Scoring/clustering and

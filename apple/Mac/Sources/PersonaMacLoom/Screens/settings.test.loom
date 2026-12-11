@@ -72,3 +72,19 @@ test "legacy and unavailable layouts explain why their controls are disabled" {
     advance(20)
     expectCall("app.editTerminalPlacement", args: ["retry"], count: 1)
 }
+
+test "saved prompt edits carry the assistant generation separately from Terminal" {
+    set(savedPromptLayout: ["status": "ready", "assistant": "Planner", "generation": 4, "prompts": [
+        ["id": "p1", "name": "Plan", "status": "ready", "visibility": "more", "hasOverride": false]
+    ]])
+    select("prompt-placement-p1", 0)
+    advance(20)
+    expectCall("app.editSavedPromptPlacement", args: ["p1", "pinned", 4], count: 1)
+    expectCall("app.editTerminalPlacement", count: 0)
+    set(savedPromptLayout: ["status": "unavailable", "assistant": "Planner", "generation": 4, "canRetry": true, "prompts": [
+        ["id": "p1", "name": "Plan", "status": "unavailable", "visibility": "pinned", "hasOverride": true]
+    ]])
+    expect(element("prompt-placement-p1").disabled)
+    expect(element("restore-prompt-p1").disabled)
+    expect(element("saved-prompt-status").exists)
+}

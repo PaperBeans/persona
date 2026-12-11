@@ -17,9 +17,12 @@ import (
 
 type hub struct {
 	assistant.Hub
-	mu     sync.Mutex
-	rows   []proto.Session
-	counts []int
+	mu      sync.Mutex
+	rows    []proto.Session
+	counts  []int
+	changed chan struct{}
+	reads   int
+	devices []assistantwire.Device
 }
 
 func (*hub) Hello(context.Context) (assistant.Hello, error) {
@@ -28,22 +31,36 @@ func (*hub) Hello(context.Context) (assistant.Hello, error) {
 func (h *hub) DeviceCall(_ context.Context, p assistant.DeviceCall) (json.RawMessage, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.reads++
 	switch p.Method {
 	case assistant.DeviceDevicesList:
-		return json.Marshal(map[string]any{"devices": []assistantwire.Device{{ID: "box", Home: "/home/me", Online: true, Reachable: true}}})
+		devs := h.devices
+		if devs == nil {
+			devs = []assistantwire.Device{{ID: "box", Home: "/home/me", Online: true, Reachable: true}}
+		}
+		return json.Marshal(map[string]any{"devices": devs})
 	case assistant.DeviceSessionsList:
 		return json.Marshal(map[string]any{"sessions": h.rows})
 	}
 	return json.RawMessage(`{}`), nil
 }
 func (h *hub) Broadcast(_ context.Context, b assistant.Broadcast) {
-	var e assistantwire.SidebarEvent
-	if json.Unmarshal(b.Message, &e) != nil || e.Type != "assistant_settings" {
+	var e struct {
+		Type    string
+		Sidebar *assistantwire.Sidebar
+	}
+	if json.Unmarshal(b.Message, &e) != nil || e.Type != "assistant_settings" || e.Sidebar == nil {
 		return
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.counts = append(h.counts, e.Sidebar.UnarchivedChatCount)
+	if h.changed != nil {
+		select {
+		case h.changed <- struct{}{}:
+		default:
+		}
+	}
 }
 func (*hub) Snapshot(context.Context, assistant.Snapshot) (assistant.SnapshotResult, error) {
 	return assistant.SnapshotResult{}, nil
@@ -63,6 +80,12 @@ func TestAssistantSnapshotAndPublishedLifecycle(t *testing.T) {
 	h := &hub{rows: []proto.Session{row("main"), row("ordinary"), row("health"), row("aside")}}
 	h.rows[2].Space, h.rows[3].Origin = "health", "aside"
 	svc := assistant.New(assistant.Options{ID: "assistant", Hub: h, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}, Logf: t.Logf})
+	svc.Resync(ctx)
+	h.mu.Lock()
+	if h.reads != 0 || len(h.counts) != 0 {
+		t.Fatalf("unrelated snapshot read inventory or broadcast a total: %d, %v", h.reads, h.counts)
+	}
+	h.mu.Unlock()
 	check := func(want int) {
 		t.Helper()
 		rec := httptest.NewRecorder()
@@ -73,8 +96,14 @@ func TestAssistantSnapshotAndPublishedLifecycle(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != 200 || out.Sidebar == nil || out.Sidebar.UnarchivedChatCount != want {
 			t.Fatalf("snapshot want %d: status %d, %s, %v", want, rec.Code, rec.Body.String(), err)
 		}
+		h.mu.Lock()
+		reads := h.reads
+		h.mu.Unlock()
 		svc.Resync(ctx)
 		h.mu.Lock()
+		if h.reads != reads {
+			t.Fatalf("resync reread inventory: %d -> %d", reads, h.reads)
+		}
 		defer h.mu.Unlock()
 		if len(h.counts) == 0 || h.counts[len(h.counts)-1] != want {
 			t.Fatalf("push want %d: %v", want, h.counts)

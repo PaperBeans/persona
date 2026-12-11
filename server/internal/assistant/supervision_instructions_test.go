@@ -26,8 +26,8 @@ func TestGoldenSupervisionInstructions(t *testing.T) {
 }
 
 func TestSupervisionPolicyUsesTaskKernelWithSavedOptOut(t *testing.T) {
-	const kernelRule = "Close independently verified, merged engineering PRs (including Web/UI) directly with `task_review(verdict=\"accepted\")`. " +
-		"Use `user_check: true` only for deliverables the owner must directly consume or confirm (for example, research or analysis reports, design evaluations, and explicit owner-requested review) or for active-work close confirmation."
+	const kernelRule = "Use bare `task_review(verdict=\"accepted\")` after absorbing `audience: autonomous` research or review findings, or independently verifying merged engineering PRs (including Web/UI). " +
+		"Use `needs_user` for owner decisions. Use `user_check: true` only for results the owner must read or confirm (`audience: human` reports, design evaluations, requested personal review) or active-work close confirmation."
 	role := supervisionrole.RoleMain()
 	legacyProfile := Settings{TasksKernel: labsPreference{state: labsOff}}
 	if got := legacyProfile.supervisionPolicyFor(role); !strings.Contains(got, kernelRule) || supervisionPolicy(role) != got {

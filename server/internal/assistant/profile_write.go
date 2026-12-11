@@ -326,7 +326,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, err)
 		return
 	}
-	var autoFreshPatch autoFreshSegmentPatch
+	var autoFreshPatch assistantwire.AutoFreshSegmentPatch
 	if in.AutoFreshSegmentPatch != nil {
 		if !s.explicitSettingsTarget(w, r) {
 			return

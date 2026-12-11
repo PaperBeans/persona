@@ -94,11 +94,18 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
       "core/composer.attachment-redo", "core/composer.attachment-remove-pasted-text"),
   ],
   "conversation.composer-actions": [
-    items("core/composer.actions", "core/composer.open-attachments", "core/composer.permission-mode",
-      managed("core/composer.model", "settings-v2.cat_models", { category: "models" }, "source_manager"),
-      managed("module/voice/dictation", "settings-assistantsettings.dictation_engine",
-        { category: "integrations", integrationSub: "builtin_module:voice", anchor: "voice-dictation" }, "source_manager"),
-      "core/composer.context-meter", "core/composer.expand", "core/composer.recall-history"),
+    {
+      ...items("core/composer.actions", "core/composer.open-attachments", "core/composer.permission-mode",
+        managed("core/composer.model", "settings-v2.cat_models", { category: "models" }, "source_manager"),
+        managed("module/voice/dictation", "settings-assistantsettings.dictation_engine",
+          { category: "integrations", integrationSub: "builtin_module:voice", anchor: "voice-dictation" }, "source_manager"),
+        "core/composer.context-meter", "core/composer.expand", "core/composer.recall-history"),
+      migratedHosts: [
+        "web/src/views/chat/Composer.tsx",
+        "web/src/views/chat/ComposerPanel.tsx",
+        "web/src/views/chat/ContextMeter.tsx",
+      ],
+    },
     protectedSurface("core/composer.input-and-delivery"),
   ],
   "conversation.header-actions": [
@@ -148,9 +155,15 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
     protectedSurface("core/conversation.interactive-cards"),
   ],
   "conversation.message-footer": [
-    items("core/message.footer", "core/message.copy", "core/message.quote", "core/message.edit",
-      "core/message.translate", "core/message.select-text", "core/message.fork", "core/message.scroll-to-top",
-      "core/message.turn-usage"),
+    {
+      ...items("core/message.footer", "core/message.copy", "core/message.quote", "core/message.edit",
+        "core/message.translate", "core/message.select-text", "core/message.fork", "core/message.scroll-to-top",
+        "core/message.turn-usage"),
+      migratedHosts: [
+        "web/src/views/chat/MessageActions.tsx",
+        "web/src/views/chat/ReplyBar.tsx",
+      ],
+    },
   ],
   "conversation.message-overflow": [
     items("core/message.more", "core/message.forward", "core/message.use-as-context", "core/message.share-image",
@@ -160,11 +173,16 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
       "core/message.delete", "core/message.edit-comment", "core/message.remove-comment", "core/message.jump-to-comment"),
   ],
   "conversation.message-selection": [
-    items("core/message.selection-toolbar", "core/message.selection-copy", "core/message.selection-comment",
-      "core/message.selection-share", "core/message.selection-translate", "core/message.selection-copy-translation",
-      "core/message.selection-lookup", "core/message.selection-forward", "core/message.selection-export-image",
-      "core/message.selection-jump-to-source", "core/message.selection-ask-on-side", "core/message.selection-add-image",
-      "core/message.selection-delete-comment"),
+    {
+      ...items("core/message.selection-toolbar", "core/message.selection-copy", "core/message.selection-comment",
+        "core/message.selection-share", "core/message.selection-translate", "core/message.selection-copy-translation",
+        "core/message.selection-lookup", "core/message.selection-forward", "core/message.selection-export-image",
+        "core/message.selection-jump-to-source", "core/message.selection-ask-on-side", "core/message.selection-add-image",
+        "core/message.selection-delete-comment"),
+      migratedHosts: [
+        "web/src/views/chat/CommentBar.tsx",
+      ],
+    },
   ],
   "conversation.overlay-and-side-chat": [
     surface("core/conversation.overlay"),

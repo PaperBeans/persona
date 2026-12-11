@@ -88,4 +88,23 @@
     <string name="phonetools_health_rationale_store">Persona 只读不写，也不在手机上另存这些数据。读到的汇总经你自己的 hub 进入那次对话的上下文。</string>
     <string name="phonetools_health_rationale_off">随时可以关掉</string>
     <string name="phonetools_health_rationale_off_detail">在 Persona › 设置 › 连接器 › 这台手机 关掉「健康」，Persona 就看不到这个工具；也可以在 Health Connect 里撤销 Persona 的权限。</string>
+    <!-- Remote screen control (phone_control) accessibility service. -->
+    <string name="phonetools_control_a11y_label">Persona 远程屏幕操控</string>
+    <string name="phonetools_control_a11y_description">仅在 Persona 里打开「远程屏幕操控」后，允许你的 Persona 服务器上的扩展读取屏幕内容，并在这台手机上点按或输入。</string>
+    <!-- Remote screen control (phone_control) settings. -->
+    <string name="phonetools_control_section_title">远程控制</string>
+    <string name="phonetools_control_title">远程屏幕操控</string>
+    <string name="phonetools_control_subtitle">默认关闭。打开后，你的 Persona 服务器上的扩展可以在执行任务时查看这台手机的屏幕，并替你点按或输入。</string>
+    <string name="phonetools_control_status_off">已关闭</string>
+    <string name="phonetools_control_status_needs_permission">需要开启无障碍</string>
+    <string name="phonetools_control_status_ready">已就绪</string>
+    <string name="phonetools_control_perm_a11y_title">无障碍服务</string>
+    <string name="phonetools_control_perm_a11y_detail">在系统无障碍设置中打开「Persona 远程屏幕操控」。它只在执行任务时读取屏幕并点按或输入。</string>
+    <string name="phonetools_control_open_settings">打开设置</string>
+    <string name="phonetools_control_bg_notice">允许 Persona 在后台不受限制地运行，切换到其他应用时任务才能继续。</string>
+    <string name="phonetools_control_bg_action">电池设置</string>
+    <string name="phonetools_control_gate_payment_title">遇到付款和转账时停下</string>
+    <string name="phonetools_control_gate_payment_detail">点按付款或转账确认之前，任务会停下来，等你在这台手机上处理。无法从远程绕过。</string>
+    <string name="phonetools_control_safety_footnote">指纹或人脸验证、拼图或滑块验证始终等你在这台手机上完成。</string>
+    <string name="phonetools_data_section">数据访问</string>
 </resources>

@@ -63,8 +63,17 @@ export class HubRepository {
     return this.call(PUBLIC_UI_PLACEMENTS_PATH);
   }
   async patchPublicUIPlacements(patch: UIPlacementPatch): Promise<Record<string, Object>> {
+    return this.patchUIPlacements(PUBLIC_UI_PLACEMENTS_PATH, patch);
+  }
+  privateUIPlacements(manager: string): Promise<Record<string, Object>> {
+    return this.call('/api/v1/managers/' + segment(manager) + '/navigation/placements');
+  }
+  async patchPrivateUIPlacements(manager: string, patch: UIPlacementPatch): Promise<Record<string, Object>> {
+    return this.patchUIPlacements('/api/v1/managers/' + segment(manager) + '/navigation/placements', patch);
+  }
+  private async patchUIPlacements(path: string, patch: UIPlacementPatch): Promise<Record<string, Object>> {
     // The layout revision is the write precondition. An uncertain reply is resolved by reading the layout.
-    return Wire.parse(await this.transport.request(PUBLIC_UI_PLACEMENTS_PATH, 'PATCH', JSON.stringify(patch)));
+    return Wire.parse(await this.transport.request(path, 'PATCH', JSON.stringify(patch)));
   }
 
   private propagateCallFailure(error: Object): Error {

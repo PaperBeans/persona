@@ -54,3 +54,20 @@ component ErrorBanner(text) {
         Text(text).font(.callout).grow()
     }.padding(h: 14, v: 10).background(.orange, opacity: 0.12).cornerRadius(8).padding(h: 16, v: 8)
 }
+
+component SavedPromptStrip(choices, draft) {
+    let visible = startsWith(draft, "/")
+        ? filter(choices, p => startsWith(lower("/" + p.name), lower(draft)))
+        : filter(choices, p => p.pinned)
+    if count(visible) > 0 {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                for prompt in slice(visible, 0, 100) key prompt.id {
+                    Button(prompt.name) { emit("fillSavedPrompt", prompt) }
+                        .background(.surface).color(.text)
+                        .accessibilityLabel(prompt.name).id("saved-prompt-\(prompt.id)")
+                }
+            }.padding(h: 12, v: 6)
+        }.id("saved-prompt-strip")
+    }
+}

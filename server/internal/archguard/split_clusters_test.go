@@ -218,9 +218,15 @@ var movedClusters = []struct {
 	{"assistant", "assistant/pageroutine", []string{"pages_routine"}, nil},
 	// The Core Task's record tools (#7891; step 1 of the move plan on #19908): task_gates, task_links, task_decisions
 	// and task_external_run. records_wire.go (the Host and the forwarders that task_tools.go, which #19908's lane owns,
-	// calls) is the root's side and matches no prefix; the rest of the Core Task's reads, writes, links and stages
-	// (task_reads.go, task_writes.go, task_links.go, task_stages.go, task_stage_kind.go) stays in the root.
+	// calls) is the root's side and matches no prefix; the Core Task's reads and stages (task_reads.go, task_stages.go,
+	// task_stage_kind.go) stay in the root.
 	{"assistant", "assistant/task/records", []string{"task_tool_records"}, nil},
+	// The Core Task's write routes (#7891; step 1 of the move plan on #19908): the task's write routes behind the
+	// kernel's setting and an extension's scope, the quiet write, the owner's check, a missing task's 404 and the link
+	// routes' errors. taskroutes_wire.go (the Host, the forwarders that service.go, bus.go and #19908's to-do and task
+	// files call, and the root's own part of the writes and links) matches no prefix; the root's integration tests keep
+	// their files' names.
+	{"assistant", "assistant/task/routes", []string{"task_writes", "task_links"}, nil},
 	// Tell Health (#7891, #14714): the receipt route, the training chat's pointer and the single worker that delivers
 	// the sentences in order. healthtell_wire.go (the Host, the failure push with its card source and the routes'
 	// forwarder service.go calls) matches no prefix, and health_layer.go and health_deep.go (the Health module's

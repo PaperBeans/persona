@@ -270,7 +270,7 @@ test('Topics goes through the real repository PATCH to the announced public owne
   greet({ features: ['ui_placements_v1'], ui_placements_owner: owner });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(model.publicPlacementEditorStatus, 'ready');
-  await model.editConversationTopics('compact', 'hidden');
+  await model.editConversationHeader('compact', id, 'hidden');
   assert.deepEqual(requests, [
     { path, method: 'GET', body: '' },
     { path, method: 'PATCH', body: JSON.stringify({ owner, revision: layout.revision, operations: [
@@ -281,9 +281,101 @@ test('Topics goes through the real repository PATCH to the announced public owne
   ]);
   assert.deepEqual(model.publicPlacementRead.layout, receipt.layout);
   greet();
-  await model.editConversationTopics('regular', 'hidden');
+  await model.editConversationHeader('regular', id, 'hidden');
   assert.equal(model.publicPlacementEditorStatus, 'legacy');
   assert.equal(requests.length, 2);
+});
+
+test('private placement requests follow the active assistant generation and keep the public owner separate', async () => {
+  const { HubRepository } = await import('../entry/src/main/ets/models/HubRepository.ets');
+  const { model } = fixture();
+  const hub = 'example-hub', publicPath = '/api/v1/navigation/placements';
+  const privatePath = id => '/api/v1/managers/' + id + '/navigation/placements';
+  const publicOwner = { kind: 'hub_public', hub_scope: hub, manager_id: 'carrier' };
+  const privateOwner = id => ({ kind: 'assistant_private', hub_scope: hub, manager_id: id });
+  const id = 'saved-prompt/fill_draft/shared-id';
+  const region = 'core/composer.saved-prompts';
+  const privateRecommendation = { digest: 'prompts-now', baseline: [{ scope: 'global', region_id: region, entries: [
+    { id, visibility: 'more', binding: { hosts: ['harmony'] } },
+  ] }] };
+  const state = (owner, revision) => ({
+    layout: { owner, revision, baseline: [], overrides: [] },
+    recommendation: owner.kind === 'assistant_private' ? privateRecommendation : { digest: 'public', baseline: [] },
+  });
+  model.profile.hubId = hub;
+  model.profiles = [model.profile];
+  model.foreground = false;
+  model.hydrateSessionListAfterHello = async () => {};
+  model.flushNotification = async () => {};
+  model.drainAutoSendOfflineQueue = async () => {};
+  const requests = [];
+  const oldRead = deferred(), oldWrite = deferred(), writeStarted = deferred();
+  const install = (answerPrivate, answerWrite = () => Promise.reject(new Error('unexpected patch'))) => {
+    model.managers = ['personal', 'work'].map(id => ResourceRow.from({ id, online: true, ui_placements_v1: true }, 'manager'));
+    model.repository = new HubRepository({ managerId: model.profile.manager }, model.local, () => {}, 'personal', {
+      hello() {}, close() {},
+      async request(path, method, body) {
+        requests.push({ path, method, body: body && JSON.parse(body) });
+        if (path === publicPath) return JSON.stringify(state(publicOwner, 'public-revision'));
+        return JSON.stringify(await (method === 'GET' ? answerPrivate() : answerWrite()));
+      },
+    });
+  };
+  const greet = (supported = true) => model.event(JSON.stringify({ type: 'hello', hub_id: hub, ...supported && {
+    ui_placements_owner: publicOwner, features: ['ui_placements_v1'],
+  } }));
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const open = async (manager, revision) => {
+    const selecting = model.selectManager(manager);
+    assert.equal(model.privatePlacementRead, undefined, 'selection clears the snapshot synchronously');
+    await selecting;
+    install(async () => state(privateOwner(manager), revision), () => {
+      writeStarted.resolve();
+      return oldWrite.promise;
+    });
+    greet();
+    await tick();
+    assert.equal(model.activePrivatePlacements().layout.revision, revision);
+  };
+
+  install(() => oldRead.promise);
+  greet();
+  await open('work', 'work-first');
+  await open('personal', 'personal-new');
+  oldRead.resolve(state(privateOwner('personal'), 'personal-old'));
+  await tick();
+  assert.equal(model.activePrivatePlacements().layout.revision, 'personal-new');
+  const write = model.editSavedPromptPlacement('compact', id, 'pinned');
+  await Promise.race([writeStarted.promise, write]);
+  const target = { scope: 'harmony:compact', region_id: region, id };
+  assert.deepEqual(requests.at(-1), { path: privatePath('personal'), method: 'PATCH', body: {
+    owner: privateOwner('personal'), revision: 'personal-new', operations: [
+      { op: 'adopt_recommendation', revision: 'personal-new', recommendation_digest: 'prompts-now',
+        confirmed: [{ target, leaf: 'binding' }] },
+      { op: 'set_visibility', target, visibility: 'pinned' },
+    ],
+  } });
+  await open('work', 'work-new');
+  await open('personal', 'personal-current');
+  oldWrite.resolve({ layout: state(privateOwner('personal'), 'old-patch-receipt').layout });
+  await write;
+  assert.equal(model.activePrivatePlacements().layout.revision, 'personal-current');
+  assert.equal(model.publicPlacementRead.layout.revision, 'public-revision');
+
+  const before = requests.length;
+  model.event(JSON.stringify({ type: 'ui_placements_changed', owner: privateOwner('work') }));
+  model.event(JSON.stringify({ type: 'assistant_saved_prompts', manager: 'work' }));
+  await tick();
+  assert.equal(requests.length, before);
+  model.event(JSON.stringify({ type: 'assistant_saved_prompts', manager: 'personal' }));
+  await tick();
+  assert.deepEqual(requests.slice(before).map(item => item.path), [privatePath('personal')]);
+
+  greet(false);
+  await model.editSavedPromptPlacement('compact', id, 'hidden');
+  assert.equal(model.privatePlacementEditorStatus, 'legacy');
+  assert.equal(model.activePrivatePlacements(), undefined);
+  assert.equal(requests.length, before + 1);
 });
 
 test('an accepted hub hello selects picture limits by the destination session agent', () => {

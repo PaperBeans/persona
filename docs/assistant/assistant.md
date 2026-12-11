@@ -2132,9 +2132,13 @@ explicit user-facing actions still follow the usual visibility rules.
   `background=true`; the receipt, tool call and reply stay in Background activity. `user_check`, `needs_user`, an
   unmarked legacy review, or missing/ambiguous source metadata stays visible. The attention-cache version changes
   with this classification so an older visible verdict is recomputed.
-  For an owner-requested read-only result delivered during supervision in its original conversation, the hub
-  promotes the turn and commits an informational notice with the acceptance. The notice stays visible outside
-  folded work and calls for no owner action. A later silent finish is refused for the promoted turn.
+  For read-only research (#29297), `task_plan` names the intended reader with `audience`, shown in supervision events
+  and `todo_get`. The supervising conversation accepts `autonomous` work after using its findings. Read-only `human`
+  work and owner-requested read-only work with no audience require an owner check or visible delivery in the
+  original conversation. For owner-requested reports, an existing owner check takes precedence over audience.
+  Group Inbox tasks require owner action. When the supervisor delivers the result with acceptance in the original
+  conversation's supervision turn, the hub promotes that turn and commits an informational notice. The notice stays
+  visible outside folded work and calls for no owner action. A later silent finish is refused for the promoted turn.
   Existing daily-briefing totals keep their meaning; a separate exact silently-handled daily total is out of scope
   because round metrics do not record visibility.
 - **Not folded** (the visibility rule supervision rounds use, `supervisionVisible` / `fold.supervision_user` from
@@ -3715,17 +3719,16 @@ classifier and queue behavior.
 
 #### Automatic idle fresh-segment rotation
 
-Administrators can opt into automatic idle `fresh_segment` rotation for long-lived main and active direction lead
-conversations via `assistant.auto_fresh_segment` in `manager.json`
-(`server/internal/assistant/autofresh/auto_fresh_segment.go`, `docs/operations/config.md`). It defaults to off
-(`enabled: false`), preserving existing behavior when omitted or disabled. Unlike `assistant.idle_auto_rotate`
-(which archives the main chat into a new logical conversation ID), this
-maintenance reuses `conversations_switch` and `logical_switch` to activate a clean empty physical segment while keeping
-the exact original logical `(machine_id, session_id)`, supervision ownership, deep links, and unified logical history.
-Every candidate must pass strict fail-closed fences (enabled segments switch, non-standby manager, continuous idle time
-past `idle_minutes`, no active or starting turn, no running compaction, no terminal pane, no queued/undelivered/pending
-durable input, no pending interaction cards, no active switch or batch, healthy launcher, and active-segment compaction
-count `>= min_compactions` or item volume `>= max_items`). Operators can scope eligible targets by role (`include_main`,
+Owners can opt into automatic new sections for long-running main and active direction lead chats in Web settings.
+Operators can supply values in `assistant.auto_fresh_segment` in `manager.json` (`docs/operations/config.md`). The feature
+defaults to off. It uses `conversations_switch` and `logical_switch` to open a new physical segment in the same logical
+conversation, which keeps supervision ownership, deep links, and history.
+
+A conversation must be idle and have no active or starting turn, compaction, terminal pane, queued or pending input,
+interaction card, or switch. The manager must be active, segment switching enabled, and the launcher usable. At least one
+threshold must be reached. The manager checks recent compactions, the active segment's history position (default 1,000),
+and reported tokens when configured (default 0). After a task ends, the shorter idle window applies to the compaction and
+token checks. History positions can exceed the 500-item probe page. Operators can scope eligible targets by role (`include_main`,
 `include_leaders`), restrict to an explicit allowlist (`session_ids`), or always exclude specific conversations
 (`exclude_session_ids`, taking highest precedence). Completed rotations enforce `cooldown_minutes`; refused or failed
 attempts leave the original segment active without blocking subsequent messages and back off exponentially from

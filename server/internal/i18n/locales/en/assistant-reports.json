@@ -1,4 +1,5 @@
 {
+  "condition_cleared": "Condition cleared; owner review is still required.",
   "acceptance_recheck_stale": "Read the latest supervisor review request and include its delivery_review_key before accepting.",
   "manual_terminal_resume": "Open the Agent’s terminal and use Resume there. The decision is still open.",
   "title": "Task progress: {n}",

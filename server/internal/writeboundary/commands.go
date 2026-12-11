@@ -327,26 +327,46 @@ func gitSubcommandReadOnly(sub string, args []string) bool {
 }
 
 func refList(args, extras []string) bool {
-	list := len(args) == 0
-	for _, arg := range args {
+	list := false
+	hasPositional := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		switch arg {
 		case "-l", "--list":
 			list = true
 		case "--":
-			return list
-		default:
-			flag, _, inline := strings.Cut(arg, "=")
-			if slices.Contains(extras, arg) {
-				list = true
-			} else if strings.HasPrefix(arg, "-") && !(inline && slices.Contains([]string{"--format", "--sort", "--color"}, flag)) {
-				return false
-			} else if !list {
-				// A positional name without --list creates a ref.
+			if i+1 < len(args) {
+				hasPositional = true
+			}
+			return !hasPositional || list
+		case "--color", "--no-color":
+		case "--format", "--sort":
+			if i+1 >= len(args) {
 				return false
 			}
+			i++
+		default:
+			if slices.Contains(extras, arg) {
+				list = true
+				continue
+			}
+			flag, _, inline := strings.Cut(arg, "=")
+			switch flag {
+			case "--merged", "--no-merged", "--contains", "--no-contains", "--points-at":
+				list = true
+				continue
+			case "--format", "--sort", "--color":
+				if inline {
+					continue
+				}
+			}
+			if strings.HasPrefix(arg, "-") {
+				return false
+			}
+			hasPositional = true
 		}
 	}
-	return list
+	return !hasPositional || list
 }
 
 func readOnlyGH(words []shellWord) bool {

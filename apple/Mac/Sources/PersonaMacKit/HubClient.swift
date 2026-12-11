@@ -121,7 +121,11 @@ public final class HubClient {
 
     /// The answer's JSON, or an empty object for a 204.
     public func call(_ method: HubMethod, _ path: String, body: Data? = nil) async throws -> Data {
-        let (data, http) = try await transport.send(try request(method, path, body: body))
+        try await call(try request(method, path, body: body))
+    }
+
+    private func call(_ request: URLRequest) async throws -> Data {
+        let (data, http) = try await transport.send(request)
         switch http.statusCode {
         case 200..<300:
             return data.isEmpty ? Data("{}".utf8) : data
@@ -135,13 +139,21 @@ public final class HubClient {
 
     public func get(_ path: String) async throws -> Data { try await call(.get, path) }
 
-    public func placements(_ patch: UIPlacementPatch? = nil) async throws -> Data {
+    public func placements(_ patch: UIPlacementPatch? = nil, privateManager: UIPlacementManagerID? = nil) async throws -> Data {
         do {
             let body = try patch.map { try JSON.encoder.encode($0) }
-            return try await call(patch == nil ? .get : .patch, UIPlacementHello.path, body: body)
+            let path = try privateManager.map(UIPlacementHello.privatePath) ?? UIPlacementHello.path
+            return try await call(patch == nil ? .get : .patch, path, body: body)
         } catch let HubError.http(status, code, _) {
             throw UIPlacementReader.HTTPFailure(status: status, code: code)
         }
+    }
+
+    public func savedPrompts(for manager: UIPlacementManagerID) async throws -> [SavedPrompt] {
+        var request = try request(.get, SavedPromptPlacement.libraryPath)
+        request.setValue(manager.rawValue, forHTTPHeaderField: "X-Persona-Manager")
+        let data = try await call(request)
+        return try JSON.decoder.decode(SavedPromptPlacement.Library.self, from: data).prompts
     }
 
     public func post(_ path: String, json: [String: Any]) async throws -> Data {

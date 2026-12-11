@@ -1,4 +1,5 @@
 import Foundation
+import PersonaModuleAPI
 import Testing
 @testable import Persona
 import PersonaWire
@@ -74,6 +75,26 @@ import PersonaWire
         #expect(hiddenIDs == expected)
         #expect(hidden.layout.more.contains { $0.id == .resume })
         #expect(hidden != normal)
+    }
+
+    @Test func conversationPlacementsHideOnlyTheRegisteredMenuActions() throws {
+        let s = try session()
+        let region = ConversationHeaderPlacement.region
+        let placements: [ConversationHeaderPlacement] = [.files, .share, .rename, .terminal]
+        let baseline = UIPlacementBucket(scope: UIPlacementScope("global"), regionId: region.id, entries: placements.map {
+            UIPlacementEntry(id: $0.id, binding: .init(hosts: ["ios"]), visibility: .more)
+        })
+        let hidden = UIPlacementBucket(scope: UIPlacementScope("ios:compact"), regionId: region.id, entries: placements.map {
+            UIPlacementEntry(id: $0.id, visibility: .hidden)
+        })
+        let projection = UIPlacementProjection(layout: .init(baseline: [baseline], overrides: [hidden]),
+                                               recommendation: .init(baseline: [baseline]), scope: .iPhone, region: region)
+        let original = AgentActionFacts(session: s, terminalResume: .available, canShare: true)
+        let edited = AgentActionFacts(session: s, terminalResume: .available, terminalPlacement: .hidden,
+                                      headerProjection: projection, canShare: true)
+        let removed: Set<AgentActionItem.ID> = [.files, .share, .rename, .terminal]
+        #expect(removed.isSubset(of: Set(original.items.map(\.id))))
+        #expect(edited.items.map(\.id) == original.items.map(\.id).filter { !removed.contains($0) })
     }
 
     @Test func placementsHelloAndInvalidationKeepThePublicOwnerIndependentOfTheShownAssistant() throws {

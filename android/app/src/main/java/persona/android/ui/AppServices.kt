@@ -165,13 +165,27 @@ class AppServices @Inject constructor(
                 // pinned client and active route's token, like metrics.
                 val moduleServices = persona.android.Modules.carried.services(moduleHubFor(data.scope.path, hub, ::current))
                 val phoneTransport = data.credentials.deviceId?.let { HubPhoneToolsTransport(socket) }
+                // Generic device relay channels (device_relay_call / device_relay_cancel) share the same socket hook; a
+                // channel's owner (remote screen control in PhoneToolsRuntime) collects its calls from this transport.
+                val deviceRelayTransport = data.credentials.deviceId?.let { HubDeviceRelayTransport(socket) }
+                // A remote screen control task keeps the connection's foreground service while it runs; a service it
+                // started is stopped again afterwards unless Persona is on screen.
+                var controlStartedHubService = false
                 val phone = phoneTransport?.let {
                     PhoneToolsRuntime(app, data.scope, requireNotNull(data.credentials.deviceId), socket, it, data.coroutineScope,
-                        simulator = android.os.Build.FINGERPRINT.contains("generic"), automation = automation)
+                        simulator = android.os.Build.FINGERPRINT.contains("generic"), automation = automation,
+                        relayTransport = deviceRelayTransport,
+                        onControlKeepAliveChanged = { active ->
+                            if (active) {
+                                if (!HubService.runningState.value) controlStartedHubService = HubService.start(app)
+                            } else if (controlStartedHubService) {
+                                controlStartedHubService = false
+                                if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                                    HubService.stop(app)
+                                }
+                            }
+                        })
                 }
-                // Generic device relay channels (device_relay_call / device_relay_cancel) share the same socket hook; a
-                // channel's owner (for example remote screen control) collects its calls from this transport.
-                val deviceRelayTransport = data.credentials.deviceId?.let { HubDeviceRelayTransport(socket) }
                 socket.phoneMessageHandler = if (phoneTransport != null || deviceRelayTransport != null) {
                     { raw -> phoneTransport?.accept(raw) == true || deviceRelayTransport?.accept(raw) == true }
                 } else {

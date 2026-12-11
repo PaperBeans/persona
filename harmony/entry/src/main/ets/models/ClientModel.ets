@@ -121,14 +121,16 @@ import {
 import type { TraySyncDecision, TraySyncSnapshot } from './AssistantTrays';
 import type { ConversationTray } from './ConversationTrayWire';
 import { HubRepository, segment } from './HubRepository';
-import { conversationTopicsPatch } from '../core/ConversationPlacements';
-import type { ConversationTopicsEdit } from '../core/ConversationPlacements';
-import type { UIPlacementFormFactor } from '../core/UIPlacementProjection';
+import { conversationHeaderPatch } from '../core/ConversationPlacements';
+import type { ConversationHeaderAction } from '../core/ConversationPlacements';
+import { savedPromptPlacementPatch } from '../core/SavedPromptPlacements';
+import { savedPromptsConcernsManager } from '../core/SavedPrompts';
+import type { UIPlacementChoice, UIPlacementFormFactor } from '../core/UIPlacementProjection';
 import { UIPlacementReads } from '../core/UIPlacementReads';
 import type { UIPlacementEditorStatus } from '../core/UIPlacementReads';
-import { UI_PLACEMENTS_FEATURE } from '../core/UIPlacementsLegacyCompat';
-import type { PublicUIPlacementRead } from '../core/UIPlacementsLegacyCompat';
-import type { UIPlacementPatch } from './UIPlacementsWire';
+import { publicPlacementAccess, UI_PLACEMENTS_FEATURE } from '../core/UIPlacementsLegacyCompat';
+import type { UIPlacementAccess, UIPlacementRead } from '../core/UIPlacementsLegacyCompat';
+import type { UIPlacementOwnerRef, UIPlacementPatch } from './UIPlacementsWire';
 import { groupUserImages, transcriptItemImageVersion, transcriptItemSourceMachine } from '../core/MessageImageGallery';
 import { parseAssistantActionSource } from '../core/CardReplyPlace';
 import type { CardReplyParsed } from '../core/CardReplyPlace';
@@ -509,6 +511,7 @@ export class ClientModel {
     const root = this.directoryParent || this;
     if (root.profile.id === id) {
       root.stopReconnect(); root.reconnectAttempt = 0; root.generation++; root.selectionGeneration++; root.connected = false;
+      root.privatePlacementReads.disconnect();
       root.closePendingRoute();
       root.transcript?.clearLive(); root.transcript?.pauseAutoRetry(); root.clearPendingDecisions();
       root.ssh.stop(); root.repository?.close(); root.repository = undefined;
@@ -540,12 +543,19 @@ export class ClientModel {
   private pendingContinuationDraft: PendingContinuationDraft | undefined = undefined;
   private pendingComposeDraft: PendingContinuationDraft | undefined = undefined;
   @Trace rememberedHubModules: string[] | null = null;
-  @Trace publicPlacementRead: PublicUIPlacementRead | undefined = undefined;
+  @Trace publicPlacementRead: UIPlacementRead | undefined = undefined;
   @Trace publicPlacementEditorStatus: UIPlacementEditorStatus = 'offline';
-  private readonly placementReads = new UIPlacementReads((value: PublicUIPlacementRead | undefined) => {
+  private readonly placementReads = new UIPlacementReads((value: UIPlacementRead | undefined) => {
     this.publicPlacementRead = value;
   }, (status: UIPlacementEditorStatus) => {
     this.publicPlacementEditorStatus = status;
+  });
+  @Trace privatePlacementRead: UIPlacementRead | undefined = undefined;
+  @Trace privatePlacementEditorStatus: UIPlacementEditorStatus = 'offline';
+  private readonly privatePlacementReads = new UIPlacementReads((value: UIPlacementRead | undefined) => {
+    this.privatePlacementRead = value;
+  }, (status: UIPlacementEditorStatus) => {
+    this.privatePlacementEditorStatus = status;
   });
   @Trace useHerdrTabName: boolean = false;
   @Trace agentsDisplaySupported: boolean = false;
@@ -2407,6 +2417,7 @@ export class ClientModel {
     const saved = this.persistDraft(); const flushed = this.flushBackgroundCallbacks();
     const generation = ++this.generation; this.selectionGeneration++; const selection = this.selected;
     this.placementReads.disconnect();
+    this.privatePlacementReads.disconnect();
     if (profile.id !== this.profile.id || profile.hubId !== this.profile.hubId) this.publicPlacementRead = undefined;
     this.closePendingRoute();
     this.closeTranscript(); this.releaseTerminal(); this.repository?.close(); this.repository = undefined;
@@ -2638,6 +2649,7 @@ export class ClientModel {
         else {
           this.connected = false;
           this.placementReads.disconnect();
+          this.privatePlacementReads.disconnect();
           this.helloGeneration = -1; this.hubCompat = 'ok';
           this.stopCenterRecheck();
           // Keep backing off across short-lived sockets.
@@ -2770,6 +2782,7 @@ export class ClientModel {
       if (!this.owns(generation, scope)) return;
       this.managers = ResourceRow.reconcile(this.managers, managers);
       this.rosterDefaultId = rosterDefault;
+      this.updatePrivatePlacementAvailability();
       this.applyCountsRosterReconcile(this.activeHubKey());
     } catch (_) {
       // Older hubs without /api/v1/managers keep existing roster state.
@@ -2801,7 +2814,10 @@ export class ClientModel {
     this.forgettingProfiles.add(id); AssistantViewModel.forgetProfile(id); conversationTopicsStore.forgetHub(id); this.retireViews(id);
     this.retirePairing(id);
     const profileHubId = profile.hubId;
-    if (this.profile.id === id || this.profile.hubId !== profileHubId) this.placementReads.forgetHub(profileHubId);
+    if (this.profile.id === id || this.profile.hubId !== profileHubId) {
+      this.placementReads.forgetHub(profileHubId);
+      this.privatePlacementReads.forgetHub(profileHubId);
+    }
     const sharedHubElsewhere = !!profileHubId && profileHubId !== id &&
       this.profiles.some((item: HubProfile) => item.id !== id && item.hubId === profileHubId);
     let nextCounts = reduceCountsViews(this.countsViews, { event: 'signedOut', hub: id });
@@ -3021,8 +3037,10 @@ export class ClientModel {
             const value = current() ? await repo.patchPublicUIPlacements(patch) : undefined;
             return current() ? value : undefined;
           });
+          this.connectPrivatePlacements(data, repo, current);
         } else {
           this.placementReads.disconnect();
+          this.privatePlacementReads.disconnect();
           this.publicPlacementRead = undefined;
         }
         this.reconcileWrites().then(async (): Promise<void> => {
@@ -3038,7 +3056,15 @@ export class ClientModel {
         if (!(hydrating && !rev) && !this.repository?.hasSessionRevision(rev)) this.queueRefresh(true);
       } else if (type === 'notify') { if (!this.detached) nativeNotifications.receive(this, data); }
       else if (type === 'fleet') { if (!this.detached) nativeLiveView.receiveFleetEvent(this, data).catch(() => {}); }
-      else if (type === 'ui_placements_changed') { void this.placementReads.invalidate(data); }
+      else if (type === 'ui_placements_changed') {
+        void this.placementReads.invalidate(data);
+        void this.privatePlacementReads.invalidate(data);
+      } else if (type === 'assistant_saved_prompts') {
+        const owner = this.privatePlacementOwner();
+        if (savedPromptsConcernsManager(Wire.text(data, 'manager'), owner.manager_id)) {
+          void this.privatePlacementReads.invalidate({ owner });
+        }
+      }
       else if (type === 'navigation') {
         if (this.navPendingUpload || this.navigationSaving) return;
         if (Wire.has(data, 'pages') || Wire.has(data, 'start') || Wire.has(data, 'overview') || Wire.has(data, 'hidden') || Wire.has(data, 'hidden_pages')) {
@@ -3222,6 +3248,7 @@ export class ClientModel {
       if (managersReadOk && repo.transport === transport) {
         const carrier = this.managers.find((row: ResourceRow) => row.id === this.placementReads.carrier);
         if (carrier) void this.placementReads.setCarrierAvailable(carrier.id, Wire.bool(carrier.data(), UI_PLACEMENTS_FEATURE));
+        this.updatePrivatePlacementAvailability();
       }
       if (!this.detached && this.syncedGeneration !== generation) {
         this.syncedGeneration = generation;
@@ -3345,16 +3372,70 @@ export class ClientModel {
     return k.length ? this.local.put(this.agentsDisplayKey(profileId), JSON.stringify(Wire.payload(k, v))).catch(() => {}) : Promise.resolve();
   }
   dismissAgentIntroducedUnreadHint(): void { this.agentIntroducedUnreadHintDismissed = true; this.local.put('agents-introduced-unread-hint-dismissed', '1').catch(() => {}); }
-  async editConversationTopics(formFactor: UIPlacementFormFactor, edit: ConversationTopicsEdit): Promise<void> {
+  async editConversationHeader(formFactor: UIPlacementFormFactor, id: ConversationHeaderAction, edit: UIPlacementChoice): Promise<void> {
     const read = this.publicPlacementRead;
     if (!read || !this.connected || this.viewerRole !== 'full') return;
-    const patch = conversationTopicsPatch(read, formFactor, edit);
+    const patch = conversationHeaderPatch(read, formFactor, id, edit);
     if (patch) await this.placementReads.patch(patch);
   }
 
   async retryPublicPlacements(): Promise<void> {
     await this.placementReads.retry();
   }
+
+  private privatePlacementOwner(): UIPlacementOwnerRef {
+    return { kind: 'assistant_private', hub_scope: this.profile.hubId, manager_id: this.profile.manager };
+  }
+
+  private managerSupportsPrivatePlacements(manager: string): boolean {
+    const row = this.managers.find((item: ResourceRow) => item.id === manager);
+    return !!row && Wire.bool(row.data(), UI_PLACEMENTS_FEATURE);
+  }
+
+  private connectPrivatePlacements(hello: Record<string, Object>, repo: HubRepository, connectionCurrent: () => boolean): void {
+    // Directory views can have live connections to other assistants. Only the selected assistant owns shortcuts.
+    if (this.detached) return;
+    const owner = this.privatePlacementOwner();
+    const manager = owner.manager_id;
+    // The verified owner in hello proves that this Hub routes placements. The roster advertises each private route separately.
+    const access: UIPlacementAccess | undefined = manager && publicPlacementAccess(hello, owner.hub_scope) ?
+      { owner, available: this.managerSupportsPrivatePlacements(manager) } : undefined;
+    const current = (): boolean => connectionCurrent() && this.profile.manager === manager;
+    void this.privatePlacementReads.connectOwner(access, async (): Promise<Record<string, Object> | undefined> => {
+      const value = current() ? await repo.privateUIPlacements(manager) : undefined;
+      return current() ? value : undefined;
+    }, async (patch: UIPlacementPatch): Promise<Record<string, Object> | undefined> => {
+      const value = current() ? await repo.patchPrivateUIPlacements(manager, patch) : undefined;
+      return current() ? value : undefined;
+    });
+  }
+
+  private updatePrivatePlacementAvailability(): void {
+    const manager = this.privatePlacementReads.carrier;
+    if (manager) void this.privatePlacementReads.setCarrierAvailable(manager, this.managerSupportsPrivatePlacements(manager));
+  }
+
+  activePrivatePlacements(): UIPlacementRead | undefined {
+    const read = this.privatePlacementRead, owner = read?.layout.owner;
+    return this.connected && this.viewerRole === 'full' && owner?.kind === 'assistant_private' &&
+      owner.hub_scope === this.profile.hubId && owner.manager_id === this.profile.manager ? read : undefined;
+  }
+
+  async editSavedPromptPlacement(formFactor: UIPlacementFormFactor, id: string, choice: UIPlacementChoice): Promise<void> {
+    const read = this.activePrivatePlacements();
+    if (!read) return;
+    const patch = savedPromptPlacementPatch(read, formFactor, id, choice);
+    if (patch) await this.privatePlacementReads.patch(patch);
+  }
+
+  async retryPrivatePlacements(): Promise<void> {
+    await this.privatePlacementReads.retry();
+  }
+
+  composerPlacementTarget(): string {
+    return JSON.stringify([this.scope(), this.generation, this.selectionGeneration, this.target()]);
+  }
+
 
   async refreshNavigation(repo: HubRepository, generation: number, scope: string): Promise<void> {
     if (this.demo) return;
@@ -7407,6 +7488,7 @@ export class ClientModel {
   useDemo(): void {
     this.ssh.stop(); this.stopReconnect(); this.closePendingRoute(); this.cancelDraftTimer(); this.flushBackgroundCallbacks().catch(() => {}); this.closeTranscript(); this.releaseTerminal(); this.retireViews(); this.repository?.close(); this.generation++; this.selectionGeneration++;
     this.placementReads.disconnect();
+    this.privatePlacementReads.disconnect();
     this.publicPlacementRead = undefined;
     this.archives = new SessionArchive();
     this.conversationTrays.clear(); this.conversationTrayRevision++; this.optimisticArchivedSessions.clear();

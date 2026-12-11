@@ -11521,20 +11521,44 @@
       "value": "更改适用于 HarmonyOS 宽窗口。"
     },
     {
-      "name": "conversation_layout_topics_shown",
-      "value": "已在“更多”中显示"
+      "name": "conversation_layout_in_title",
+      "value": "显示在顶栏"
     },
     {
-      "name": "conversation_layout_topics_hidden",
-      "value": "已从“更多”中隐藏"
+      "name": "conversation_layout_in_more",
+      "value": "收起至更多"
     },
     {
-      "name": "conversation_layout_hide",
-      "value": "从“更多”中隐藏"
+      "name": "conversation_layout_hidden",
+      "value": "隐藏"
     },
     {
-      "name": "conversation_layout_show",
-      "value": "在“更多”中显示"
+      "name": "conversation_layout_prompt_shortcuts",
+      "value": "已保存提示词快捷入口"
+    },
+    {
+      "name": "conversation_layout_prompt_scope",
+      "value": "这些快捷入口仅适用于当前助手。"
+    },
+    {
+      "name": "conversation_layout_no_prompts",
+      "value": "还没有已保存的提示词。"
+    },
+    {
+      "name": "conversation_layout_above_draft",
+      "value": "显示在草稿上方"
+    },
+    {
+      "name": "conversation_layout_in_quick_commands",
+      "value": "显示在快速命令中"
+    },
+    {
+      "name": "conversation_layout_fill_prompt",
+      "value": "将 {name} 填入草稿"
+    },
+    {
+      "name": "conversation_layout_title_overflow",
+      "value": "顶栏空间不足时，其余操作会收起至更多。"
     },
     {
       "name": "conversation_layout_restore",

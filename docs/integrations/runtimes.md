@@ -942,7 +942,11 @@ unrecognized future summary status, or later native work leaves `unknown`. When 
 verified an idle native trajectory matching every exported step past a lagging `summary_behind` count, that cached
 verification resolves the row until the export or summary changes. Starting another prompt, an autonomous wake, or a
 native rewind clears the marker and verification cache, and a known or pending native-cut check suppresses recovery.
-Transcript-only status rules and the step-count coverage check above are unchanged.
+Transcript-only status rules and the step-count coverage check above are unchanged. If list polling observes an idle
+session continuously stuck at `unknown` / `summary_behind` for 20 seconds, it starts a nonblocking native-cut check
+(#29259). The existing native-read safety guards, in-flight deduplication, negative cache and failure backoff still
+apply; recent external writes can defer the check further. A confirmed rewind masks the abandoned export tail without
+truncating files. Observation stops when the state recovers, the session leaves the list, or the runtime stops.
 
 What subagents and background tasks send back reaches the CLI companion's chat (#14625). agy 1.5.15 writes each
 as a `SYSTEM_MESSAGE` step whose body is `[Message] … sender=<id> … content=<text>`; the companion maps it to a

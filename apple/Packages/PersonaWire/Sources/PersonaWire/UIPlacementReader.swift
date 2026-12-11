@@ -7,6 +7,15 @@ public struct UIPlacementHello: Decodable, Sendable {
     public static let invalidationType = "ui_placements_changed"
     public static let path = "/api/v1/navigation/placements"
 
+    public static func privatePath(_ manager: UIPlacementManagerID) throws -> String {
+        let id = manager.rawValue
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        guard !id.isEmpty, id != ".", id != "..", let segment = id.addingPercentEncoding(withAllowedCharacters: unreserved) else {
+            throw CocoaError(.coderInvalidValue)
+        }
+        return "/api/v1/managers/\(segment)/navigation/placements"
+    }
+
     public let owner: UIPlacementOwnerRef?
     public let advertisesPlacements: Bool
     public var canRead: Bool { owner != nil && advertisesPlacements }
@@ -31,7 +40,7 @@ public struct UIPlacementHello: Decodable, Sendable {
 }
 
 /// Per-pairing placement state for one native region. The last good projection stays usable for the same
-/// public owner while it is offline. Editing requires both a current snapshot and a writer for that pairing.
+/// owner while it is offline. Editing requires both a current snapshot and a writer for that pairing.
 @MainActor @Observable
 public final class UIPlacementReader {
     public typealias Read = @MainActor () async throws -> Data
@@ -88,9 +97,10 @@ public final class UIPlacementReader {
     @ObservationIgnored private var write: Write?
     @ObservationIgnored private var canRead = false
     @ObservationIgnored private var refresh: Task<Void, Never>?
+    @ObservationIgnored private var save: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var pendingRevision: UIPlacementRevision?
-    @ObservationIgnored private var reconnectedWhileSaving = false
+    @ObservationIgnored private var readAfterSave = false
     private let scope: AppleUIPlacementScope
     private let region: UIPlacementRegion
 
@@ -100,23 +110,33 @@ public final class UIPlacementReader {
     }
 
     @discardableResult
-    public func hello(_ hello: UIPlacementHello, write: Write? = nil, read: @escaping Read) -> Task<Void, Never>? {
+    public func hello(_ hello: UIPlacementHello, privateManager: UIPlacementManagerID? = nil,
+                      write: Write? = nil, read: @escaping Read) -> Task<Void, Never>? {
+        let target = hello.owner.map { publicOwner in
+            privateManager.map {
+                UIPlacementOwnerRef(kind: .assistantPrivate, hubScope: publicOwner.hubScope, managerId: $0)
+            } ?? publicOwner
+        }
+        // A full-access hello identifies the Hub even if its public owner is offline. The private route
+        // negotiates support with the addressed assistant independently.
+        let supported = privateManager == nil ? hello.canRead : target != nil
         refresh?.cancel()
-        let sameOwner = owner == hello.owner
-        if !sameOwner { install(nil) }
-        owner = hello.owner
+        let sameOwner = owner == target
+        if !sameOwner { reset() }
+        owner = target
         self.read = owner == nil ? nil : read
         self.write = owner == nil ? nil : write
-        canRead = hello.canRead
-        if sameOwner, status == .saving, hello.canRead {
-            reconnectedWhileSaving = true
+        canRead = supported
+        if sameOwner, status == .saving, canRead {
+            readAfterSave = true
             return nil
         }
+        save?.cancel()
         generation += 1
         pendingRevision = nil
-        reconnectedWhileSaving = false
+        readAfterSave = false
         feedback = nil
-        if hello.canRead { return reread() }
+        if canRead { return reread() }
         status = owner != nil ? .unavailable : hello.advertisesPlacements ? .readOnly : .legacyHub
         return nil
     }
@@ -136,22 +156,25 @@ public final class UIPlacementReader {
 
     public func reset() {
         refresh?.cancel()
+        save?.cancel()
+        refresh = nil
+        save = nil
         generation += 1
         owner = nil
         read = nil
         write = nil
         canRead = false
         pendingRevision = nil
-        reconnectedWhileSaving = false
+        readAfterSave = false
         feedback = nil
         install(nil)
         status = .loading
     }
 
-    public func editor(for id: UIPlacementID) -> Editor {
-        let entry = entries[id]
-        return Editor(status: status == .ready && (entry == nil || write == nil) ? .readOnly : status,
-                      visibility: projection?.entries.first { $0.id == id }?.visibility,
+    public func editor(for id: UIPlacementID? = nil) -> Editor {
+        let entry = id.flatMap { entries[$0] }
+        return Editor(status: status == .ready && (write == nil || (id != nil && entry == nil)) ? .readOnly : status,
+                      visibility: id.flatMap { projection?.visibility(of: $0) },
                       hasOverride: entry?.hasOverride == true,
                       canRetry: status == .unavailable && canRead,
                       feedback: feedback)
@@ -161,6 +184,12 @@ public final class UIPlacementReader {
         guard status == .unavailable, canRead else { return }
         feedback = nil
         reread()
+    }
+
+    /// A library change can change the recommendation without changing the layout revision.
+    public func recommendationChanged() {
+        guard canRead else { return }
+        if status == .saving { readAfterSave = true } else { reread() }
     }
 
     public func edit(_ edit: Edit, entry id: UIPlacementID) async {
@@ -189,42 +218,51 @@ public final class UIPlacementReader {
         let patch = UIPlacementPatch(owner: layout.owner, revision: layout.revision, operations: operations)
         feedback = nil
         status = .saving
+        let task = Task {
+            await commit(patch, recommendation: document.recommendation, generation: generation, read: read, write: write)
+            if generation == self.generation { save = nil }
+        }
+        save = task
+        await task.value
+    }
+
+    private func commit(_ patch: UIPlacementPatch, recommendation: UIPlacementRecommendation, generation: Int,
+                        read: Read, write: Write) async {
         do {
+            try Task.checkCancellation()
             let data = try await write(patch)
-            let answer = try await snapshot(data, for: layout.owner, using: document.recommendation)
-            guard generation == self.generation else { return }
+            let answer = try await snapshot(data, for: patch.owner, using: recommendation)
+            guard generation == self.generation, !Task.isCancelled else { return }
             install(answer)
             status = .ready
         } catch {
-            guard generation == self.generation else { return }
+            guard generation == self.generation, !Task.isCancelled else { return }
             if let failure = error as? HTTPFailure, failure.requiresReread {
                 // Write conflicts require a fresh GET, followed by another explicit choice from the user.
                 pendingRevision = nil
-                reconnectedWhileSaving = false
+                readAfterSave = false
                 do {
                     let data = try await read()
-                    let answer = try await snapshot(data, for: layout.owner)
-                    guard generation == self.generation else { return }
+                    let answer = try await snapshot(data, for: patch.owner)
+                    guard generation == self.generation, !Task.isCancelled else { return }
                     install(answer)
                     status = .ready
                     feedback = .conflict
                 } catch {
-                    guard generation == self.generation else { return }
-                    status = .unavailable
+                    guard generation == self.generation, !Task.isCancelled else { return }
+                    status = Self.readFailure(error)
                 }
-            } else if let failure = error as? HTTPFailure, failure.status == 503 {
-                status = .unavailable
-            } else if let failure = error as? HTTPFailure, failure.status == 403 {
-                status = .readOnly
+            } else if let failure = error as? HTTPFailure, [403, 404, 405, 503].contains(failure.status) {
+                status = Self.readFailure(failure)
             } else {
                 status = .ready
                 feedback = .saveFailed
             }
         }
         let revision = pendingRevision
-        let needsRead = reconnectedWhileSaving || (revision != nil && revision != self.document?.layout.revision)
+        let needsRead = readAfterSave || (revision != nil && revision != self.document?.layout.revision)
         pendingRevision = nil
-        reconnectedWhileSaving = false
+        readAfterSave = false
         if needsRead { reread() }
     }
 
@@ -244,11 +282,19 @@ public final class UIPlacementReader {
                 self.status = .ready
             } catch {
                 guard !Task.isCancelled else { return }
-                self?.status = .unavailable
+                self?.status = Self.readFailure(error)
             }
         }
         refresh = task
         return task
+    }
+
+    private static func readFailure(_ error: Error) -> Status {
+        switch (error as? HTTPFailure)?.status {
+        case 403: .readOnly
+        case 404, 405: .legacyHub
+        default: .unavailable
+        }
     }
 
     private func install(_ answer: Snapshot?) {

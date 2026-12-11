@@ -9,12 +9,14 @@ import { base64File } from "../../lib/attachments";
 import { MAX_COMMENT_CHARS } from "../../lib/comments";
 import type { CommentImage } from "../../lib/drafts";
 import { useComposition } from "../../lib/ime";
+import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { enterSends, hasFinePointer, NO_HOVER, PHONE, useMedia } from "../../lib/viewport";
 import { Button, copyText, cx, EASE, IconButton } from "../../ui/atoms";
 import { copySelection } from "../../lib/selection-snapshot";
 import { AttachmentTray } from "../../ui/AttachmentTray";
 import { Icon } from "../../ui/icons";
 import { NumberDot } from "./CommentNumber";
+import { resolveSelectionToolbarPlacements, type SelectionToolbarEntryID } from "./selection-toolbar-placements";
 import { t } from "../../i18n";
 
 export interface CommentBarAnchor {
@@ -317,14 +319,34 @@ export function CommentBar({
   const viewportWidth = useSyncExternalStore(subscribeResize, getViewportWidth, () => 1024);
   const viewportHeight = useSyncExternalStore(subscribeResize, getViewportHeight, () => 800);
   const narrow = isPhone || isTouch || viewportWidth <= 639;
+  const publicPlacements = usePublicUIPlacements();
+  const selectionPlacements = resolveSelectionToolbarPlacements(
+    publicPlacements,
+    isPhone || viewportWidth <= 639 ? "compact" : "regular",
+  );
   const mobileDocked = narrow;
   const paneDocked = !narrow && !anchor;
   const docked = mobileDocked || paneDocked;
   const compactSelection = mobileDocked && showSelectionActions && !onJumpToSource;
   const sideQuestionLabel = showSelectionActions && onSideQuestion ? t("side-question.action") : undefined;
   const visibleShortcut = focused || docked ? undefined : shortcutHint;
+  const visibleToolbarIds: SelectionToolbarEntryID[] = selectionPlacements.visible.filter((id) => {
+    switch (id) {
+      case "core/message.selection-copy":
+        return Boolean(showSelectionActions && selectionText);
+      case "core/message.selection-share":
+        return Boolean(showSelectionActions && selectionText && onShareImage);
+      case "core/message.selection-translate":
+        return Boolean(showSelectionActions && selectionText && onTranslateSelection);
+      case "core/message.selection-ask-on-side":
+        return Boolean(showSelectionActions && selectionText && sideQuestionLabel);
+      case "core/message.selection-add-image":
+        return Boolean(onAddImages);
+    }
+  });
+  const hasVisibleQuickActions = visibleToolbarIds.some((id) => id !== "core/message.selection-add-image");
   // Reserve room for the selection actions without changing the width when the user starts typing.
-  const floatingWidth = selectionText ? SELECTION_BAR_MAX_W : BAR_MAX_W;
+  const floatingWidth = selectionText && (!selectionPlacements.live || hasVisibleQuickActions) ? SELECTION_BAR_MAX_W : BAR_MAX_W;
   const clampBox = effectiveBounds(viewportWidth, viewportHeight, bounds);
   const floatingMaxW = clampBox ? Math.round(Math.max(160, clampBox.right - clampBox.left - EDGE * 2)) : undefined;
   const floatingMaxH = Math.max(0, (clampBox ? clampBox.bottom - clampBox.top : viewportHeight) - EDGE * 2);
@@ -572,51 +594,77 @@ export function CommentBar({
             </kbd>
           )}
         </div>
-        {showSelectionActions && selectionText && (
-          <div className={cx("flex shrink-0 items-center", !compactSelection && "gap-1")} onPointerDown={keepSelection} onMouseDown={keepSelection}>
-            <IconButton icon="copy" label={t("chat-comments.copy_selection")} className={selectionButtonClass} onClick={() => void copySelection(selectionText, selectionRange)} />
-            {onShareImage && (
-              <IconButton
-                icon="share"
-                label={t("chat-comments.share_image")}
-                className={selectionButtonClass}
-                onClick={onShareImage}
-              />
-            )}
-            {onTranslateSelection && (
-              <IconButton
-                icon="translate"
-                label={t("chat-comments.translate_selection")}
-                pressed={Boolean(preview)}
-                buttonRef={translateButton}
-                className={selectionButtonClass}
-                onClick={() => preview ? closeTranslation() : void startTranslation()}
-              />
-            )}
-            {sideQuestionLabel && (
-              <IconButton
-                icon="sideSessions"
-                label={sideQuestionLabel}
-                title={window.personaDesktop ? `${sideQuestionLabel} (${navigator.platform.includes("Mac") ? "⌘E" : "Ctrl+E"})` : undefined}
-                className={selectionButtonClass}
-                onClick={onSideQuestion}
-              />
-            )}
+        {visibleToolbarIds.length > 0 && (
+          <div
+            data-selection-toolbar-actions
+            className={cx("flex shrink-0 items-center", !compactSelection && "gap-1")}
+            onPointerDown={keepSelection}
+            onMouseDown={keepSelection}
+          >
+            {visibleToolbarIds.map((id) => {
+              switch (id) {
+                case "core/message.selection-copy":
+                  return (
+                    <span key={id} data-ui-placement={id} className="inline-flex">
+                      <IconButton icon="copy" label={t("chat-comments.copy_selection")} className={selectionButtonClass} onClick={() => void copySelection(selectionText!, selectionRange)} />
+                    </span>
+                  );
+                case "core/message.selection-share":
+                  return (
+                    <span key={id} data-ui-placement={id} className="inline-flex">
+                      <IconButton
+                        icon="share"
+                        label={t("chat-comments.share_image")}
+                        className={selectionButtonClass}
+                        onClick={onShareImage}
+                      />
+                    </span>
+                  );
+                case "core/message.selection-translate":
+                  return (
+                    <span key={id} data-ui-placement={id} className="inline-flex">
+                      <IconButton
+                        icon="translate"
+                        label={t("chat-comments.translate_selection")}
+                        pressed={Boolean(preview)}
+                        buttonRef={translateButton}
+                        className={selectionButtonClass}
+                        onClick={() => preview ? closeTranslation() : void startTranslation()}
+                      />
+                    </span>
+                  );
+                case "core/message.selection-ask-on-side":
+                  return (
+                    <span key={id} data-ui-placement={id} className="inline-flex">
+                      <IconButton
+                        icon="sideSessions"
+                        label={sideQuestionLabel!}
+                        title={window.personaDesktop ? `${sideQuestionLabel} (${navigator.platform.includes("Mac") ? "⌘E" : "Ctrl+E"})` : undefined}
+                        className={selectionButtonClass}
+                        onClick={onSideQuestion}
+                      />
+                    </span>
+                  );
+                case "core/message.selection-add-image":
+                  return (
+                    <span key={id} data-ui-placement={id} className={cx("inline-flex", compactSelection && "max-xs:hidden")}>
+                      <IconButton
+                        icon="image"
+                        label={t("chat-comments.add_images")}
+                        className={cx(selectionText && selectionButtonClass)}
+                        onClick={() => fileInput.current?.click()}
+                      />
+                    </span>
+                  );
+              }
+            })}
           </div>
         )}
         {onAddImages && (
-          <>
-            <IconButton
-              icon="image"
-              label={t("chat-comments.add_images")}
-              className={cx(selectionText && selectionButtonClass, compactSelection && "max-xs:hidden")}
-              onClick={() => fileInput.current?.click()}
-            />
-            <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(e) => {
-              void addImages(Array.from(e.currentTarget.files ?? []));
-              e.currentTarget.value = "";
-            }} />
-          </>
+          <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(e) => {
+            void addImages(Array.from(e.currentTarget.files ?? []));
+            e.currentTarget.value = "";
+          }} />
         )}
         {onDelete && (
           <button

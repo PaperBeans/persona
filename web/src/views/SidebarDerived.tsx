@@ -22,13 +22,14 @@ import { conversationGroups, groupConversations, groupOf, groupsSupported, moveG
 import { isBackgroundSupervisor } from "../lib/background-supervisor";
 import { useRecentCount } from "../lib/sidebar-recent";
 import { useTagGroupFolds } from "../lib/use-tag-group-folds";
-import { directionHint, directionLabel, useDirectionNames, useLeaderCounts } from "../lib/direction-names";
-import { sidebarConversations, SidebarMainChatTasks } from "./SidebarDirections";
+import { sidebarLeaders } from "./sidebar-persona-order";
+import { directionExternal, directionHint, directionLabel, useDirectionNames, useLeaderCounts } from "../lib/direction-names";
+import { resolveSidebarDirections, sidebarConversations, SidebarDirectionsSection, SidebarMainChatTasks, type SidebarDirectionEntry } from "./SidebarDirections";
 import { conversationPage } from "../lib/conversation-page";
 import { href, navigate, onLinkClick, routePath, showsSession, type Route } from "../lib/router";
 import { useScrollMemory } from "../lib/scroll-memory";
 import { useAgentSessions, useFullAgentSessions } from "../lib/sessions";
-import { getSession, useHubUnreachable, useStore } from "../lib/store";
+import { getSession, getState, useHubUnreachable, useStore } from "../lib/store";
 import { conversationTitle, newestFirst } from "./assistant/conversations";
 import { holdArrangeDown, preloadHoldArrange } from "./assistant/hold-arrange-trigger";
 import { sameManager, useShownManager } from "../lib/manager-choice";
@@ -154,21 +155,18 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
   const workBrowserReady = useStore((s) => s.features.includes("sessions_dimensions"));
   const shellEntry = useShellEntry();
   const background = assistant?.background_supervisor;
+  const leaders = useMemo(() => sidebarLeaders(assistant), [assistant]);
+  const isLeader = (id: string) => leaders.includes(id);
   const mainline = useMemo(() => allConversations.filter((c) => !autoOrigin(c, background) && !isContinuation(c)), [allConversations, background]);
   const { continuations, tasks } = useMemo(() => {
     const live = new Map(liveChats.filter((c) => c.assistant && sameManager(c.manager, manager)).map((c) => [c.session_id, c]));
     const current = (c: Session) => ({ ...c, ...live.get(c.session_id) });
-    const others = allConversations.filter((c) => c.session_id !== assistant?.main);
+    const others = allConversations.filter((c) => c.session_id !== assistant?.main && !leaders.includes(c.session_id));
     return {
       continuations: newestFirst(others.filter((c) => isContinuation(c) && autoOrigin(c, background) !== "task").map(current)),
       tasks: newestFirst(others.filter((c) => autoOrigin(c, background) === "task").map(current)),
     };
-  }, [allConversations, liveChats, manager, assistant?.main, background]);
-  const leaders = useMemo(
-    () => (assistant?.leaders ?? []).filter((id) => id !== assistant?.main && !isBackgroundSupervisor(assistant, id)),
-    [assistant],
-  );
-  const isLeader = (id: string) => leaders.includes(id);
+  }, [allConversations, liveChats, manager, assistant?.main, background, leaders]);
   const conversationById = useMemo(
     () => new Map(allConversations.map((c) => [c.session_id, c])),
     [allConversations],
@@ -176,10 +174,17 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
   const conversationOf = (id: string) => conversationById.get(id);
   const directionNames = useDirectionNames(leaders.map((id) => `${id}\u0000${conversationOf(id)?.title ?? ""}`).join("\u0001"));
   const baseCounts = useLeaderCounts();
-  const pinnedChats = leaders.flatMap((id) => {
-    const chat = conversationOf(id);
-    return chat && mainline.includes(chat) ? [chat] : [];
-  });
+  const directions = useMemo(
+    () => resolveSidebarDirections({
+      leaders,
+      main: assistant?.main,
+      backgroundSupervisor: background,
+      conversations: allConversations,
+      externalOf: directionExternal,
+    }),
+    // directionNames and baseCounts re-run when direction tree / leaders metadata refreshes directionExternal.
+    [leaders, assistant?.main, background, allConversations, directionNames, baseCounts],
+  );
   const [allChats, setAllChats] = useState<HTMLElement | null>(null);
   const [derivedPopover, setDerivedPopover] = useState<{ target: DerivedPopoverTarget; anchor: HTMLElement } | null>(null);
   const closeAllChats = useCallback(() => setAllChats(null), []);
@@ -312,7 +317,8 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
           storeValue(SIDEBAR_PRIMARY_TAB_KEY, "chats");
           setSavedPrimaryTab("chats");
         }
-        if (continuations.some((c) => c.session_id === sid)) setChatSubTab("continuations");
+        if (directions.some((d) => d.id === sid || d.conversation?.session_id === sid)) setChatSubTab("mine");
+        else if (continuations.some((c) => c.session_id === sid)) setChatSubTab("continuations");
         else if (tasks.some((c) => c.session_id === sid)) setChatSubTab("tasks");
         else setChatSubTab("mine");
         return;
@@ -350,7 +356,9 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
   const onConvMenu = useCallback<RowMenuFn>((s, anchor, at) => setConvMenu((m) => (!at && m?.anchor === anchor ? null : { s, anchor, at })), []);
   const onMainMenu = useCallback<RowMenuFn>((s, anchor, at) => setConvMenu((m) => (!at && m?.anchor === anchor ? null : { s, anchor, at, main: true })), []);
   if (convMenu?.main && convMenu.s.session_id !== assistant?.main) setConvMenu(null);
-  const mainlineShown = [...pinnedChats, ...pinnedTagGroups.flatMap((g) => g.items), ...recent];
+  const hasDirections = directions.length > 0;
+  const hasSubgroups = hasDirections || hasPinnedTags;
+  const hasMineRows = hasDirections || hasPinnedTags || recent.length > 0;
   const [recentFolded, toggleRecent] = useFolded("recent-chats", false, { holds: recent.some((c) => revealKey === `j:${c.session_id}`), locateGen: locate.locateGen });
   const unreadRecent = recent.filter(unreadShown).length;
   const effectiveChatSubTab: ChatSubTab = chatSubTab === "continuations" && continuations.length === 0
@@ -372,7 +380,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
     hover(null);
   }, [hover]);
 
-  const chatRow = (c: Session, showState = false) => {
+  const chatRow = (c: Session, showState = false, opts?: { label?: string; leading?: React.ReactNode; noNativeDrag?: boolean }) => {
     const count = counts.get(c.session_id);
     const derived = derivedByConv.get(c.session_id);
     const hint = directionHint(count, t)
@@ -380,12 +388,40 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
         : derived?.working ? t("sidebar.derived_running", { count: derived.working })
         : undefined);
     const pinned = isLeader(c.session_id);
-    const title = conversationTitle(c);
+    const title = opts?.label ?? conversationTitle(c);
     const hasDerivedPopover = !narrow;
     return <SessionRow key={c.session_id} s={c} k={`j:${c.session_id}`} reg={reg} hover={hover} active={activeKey === `j:${c.session_id}`} to={chatRoute(c)} go={go}
-      label={pinned ? directionLabel(directionNames, c.session_id, title) : title} arrangeId={c.session_id} hint={hint} hintFull keepTrailing={pinned || Boolean(hint)}
-      showState={showState} workingMark={Boolean((pinned && count?.running) || (derived && derived.working > 0))} onMenu={onConvMenu} menuLabel={t("conversation-menu.actions")}
+      label={pinned && !opts?.label ? directionLabel(directionNames, c.session_id, title) : title} arrangeId={opts?.leading || pinned ? undefined : c.session_id} hint={hint} hintFull keepTrailing={pinned || Boolean(hint)}
+      showState={showState} workingMark={Boolean((pinned && count?.running) || (derived && derived.working > 0))} leading={opts?.leading} onMenu={onConvMenu} menuLabel={t("conversation-menu.actions")} noNativeDrag={opts?.noNativeDrag}
       onRowClick={hasDerivedPopover ? onChatRowClick : undefined} hasPopover={hasDerivedPopover} popoverOpen={derivedPopover?.target.kind === "conversation" && derivedPopover.target.conversation.session_id === c.session_id} />;
+  };
+
+  const canReorderDirections = directions.length > 1;
+  const onReorderDirections = useCallback((visibleOrder: string[]) => {
+    void import("../lib/leader-order-save").then((m) => {
+      const merged = m.mergeHiddenLeaders(visibleOrder, getState().assistant?.leaders);
+      return m.saveLeaderOrder(merged);
+    }).catch(() => {});
+  }, []);
+  const directionName = (d: SidebarDirectionEntry) =>
+    directionLabel(directionNames, d.id, d.conversation ? conversationTitle(d.conversation) : t("lib-format.untitled_session"));
+  const directionRow = (d: SidebarDirectionEntry) => (leading: React.ReactNode) => {
+    if (d.conversation) {
+      return chatRow(d.conversation, false, { label: directionName(d), leading, noNativeDrag: canReorderDirections });
+    }
+    const { machine_id: mid, session_id: sid } = d.external ?? {};
+    const key = mid && sid ? `s:${mid}/${sid}` : `j:${d.id}`;
+    const label = directionName(d);
+    const s: Session = {
+      machine_id: mid ?? assistant?.machine_id ?? "",
+      session_id: sid ?? d.id,
+      title: label,
+      cwd: "",
+      status: "idle",
+      state: "idle",
+      assistant: !mid || !sid,
+    };
+    return <SessionRow key={d.id} s={s} k={key} reg={reg} hover={hover} active={activeKey === key} to={mid && sid ? { name: "session", mid, sid } : null} go={go} label={label} hint={directionHint(counts.get(d.id), t) || undefined} hintFull showState={false} workingMark={counts.get(d.id)?.running ?? false} keepTrailing leading={leading} noNativeDrag={canReorderDirections} />;
   };
 
   const mainChat = {
@@ -524,12 +560,21 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
 
                 {effectiveChatSubTab === "mine" && (
                   <>
-                    {mainlineShown.length > 0 ? (
+                    {hasMineRows ? (
                       <InGroupFill.Provider value>
-                        <div className={GROUP_FILL} onPointerDown={arrangeDown} onPointerEnter={preloadHoldArrange}>
-                          {pinnedChats.map((c) => chatRow(c))}
-                          {hasPinnedTags ? (
-                            <>
+                        <div className={GROUP_FILL}>
+                          <SidebarDirectionsSection
+                            directions={directions}
+                            nameOf={directionName}
+                            renderRow={directionRow}
+                            reg={reg}
+                            hover={hover}
+                            go={go}
+                            onNavigate={onNavigate}
+                            onReorder={onReorderDirections}
+                          />
+                          <div onPointerDown={arrangeDown} onPointerEnter={preloadHoldArrange}>
+                            {hasPinnedTags && (
                               <Suspense fallback={null}>
                                 <SidebarTagGroups
                                   groups={pinnedTagGroups}
@@ -543,7 +588,9 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
                                   onUngroup={(tag) => void groupWrites().then((m) => m.ungroup(tag))}
                                 />
                               </Suspense>
-                              {recent.length > 0 && (
+                            )}
+                            {hasSubgroups ? (
+                              recent.length > 0 && (
                                 <>
                                   <div data-arrange-group-head={canGroup ? "" : undefined} className="rounded-control">
                                     <SubHeading
@@ -560,9 +607,9 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
                                     </div>
                                   </Collapse>
                                 </>
-                              )}
-                            </>
-                          ) : recent.map((c) => chatRow(c))}
+                              )
+                            ) : recent.map((c) => chatRow(c))}
+                          </div>
                         </div>
                       </InGroupFill.Provider>
                     ) : (

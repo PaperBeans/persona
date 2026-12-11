@@ -43,8 +43,9 @@ import (
 // only those). Each carries its masked text, whether the transcript counts it as a typed turn, the marks the line
 // itself has about its sender (ownerMarks) and, for a line Persona's send route wrote, the client_msg_id the node's
 // echo ties it to, and the end of the Agent's latest reply before it (#29254: what a short answer such as "ok" answers;
-// the reader keeps it as it reads, so a reader that starts over from a saved position has none until the Agent writes
-// again). A line Claude Code wrote for a one-shot run of its command line (`claude -p`: the line's own
+// the reader keeps it as it reads, and one that starts over from a saved position, as after a restart, reads back the
+// reply before it once the transcript grows).
+// A line Claude Code wrote for a one-shot run of its command line (`claude -p`: the line's own
 // entrypoint is "sdk-cli", transcript.ClaudeOneShot) is a program's prompt and goes marked program (#29255), unless its
 // session is one where that entrypoint is the owner's: a runtime's row (Paseo runs the command line itself), the desktop
 // app's (New Agent starts with it, #15522), one Persona started or forked, or a transcript a runtime names as its own
@@ -160,8 +161,59 @@ type ownerTail struct {
 	seen    time.Time
 	// reply is the end of the Agent's latest reply read so far (its text items since the user line before them, at
 	// most ownerReplyKeep bytes, unmasked); replied: a user line came after it, so the Agent's next text starts another.
+	// resumed: the reader starts from a saved position and has not read back the reply before it yet (seedReply).
 	reply   []byte
 	replied bool
+	resumed bool
+}
+
+// ownerReplySeedBytes is how much of a transcript before a saved position a resumed reader reads back for the reply
+// before it: the reply ends where the reader stopped, so its text is in the last few KiB.
+const ownerReplySeedBytes = 64 << 10
+
+// noteItem notes what an item says of the reply: an Agent's text is part of it; a user line ends it.
+func (t *ownerTail) noteItem(it proto.Item) {
+	switch {
+	case it.Role == "assistant" && it.Kind == proto.KindText && strings.TrimSpace(it.Text) != "":
+		t.noteReply(strings.TrimSpace(it.Text))
+	case ownerUserText(it):
+		t.replied = true
+	}
+}
+
+// ownerUserText: a user line with words, not a tool's result.
+func ownerUserText(it proto.Item) bool {
+	return it.Role == "user" && it.Kind == proto.KindText && it.ToolUseID == "" && strings.TrimSpace(it.Text) != ""
+}
+
+// seedReply reads back the reply before a resumed reader's position (#29254): a node restarted between the Agent's
+// reply and the owner's answer to it (every upgrade restarts it) would otherwise send the answer with none. It reads
+// at most ownerReplySeedBytes before the position, from the first whole line in them.
+func (t *ownerTail) seedReply(fh *os.File) {
+	t.resumed = false
+	start := max(0, t.off-ownerReplySeedBytes)
+	buf := make([]byte, t.off-start)
+	n, err := fh.ReadAt(buf, start)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return
+	}
+	buf = buf[:n]
+	if start > 0 { // the window starts inside a line
+		i := bytes.IndexByte(buf, '\n')
+		if i < 0 {
+			return
+		}
+		buf = buf[i+1:]
+	}
+	var meta transcript.Meta
+	for line := range bytes.SplitSeq(buf, []byte{'\n'}) {
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		for _, it := range transcript.ParseLine(0, line, &meta) {
+			t.noteItem(it)
+		}
+	}
 }
 
 // ownerReplyKeep is how much of a reply a reader keeps before masking: room for what masking takes away.
@@ -385,15 +437,12 @@ func (r *ownerLineReport) read(round *ownerRound, now time.Time) []ownerHeld {
 			typed[ownerItemStem(p.ID)] = true
 		}
 		for _, it := range items {
-			if it.Role == "assistant" && it.Kind == proto.KindText && strings.TrimSpace(it.Text) != "" {
-				t.noteReply(strings.TrimSpace(it.Text))
-				continue
-			}
-			if it.Role != "user" || it.Kind != proto.KindText || it.ToolUseID != "" || strings.TrimSpace(it.Text) == "" {
+			if !ownerUserText(it) {
+				t.noteItem(it)
 				continue
 			}
 			reply := string(t.reply)
-			t.replied = true
+			t.noteItem(it)
 			if it.TS.IsZero() || !it.TS.After(after) {
 				continue
 			}
@@ -416,7 +465,7 @@ func (r *ownerLineReport) tail(path string, now time.Time) *ownerTail {
 	}
 	t := &ownerTail{path: path, seen: now}
 	if m, ok := r.committed[path]; ok {
-		t.off, t.lines, t.head = m.Off, m.Lines, m.Head
+		t.off, t.lines, t.head, t.resumed = m.Off, m.Lines, m.Head, m.Off > 0
 	} else {
 		if now.Sub(st.ModTime()) > ownerLinesBackfill {
 			return nil
@@ -683,7 +732,7 @@ func (t *ownerTail) readNew() (out []proto.Item, oneShot map[string]bool) {
 	}
 	size := st.Size()
 	if t.off > 0 && (size < t.off || t.head != 0 && firstLineHash(fh) != t.head) {
-		t.off, t.lines, t.head, t.partial, t.meta, t.cold = 0, 0, 0, nil, transcript.Meta{}, true
+		t.off, t.lines, t.head, t.partial, t.meta, t.cold, t.resumed = 0, 0, 0, nil, transcript.Meta{}, true, false
 	}
 	if t.cold && t.off == 0 && size > ownerLinesColdBytes {
 		lines, at, ok := countLinesBefore(fh, size-ownerLinesColdBytes)
@@ -694,6 +743,9 @@ func (t *ownerTail) readNew() (out []proto.Item, oneShot map[string]bool) {
 	}
 	if size == t.off {
 		return nil, nil
+	}
+	if t.resumed { // only once it grows: a transcript no one writes to again needs no reply
+		t.seedReply(fh)
 	}
 	end := min(size, t.off+ownerLinesReadMost)
 	buf := make([]byte, end-t.off)

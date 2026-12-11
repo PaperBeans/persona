@@ -51,6 +51,7 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
     var offersContinuation: Bool
     var terminalResume: TerminalResume
     var terminalPlacement: UIPlacementVisibility
+    var headerProjection: UIPlacementProjection?
     var autoRename: Bool
     var canShare: Bool
     var phone: Bool
@@ -65,7 +66,7 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
     @MainActor
     fileprivate init(session: Session, model: AppModel, currentPane: SessionPane = .chat, hosted: Bool = false,
                      showsSpace: Bool = true, showsLinkedTodo: Bool = true, sides: SideSessions? = nil,
-                     terminalPlacement: UIPlacementVisibility = .more) {
+                     headerProjection: UIPlacementProjection? = nil) {
         let moveChoices = DirectionFilings.shared.offers(session.key, in: model)
         self.init(session: session,
                   pinned: model.isPinned(session.key), muted: model.isMuted(session.key),
@@ -80,7 +81,8 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
                   hosted: hosted, showsSpace: showsSpace,
                   terminalResume: session.status == .offline || session.status == .unknown
                     ? session.terminalResume(on: model.machine(session.key.machineRef)) : .hidden,
-                  terminalPlacement: terminalPlacement,
+                  terminalPlacement: headerProjection?.visibility(of: ConversationHeaderPlacement.terminal.id) ?? .more,
+                  headerProjection: headerProjection,
                   autoRename: model.features(session.group).contains(APIClient.agentAutonameFeature),
                   canShare: !model.isDemo && !session.assistant,
                   phone: AgentMenuFacts.supportsTakeover, moveChoices: moveChoices,
@@ -93,7 +95,8 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
          paneBadges: [SessionPane: String] = [:], currentPane: SessionPane = .chat, review: Bool = false,
          preview: Bool = false, screen: Bool = false, todoHub: Bool = false, showsLinkedTodo: Bool = true, sideCount: Int = 0,
          hosted: Bool = false, showsSpace: Bool = true, terminalResume: TerminalResume = .hidden,
-         terminalPlacement: UIPlacementVisibility = .more, autoRename: Bool = false, canShare: Bool = false, phone: Bool = false,
+         terminalPlacement: UIPlacementVisibility = .more, headerProjection: UIPlacementProjection? = nil,
+         autoRename: Bool = false, canShare: Bool = false, phone: Bool = false,
          git: GitStatus? = nil, moveChoices: [DirectionFilings.Choice] = [],
          abilities: HostAbilities? = nil) {
         key = session.key
@@ -115,6 +118,7 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
         offersContinuation = session.isCodex && !session.canSend && session.capabilities?.takeover != nil
         self.terminalResume = terminalResume
         self.terminalPlacement = terminalPlacement
+        self.headerProjection = headerProjection
         self.autoRename = autoRename && !session.assistant
         self.canShare = canShare && !session.assistant
         self.phone = phone
@@ -128,7 +132,7 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
             && a.preview == b.preview && a.screen == b.screen && a.todoHub == b.todoHub && a.showsLinkedTodo == b.showsLinkedTodo && a.sideCount == b.sideCount
             && a.hosted == b.hosted && a.showsSpace == b.showsSpace && a.offersTakeover == b.offersTakeover
             && a.offersContinuation == b.offersContinuation && a.terminalResume == b.terminalResume && a.phone == b.phone && a.autoRename == b.autoRename
-            && a.canShare == b.canShare && a.terminalPlacement == b.terminalPlacement
+            && a.canShare == b.canShare && a.terminalPlacement == b.terminalPlacement && a.headerProjection == b.headerProjection
             && a.session.state == b.session.state && a.session.status == b.session.status
             && a.session.capabilities == b.session.capabilities
             && a.session.state == b.session.state && a.session.status == b.session.status
@@ -156,8 +160,11 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
             out.append(AgentActionItem(id: id, group: group))
         }
         if currentPane != .chat { add(.backToChat) }
-        if canShare { add(.share) }
-        for pane in panes where pane == .files || pane == .git { add(pane == .files ? .files : .git) }
+        if canShare, headerProjection?.visibility(of: ConversationHeaderPlacement.share.id) != .hidden { add(.share) }
+        for pane in panes where pane == .files || pane == .git {
+            if pane == .git { add(.git) }
+            else if headerProjection?.visibility(of: ConversationHeaderPlacement.files.id) != .hidden { add(.files) }
+        }
         if review { add(.review) }
         if preview { add(.preview) }
         if !hosted, subagentCount > 0 { add(.subagents) }
@@ -170,7 +177,7 @@ nonisolated struct AgentActionFacts: Equatable, Sendable {
             if offersTakeover { add(.takeover) }
             if offersContinuation { add(.continueInNewSession) }
         }
-        if session.canRename { add(.rename) }
+        if session.canRename, headerProjection?.visibility(of: ConversationHeaderPlacement.rename.id) != .hidden { add(.rename) }
         if autoRename { add(.autoRename) }
         add(.pin, .session)
         add(.mute, .session)
@@ -266,14 +273,14 @@ nonisolated struct AgentActionLayout: Equatable, Sendable {
     var more: [AgentActionItem]
     var last: AgentActionItem?
 
-    init(_ items: [AgentActionItem], pinsTerminal: Bool = false) {
+    init(_ items: [AgentActionItem], pinned: Set<AgentActionItem.ID> = []) {
         let last = items.first { $0.id == .close } ?? items.first { $0.id == .delete }
         var frequent = Self.topIDs
-        // The user-pinned shortcut uses the spare slot. A full menu keeps its existing actions and Terminal in More.
+        // User-pinned shortcuts use spare slots. The full menu keeps the rest reachable in More.
         let reserved = 1 + (last == nil ? 0 : 1) // More and the destructive action
         var room = Self.topLimit - reserved - items.filter { frequent.contains($0.id) }.count
-        if pinsTerminal, room > 0, items.contains(where: { $0.id == .terminal }) {
-            frequent.insert(.terminal)
+        for item in items where room > 0 && pinned.contains(item.id) && !frequent.contains(item.id) {
+            frequent.insert(item.id)
             room -= 1
         }
         if room > 0 { frequent.insert(.autoRename) }
@@ -287,7 +294,12 @@ nonisolated struct AgentActionLayout: Equatable, Sendable {
 }
 
 extension AgentActionFacts {
-    nonisolated var layout: AgentActionLayout { AgentActionLayout(items, pinsTerminal: terminalPlacement == .pinned) }
+    nonisolated var layout: AgentActionLayout {
+        var pinned: Set<AgentActionItem.ID> = []
+        if terminalPlacement == .pinned { pinned.insert(.terminal) }
+        if headerProjection?.visibility(of: ConversationHeaderPlacement.files.id) == .pinned { pinned.insert(.files) }
+        return AgentActionLayout(items, pinned: pinned)
+    }
 
     /// What More's items are and say: a change builds its nested menu again (`AgentActionMenu.more`).
     nonisolated var moreIdentity: [String] {
@@ -342,15 +354,13 @@ struct AgentActionMenuReader: View {
 
     var body: some View {
         #if os(iOS)
-        let terminalPlacement = usesHeaderPlacements
-            ? ConversationHeaderPlacement.terminal.visibility(in: model.link(session.group)?.uiPlacementProjection, on: HubLink.placementScope)
-            : .more
+        let projection = usesHeaderPlacements ? model.link(session.group)?.uiPlacementProjection : nil
         #else
-        let terminalPlacement: UIPlacementVisibility = .more
+        let projection: UIPlacementProjection? = nil
         #endif
         AgentActionMenu(facts: AgentActionFacts(session: session, model: model, currentPane: currentPane, hosted: hosted,
                                                 showsSpace: showsSpace, showsLinkedTodo: showsLinkedTodo, sides: sides,
-                                                terminalPlacement: terminalPlacement),
+                                                headerProjection: projection),
                         fromWorktreeSubmenu: fromWorktreeSubmenu, pinnedOrder: pinnedOrder, handlers: handlers)
             .equatable()
     }

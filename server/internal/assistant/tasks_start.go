@@ -642,22 +642,14 @@ func automaticStartFailureText(lang i18n.Lang, err error) string {
 
 // applyTaskDispatchDefaults fills in the task direction and audience from its supervisor and origin.
 func (s *Service) applyTaskDispatchDefaults(ctx context.Context, conversation, supervisor string, t *PlanTask, existing *Todo) {
-	effSup := supervisor
-	if effSup == "" {
-		effSup = cmp.Or(t.Supervisor, conversation)
-	}
+	effSup := cmp.Or(supervisor, t.Supervisor, conversation)
 	isLeaderSup := effSup != "" && s.isLeader(ctx, effSup)
 	if t.DirectionID == "" && (existing == nil || existing.DirectionID == "") && isLeaderSup {
 		t.DirectionID = effSup
 	}
-	if t.Audience == "" && (existing == nil || existing.Audience == "") {
-		partOf := t.PartOf
-		if partOf == "" && existing != nil {
-			partOf = existing.PartOf
-		}
-		if isLeaderSup || !t.UserRequested || partOf != "" || t.Parent != "" {
-			t.Audience = db.AudienceAutonomous
-		}
+	subtask := t.PartOf != "" || t.Parent != "" || existing != nil && existing.PartOf != ""
+	if t.Audience == "" && (existing == nil || existing.Audience == "") && (isLeaderSup || !t.UserRequested || subtask) {
+		t.Audience = db.AudienceAutonomous
 	}
 }
 
