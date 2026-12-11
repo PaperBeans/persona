@@ -273,8 +273,16 @@ func (c *Component) launcherViewsFrom(ctx context.Context, zshrc []ZshrcLauncher
 		}
 	}
 	sort.Strings(names)
+	cursorMode := ""
 	for _, n := range names {
-		out = append(out, *byName[n])
+		v := *byName[n]
+		if v.Agent == "cursor" {
+			if cursorMode == "" {
+				cursorMode = c.CursorDefaultPermissionMode(ctx)
+			}
+			v.DefaultPermissionMode = cursorMode
+		}
+		out = append(out, v)
 	}
 	return out
 }
@@ -834,6 +842,22 @@ func (s *Component) AskLauncherModels(ctx context.Context, machine, name string,
 		}
 	}
 	res.ModelPolicy = s.launcherModelPolicy(ctx, name, l, managed, res)
+	// Older nodes may omit effort_rule / effort_options on Cursor catalogs; backfill them here so clients do not need
+	// per-agent rules while rolling upgrades are in flight.
+	if res.Agent == "cursor" {
+		if res.EffortRule == "" {
+			res.EffortRule = proto.EffortRuleListed
+		}
+		for i, m := range res.Models {
+			if !m.Custom && len(m.EffortOptions) == 0 && len(m.Efforts) > 0 {
+				opts := make([]proto.ModelEffortOption, 0, len(m.Efforts))
+				for _, level := range m.Efforts {
+					opts = append(opts, proto.ModelEffortOption{ID: proto.EffortID(level), Model: m.EffortModels[level]})
+				}
+				res.Models[i].EffortOptions = opts
+			}
+		}
+	}
 	s.cacheLauncherModelRows(ctx, machine, name, res.Models, started)
 	s.cacheLauncherLocalDefault(ctx, machine, name, res.Agent, res.LocalDefault)
 	return res, nil
@@ -880,6 +904,7 @@ func (s *Component) cacheLauncherModelRows(ctx context.Context, machine, launche
 			continue
 		}
 		m.Efforts = slices.Clone(m.Efforts)
+		m.EffortOptions = slices.Clone(m.EffortOptions)
 		copied = append(copied, m)
 	}
 	if len(copied) == 0 {

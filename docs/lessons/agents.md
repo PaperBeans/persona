@@ -2728,3 +2728,34 @@ Once every conversation ran in a runner, the node's test fixtures had to change 
 - **`t.TempDir` registers its removal at its first call.** Cleanups run last-registered first, so in a test whose first
   `t.TempDir` came after the node fixture, the removal ran before the node's conversations stopped and found a CLI still
   writing. The fixture calls it once before it registers the stop.
+
+## Cursor CLI panes: hooks, approvals and what herdr sees
+
+Checked against cursor-agent 2026.12.04 and herdr 0.9.5 while linking Persona's Cursor panes to their conversations
+(`server/internal/node/cursor_pane.go`, `cursorask.go`, `cursorhooks.go`).
+
+- **A `beforeShellExecution` hook that answers `allow` does not skip Cursor's own allowlist.** Only `skipApproval`
+  skips it; `allow` just adds no requirement, `ask` forces the box and `deny` refuses. A hook can be the only gate only
+  in a Cursor started with `--force`. Persona's hooks therefore only report and always print `{}`.
+- **Cursor's user hooks run for the editor too, and Cursor also runs Claude Code's hooks** (`~/.claude/settings.json`,
+  a project's `.claude/settings*.json`). A hook must leave at once without a pane in its environment
+  (`HERDR_PANE_ID` does reach Cursor's hook processes), and must not take a Claude hook's input for its own.
+- **`transcript_path` is null until the first tool event.** sessionStart and beforeSubmitPrompt name the conversation
+  but not its file; the node finds `projects/<slug>/agent-transcripts/<uuid>/<uuid>.jsonl` by the id.
+- **A subagent's tool events carry its own conversation id.** Only sessionStart and beforeSubmitPrompt move a pane's
+  link; tool events of another conversation are ignored.
+- **herdr's `approval_prompt` rule reads `whole_recent`.** Words of an approval already answered can keep a Cursor
+  pane blocked. Cursor asks only within a turn, so a blocked screen while the hooks say no turn runs is read as idle.
+- **Cursor's approval box has letter keys and an arrow, no numbers** (`→ Run (once) (y)`, `(tab)`, `(shift+tab)`,
+  `(esc or n)`), so the generic dialog reader sees nothing and the manager's screen card says it cannot read it.
+  `screen.ReadCursorApproval` reads it; the node's permission card covers the screen card.
+- **`--mode plan` writes nothing in the workspace** and ends at its own numbered "Ready to build?" box, which one
+  key turns into writes, as Claude Code's plan mode does. `--mode ask` refuses writes outright. Both can be cycled with
+  shift+tab at the pane.
+- **A guess by working directory alone is ambiguous**: one folder holds many conversations
+  (`chats/<md5(cwd)>/<uuid>/meta.json`). The fallback link also needs a creation after Persona's start and the pane's
+  terminal title equal to the conversation's title, and links none when two fit.
+- **herdr reports a new Cursor about a second after its process starts, still `unknown`, before its input box is
+  drawn.** A first message typed then (agent.prompt) stays in the box unsent, with or without `--trust` / `--force`,
+  and the first-message check cannot tell that draft from one the user is writing, so it gives up as a timeout. The
+  start waits until herdr calls Cursor idle (about 4 s) before typing (`waitCursorReady`, `workagent_first.go`).

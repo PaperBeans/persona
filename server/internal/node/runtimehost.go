@@ -84,7 +84,9 @@ type RuntimeHost struct {
 	// opencode runs the opencode ACP companion when opencode is installed and autoCompanions is enabled (opencodebridge.go).
 	opencode opencodeBridge
 	// kiro runs the Kiro CLI companion when kiro-cli is installed and autoCompanions is enabled (kirobridge.go).
-	kiro           kiroBridge
+	kiro kiroBridge
+	// cursorACP runs the in-process Cursor ACP runtime bridge when autoCompanions is enabled (cursoracp_bridge.go).
+	cursorACP      cursorACPBridgeState
 	autoCompanions bool
 	bgWG           sync.WaitGroup
 }
@@ -601,6 +603,7 @@ func (rh *RuntimeHost) startAutoCompanions() {
 		rh.setOpencodeBridge(true)
 		rh.setKiroBridge(true)
 		rh.setAgyDesktopBridge(true)
+		rh.setCursorACPBridge(true)
 	}
 }
 
@@ -611,6 +614,7 @@ func (rh *RuntimeHost) stop() {
 
 // stopBridges stops every companion and engine bridge supervised by rh and waits for each loop to exit.
 func (rh *RuntimeHost) stopBridges() {
+	rh.stopCursorACPBridge("runtime host shutting down")
 	rh.setAgyDesktopBridge(false)
 	rh.setKiroBridge(false)
 	rh.setOpencodeBridge(false)
@@ -1285,6 +1289,17 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 			}
 			if json.Unmarshal(params, &p) == nil {
 				rh.reg.setHostPIDs(h, p.PIDs)
+			}
+		}
+		return
+	}
+	if event == "runtime.session_pids" {
+		if !h.isDaemon() {
+			var p struct {
+				PIDs map[string]int `json:"pids"`
+			}
+			if json.Unmarshal(params, &p) == nil {
+				rh.reg.setSessionPIDs(h, p.PIDs)
 			}
 		}
 		return

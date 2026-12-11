@@ -113,7 +113,7 @@ export function newAgentPanel({ launchers, listOf, choice, configured, runs, tie
     // the efforts a start on it takes: its models' own, all of them for a model whose levels nobody lists, except on a
     // launcher that lists its permission modes (Paseo's other providers, #8261), which takes only what its model lists
     const terminal = terminalOmp(agent, l);
-    const rule = terminal ? "none" : effortRule(agent, l);
+    const rule = terminal ? "none" : effortRule(agent, l, list);
     const effortsOf = (m: AgentModel | undefined): string[] => {
       if (rule === "none") return [];
       if (m && (m.orchestrator || isOrchestratorModelId(m.id))) return [];
@@ -250,7 +250,7 @@ export function newAgentPill(o: { launchers: Launcher[]; runs: string; list: Mod
   const isOrch = agent === "agy" && isOrchestratorModelId(effectivePickedId);
   const native = agent === "agy" && !isOrch ? listed(list, effectivePickedId) : undefined;
   const encodedEffort = native && effortVariantBase(native.id, native.default_effort) ? native.default_effort : undefined;
-  const rule = terminalOmp(agent, l) ? "none" : effortRule(agent, l);
+  const rule = terminalOmp(agent, l) ? "none" : effortRule(agent, l, list);
   const pickedEffort = choice.effort || settingsEffort(agent, choice, followed, l);
   const effort = isOrch ? undefined : ((rule !== "none" && pickedEffort && (rule === "any" || effortChoices(list, picked, followed, rule).includes(pickedEffort)) ? pickedEffort : undefined) || encodedEffort);
   if (effort) out.effort = effort;

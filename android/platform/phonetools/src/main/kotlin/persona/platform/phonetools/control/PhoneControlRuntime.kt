@@ -101,6 +101,7 @@ class PhoneControlRuntime(
         safetyPolicyProvider = ::currentSafetyConfig,
         deviceStateProvider = deviceStateProvider,
         onSessionLifecycle = ::handleSessionLifecycle,
+        handedOutCodes = PhoneControlGateState.notificationBuffer::consumedCodes,
     )
 
     init {
@@ -138,6 +139,7 @@ class PhoneControlRuntime(
                             resident,
                             permissionRevision,
                             PhoneControlAccessibilityService.instance,
+                            PhoneControlNotificationListener.isConnected,
                         ),
                     ) { _ -> buildRegistrationOrNull() }
                         .distinctUntilChanged()

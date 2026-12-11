@@ -53,6 +53,13 @@ nonisolated enum SessionModes {
     /// Levels for something not started yet: auto starts without --effort, which is what Use Launcher's already does.
     static let startEffortLevels = effortLevels.filter { $0.id != "auto" }
 
+    /// Display option for any server-supplied effort ID (covering minimal..ultra, plus a safe fallback for unknown IDs).
+    static func startEffortOption(_ id: String) -> Option {
+        codexEffortLevels.first { $0.id == id }
+            ?? effortLevels.first { $0.id == id }
+            ?? Option(id: id, title: id, detail: "", symbol: Theme.Icon.effort)
+    }
+
     /// Every mode for an assistant conversation (the main one too, new or running): the node restarts its Claude in
     /// Allow Everything (#2416), so the option doesn't say "only when new".
     static let assistantModes = permissionModes.map { o in

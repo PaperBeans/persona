@@ -45,6 +45,8 @@ type LauncherInput struct {
 	Preset string `json:"preset,omitempty"`
 	// DisplayName is the name shown, any language; nil on an update keeps it; empty on a provider the hub names from a preset is the preset's name.
 	DisplayName *string `json:"display_name"`
+	// DefaultPermissionMode (PUT on a Cursor launcher): the default permission mode for new Cursor sessions.
+	DefaultPermissionMode *string `json:"default_permission_mode,omitempty"`
 	// Assign (POST only): the categories (assistant, agent.new) to put on the new provider, each only while it is
 	// still at its default (docs/assistant/onboarding.md 5.4).
 	Assign []string `json:"assign,omitempty"`

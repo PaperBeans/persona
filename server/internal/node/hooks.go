@@ -126,6 +126,8 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 		resp = n.agyHookKind(req)
 	case nodeclient.CodexBoundaryKind:
 		resp = n.handleCodexBoundaryHook(ctx, sent)
+	case nodeclient.CursorHookKind: // a Cursor CLI hook's report of the pane's conversation and turn (cursor_pane.go)
+		resp = n.cursorHookKind(req)
 	case nodeclient.CodexHookKind:
 		resp = map[string]any{"ok": n.handleCodexHook(req)}
 	case "hook.decided": // another PermissionRequest hook answered a call (hookdecided.go)
@@ -425,6 +427,13 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 			sid = n.mcpCaller(req.Name, session, req.Pane, assistant)
 			if session == "" && !assistant && req.CodexThreadID != "" && slices.Contains(callerTools, req.Name) {
 				sid = n.taskCodexCaller(req.CodexThreadID)
+			}
+			if sid == "" && !assistant && slices.Contains(callerTools, req.Name) && c != nil {
+				if pid, err := peerPID(c); err == nil {
+					if rtSID, inRuntime := n.runtimeAgentCaller(lineage(pid, parentPID), req, session); inRuntime {
+						sid = rtSID
+					}
+				}
 			}
 			verifiedScope := assistantwire.IsA2ATool(req.Name) || req.Name == assistantwire.ExpandEventTool || req.Name == assistantwire.AgentCommunicationTool || req.Name == assistantwire.WaitUntilTool || req.Name == "secret_store" || isOnePasswordReadTool(req.Name) || (!assistant && req.Name == assistantwire.ArtifactToolName)
 			// A runtime's assistant conversation names its own session: a process of another conversation's worker does

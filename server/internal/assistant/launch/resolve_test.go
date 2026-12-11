@@ -1464,3 +1464,27 @@ func TestResolveExplicitModelLeavesTheDefaultPairOnlyForAPairThatListsIt(t *test
 		}
 	}
 }
+
+// When only runtime is explicit (e.g. runtime="agy") and the default channel is incompatible (e.g. native:codex),
+// a readonly request for a prompt-only runtime with PromptReadonlyDenied must surface readonly_unsupported rather
+// than the stale default channel's channel_unavailable (incompatible) error.
+func TestResolveExplicitNonReadonlyRuntimeWithDefaultChannelReturnsReadonlyUnsupported(t *testing.T) {
+	empty := domaintest.Ok(t, launch.NewDefaultsLayerBuilder().Build())
+	modelDef := domaintest.Ok(t, launch.NewDefaultsLayerBuilder().
+		WithExecution(opt.Some(mustRuntime(t, "codex")), opt.Some(mustChannel(t, "native:codex")), opt.None[launch.ModelQuery](), opt.None[launch.Effort]()).
+		Build())
+	facts := factsWithDefaults(t, launch.CapabilityFull(), launch.PromptReadonlyDenied(), empty, modelDef, nil)
+	exec := domaintest.Ok(t, launch.NewExecutionDraftBuilder().
+		WithRuntime(mustRuntime(t, "agy")).
+		Build())
+	draft := domaintest.Ok(t, launch.NewLaunchDraftBuilder().
+		WithPlacement(launch.NewPlacementMachine(mustMachine(t, "alpha"))).
+		WithExecution(exec).
+		WithCapability(launch.NewCapabilityDraft(opt.Some(launch.CapabilityReadonly()), opt.None[launch.Outbound](), opt.None[launch.Capability]())).
+		Build())
+	got := launch.Resolve(draft, facts)
+	code := domaintest.Fails(t, got)
+	if code != "refused launch.runtime.readonly_unsupported" {
+		t.Fatalf("explicit non-readonly runtime with default codex channel = %q, want refused launch.runtime.readonly_unsupported", code)
+	}
+}

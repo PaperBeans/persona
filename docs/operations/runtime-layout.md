@@ -175,6 +175,7 @@ older deployment paths such as `releases/`, `deps/`, and `hub.json.bak-*` on exi
 | `memory-dream/` | [Node memory organization](../../server/internal/node/memory_dream_change.go) | No | No | Node-local receipts and recovery copies for Assistant memory organization. |
 | `agy-proxy` | [Node Antigravity bridge](../../server/internal/node/agybridge.go) | No | No | Node-local Antigravity bridge endpoint information. |
 | `agy-hooks.off` | [Node Antigravity hooks](../../server/internal/node/agyhooks.go) | No | No | Local preference to leave Antigravity hooks uninstalled. |
+| `cursor-hooks.off` | [Node Cursor CLI hooks](../../server/internal/node/cursorhooks.go) | No | No | Local preference to leave Cursor CLI hooks uninstalled. |
 | `traex/` | [Node TraeX runtime](../../server/internal/node/traex.go) | No | No | Files owned by the Node's local TraeX runtime. |
 | `attachments/mail/` | [Node mail tools](../../server/internal/node/mailattachment.go) | No | No | Mail attachments downloaded on the Node can be fetched again. |
 | `browser-downloads/` | [Node browser tool](../../server/internal/node/browser.go) | No | No | Files downloaded by the browser tool live on the Node. |

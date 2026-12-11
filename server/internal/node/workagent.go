@@ -105,7 +105,7 @@ func workAgent(kind string) (herdrName, program string, ok bool) {
 	case piAgent:
 		return piAgent, "pi", true
 	case cursorAgent:
-		return cursorAgent, "cursor-agent", true
+		return cursorAgent, cursorProgram, true
 	case agyAgent:
 		return agyAgent, "agy", true
 	}
@@ -152,6 +152,9 @@ func workAgentCommandWithSettings(launcher, program, model, effort, mode, settin
 	}
 	if program == agyAgent {
 		cmd += agyModeFlags(mode)
+	}
+	if program == cursorProgram {
+		cmd += " --trust" + cursorModeFlags(mode)
 	}
 	if program == "pi" {
 		cmd += " --approve"
@@ -236,6 +239,81 @@ func (n *Node) agyPaneStartModel(ctx context.Context, launcher, model, effort st
 	return appendAgyModelWindow(target, window), nil
 }
 
+// cursorPaneStartModel resolves a folded Cursor model row and optional effort into the concrete `--model` ID
+// `cursor-agent` accepts, while passing direct concrete IDs through unchanged.
+func (n *Node) cursorPaneStartModel(ctx context.Context, launcher, model, effort string) (string, error) {
+	if model == "" {
+		return "", nil
+	}
+	name := cmp.Or(launcher, cursorAgent)
+	key := n.home + "\x00" + name + "\x00" + cursorAgent + "\x00" + n.catalogFingerprint(name)
+	launcherModelsCache.Lock()
+	cached, ok := launcherModelsCache.got[key]
+	launcherModelsCache.Unlock()
+	if !ok {
+		c, err := n.launcherModels(ctx, name, cursorAgent, false)
+		if err != nil {
+			if effort == "" {
+				return model, nil
+			}
+			return "", fmt.Errorf("verify Cursor model %q at effort %q: %w", model, effort, err)
+		}
+		cached = c
+	}
+	for _, m := range cached.Models {
+		if m.ID != model || (len(m.EffortOptions) == 0 && len(m.EffortModels) == 0) {
+			continue
+		}
+		want := cmp.Or(effort, m.DefaultEffort)
+		if concrete := cursorEffortModel(m, want); concrete != "" {
+			return concrete, nil
+		}
+		if effort != "" {
+			return "", fmt.Errorf("Cursor model %q does not offer effort %q", model, effort)
+		}
+		for _, level := range []string{"high", "medium", "xhigh", "max", "low", "minimal", "none"} {
+			if concrete := cursorEffortModel(m, level); concrete != "" {
+				return concrete, nil
+			}
+		}
+	}
+	return model, nil
+}
+
+func cursorEffortModel(m proto.AgentModel, level string) string {
+	if level == "" {
+		return ""
+	}
+	for _, opt := range m.EffortOptions {
+		if string(opt.ID) == level && opt.Model != "" {
+			return opt.Model
+		}
+	}
+	return m.EffortModels[level]
+}
+
+// cursorProgram is the Cursor CLI's program, as a start types it.
+const cursorProgram = "cursor-agent"
+
+// cursorStartMode is the permission mode a Cursor start runs in: the one it names, else Allow all, as Persona starts
+// Claude Code and agy.
+func cursorStartMode(mode string) string { return cmp.Or(mode, proto.ModeBypass) }
+
+// cursorModeFlags are cursor-agent's own flags for a permission mode (cursor-agent --help): Allow all is --force (Run
+// Everything), read-only is --mode plan (it writes nothing in the workspace and ends at its own "Ready to build?"
+// question, as Claude Code's plan mode does). Any other mode keeps Cursor's own approvals and allowlist, whose
+// questions reach the phone as cards (cursorask.go). Every start also gets --trust (workAgentCommandWithSettings):
+// nobody at the pane answers the workspace trust question, as pi's --approve.
+func cursorModeFlags(mode string) string {
+	switch mode {
+	case proto.ModeBypass:
+		return " --force"
+	case proto.ModePlan:
+		return " --mode plan"
+	}
+	return ""
+}
+
 // agyStartMode is the permission mode an agy start runs in: the one it names, else Allow all, as Persona starts Claude
 // Code. plan never gets here: a read-only start on a work agent is refused (control.go).
 func agyStartMode(mode string) string { return cmp.Or(mode, proto.ModeBypass) }
@@ -279,13 +357,22 @@ func agyModeFlags(mode string) string {
 
 // workAgentResume is how herdr resumes one Persona started: the same command with the session it was, when the agent
 // has a session id Persona can hand back. Pi uses the session file reported by herdr's pi integration. Agy uses a
-// verified native conversation ID when available. Without one, agy starts a new conversation. Cursor starts fresh.
+// verified native conversation ID when available. Cursor uses `--resume <uuid>` once linked to a native conversation
+// (`cursor-cli-<uuid>` or `<uuid>`). Without a linked conversation, agy and Cursor start fresh.
 func workAgentResume(kind, cmd, id string) string {
 	if kind == piAgent && id != "" {
 		return cmd + " --session " + dquote(id)
 	}
 	if kind == agyAgent && uuidRe.MatchString(id) {
 		return cmd + " --conversation " + id
+	}
+	if kind == cursorAgent {
+		if native, ok := cursorNativeID(id); ok {
+			return cmd + " --resume " + native
+		}
+		if cursorUUID.MatchString(id) {
+			return cmd + " --resume " + strings.ToLower(id)
+		}
 	}
 	return cmd
 }
@@ -343,7 +430,18 @@ func (n *Node) startWorkAgentWithConfig(ctx context.Context, launch host.Launche
 		if !orch.Empty() {
 			return nil, fmt.Errorf("orchestrator settings are only supported for Antigravity starts")
 		}
-		effort, mode = "", ""
+		if kind == cursorAgent {
+			var err error
+			model, err = n.cursorPaneStartModel(ctx, launcher, model, effort)
+			if err != nil {
+				return nil, err
+			}
+			mode = cmp.Or(mode, n.cursorDefaultPermissionMode())
+			n.ensureCursorHooksForLaunch() // cursorhooks.go: the pane reports its conversation from the first event
+		} else {
+			mode = ""
+		}
+		effort = ""
 	}
 	created, err := n.newTab(ctx, launch, cwd, ws, tabName, "")
 	if err != nil {
@@ -370,6 +468,9 @@ func (n *Node) startWorkAgentWithConfig(ctx context.Context, launch host.Launche
 	}
 	if err := n.settleShell(ctx, pane); err != nil { // the fresh shell at rest first (shellsettle.go, #2570)
 		return nil, err
+	}
+	if kind == cursorAgent {
+		n.noteCursorLaunch(pane, cwd, time.Now()) // before the command: only what this Cursor reports counts (cursor_pane.go)
 	}
 	shells := n.startPaneShells(ctx, launch, created)
 	command := launcher
@@ -431,6 +532,9 @@ func (n *Node) startWorkAgentWithConfig(ctx context.Context, launch host.Launche
 		n.setAutoDegraded(id, true)
 	}
 	if prompt != "" {
+		if herdrName == cursorAgent {
+			n.waitCursorReady(ctx, pane) // its input box first (workagent_first.go)
+		}
 		// Typed once, then checked in the background until the agent is seen taking it (workagent_first.go, #11345).
 		if err := n.workAgentFirst(ctx, pane, id, herdrName, prompt); err != nil {
 			if _, ok := engineHistoryOf(ctx); ok && !maybeDelivered(err) {
@@ -706,7 +810,7 @@ type paneMessage struct {
 
 // workAgentCalls serves a hub call for a Cursor or agy session herdr runs. A message goes through herdr's
 // agent.prompt (never typed blind), and Persona interrupts by sending Esc through herdr. Agy reads the
-// verified pane conversation when available. A page for Cursor is a terminal notice. The pane's own calls
+// verified pane conversation when available, Cursor its linked one (cursor_pane.go). The pane's own calls
 // (keys, screen, close) fall through to the node.
 func (n *Node) workAgentCalls(ctx context.Context, method, id string, a host.Agent, params json.RawMessage, msg paneMessage) (any, error, bool) {
 	if a.Agent == agyAgent {
@@ -714,9 +818,14 @@ func (n *Node) workAgentCalls(ctx context.Context, method, id string, a host.Age
 			return res, err, true
 		}
 	}
+	if a.Agent == cursorAgent { // its linked conversation's transcript (cursor_pane.go)
+		if res, err, handled := n.cursorPaneCall(ctx, method, id, a, params); handled {
+			return res, err, true
+		}
+	}
 	switch method {
 	case "session.items":
-		notice := fmt.Sprintf("Persona 还不读 %s 的对话：手机上能发消息、看终端。", a.Agent)
+		notice := i18n.T(i18n.From(ctx), "node-cursor.pane_unread", i18n.Args{"agent": a.Agent})
 		return map[string]any{"items": []proto.Item{{ID: a.Agent + "#0", Seq: 1, Role: "system", Kind: "notice", Text: notice,
 			TS: time.Now().UTC()}}, "has_more": false, "history": a.Agent + "-pane:" + id, "to_seq": 1}, nil, true
 	case "session.item", "session.image", "session.visualization":

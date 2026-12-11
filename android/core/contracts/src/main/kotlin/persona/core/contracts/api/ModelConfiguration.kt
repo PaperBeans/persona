@@ -94,6 +94,7 @@ data class ProviderModels(
     val locked: String? = null,
     val machine: String = "",
     @SerialName("local_default") val localDefault: LocalCLIDefault? = null,
+    @SerialName("effort_rule") val effortRule: String? = null,
 )
 
 /** The hub predates unified model configuration (its routes answer 404 without an error body). */

@@ -1853,3 +1853,38 @@ items:
         - web/src/modules/recording/RecordingConversation.tsx
         - apple/Persona/Recording/HubMeetingAttendance.swift
         - apple/Persona/Views/Knowledge/KBRecordingDetailSections.swift
+  - id: cursor-agent-acp-runtime
+    title: First-class Cursor CLI runtime via cursor-agent ACP
+    priority: P1
+    kind: feature
+    client_changes:
+      - Drive cursor-agent acp over stdio with initialize/session/new/load/prompt/cancel, surfacing approvals, _cursor/ask_question, images and classified turn errors.
+      - Decode queue_edit/queue_send_now capabilities and gate native queue edit and send-now controls on Android and iOS.
+      - Add discovered-local-tools enablement plus Cursor default permission mode and model/effort settings on Android, iOS and Web.
+    impact: Cursor CLI users get the same supervised chat, approval, queue and image experience as Claude and Codex instead of read-only disk history.
+    rollout: Additive optional wire fields and node configuration; Cursor stays off until enabled in Settings > Discovered tools; older hubs and clients keep the prior behavior.
+    clients:
+      server:
+        status: experiment
+        note: ACP bridge and protocol, per-conversation AlwaysKeys approvals, injected Persona MCP servers with worker PID reporting, queue edit/send_now, image persistence and turn_error/stop_cause classification; Go tests pass on Go 1.27.1.
+      web:
+        status: experiment
+        note: Discovered-tools enablement, Cursor default permission mode and model/effort wiring, plus settings search copy; focused settings tests pass.
+      ios:
+        status: experiment
+        note: Queue capability gating, Discovered Tools screen and Cursor launcher/permission/model settings; real Xcode 27.2 simulator build and queue/discovered-tools unit tests pass.
+      android:
+        status: experiment
+        note: Wire capabilities, ChatQueueStrip gating, DiscoveredTools screen and permission/model settings; Robolectric/Compose tests run in GitHub Actions because no Android SDK exists on the Linux build box.
+      harmony:
+        status: gap
+        note: No Cursor ACP integration or native settings yet.
+    exit_bar: Land on main and pass upstream CI on every platform; device-level Android/iOS acceptance and usage/quota metering remain follow-up work.
+    evidence:
+      issues: [199, 20082]
+      paths:
+        - server/internal/node/cursoracp_bridge.go
+        - server/internal/node/cursoracp_protocol.go
+        - server/internal/node/cursoracp_route.go
+        - android/core/contracts/src/main/kotlin/persona/core/contracts/Models.kt
+        - apple/Shared/Models.swift

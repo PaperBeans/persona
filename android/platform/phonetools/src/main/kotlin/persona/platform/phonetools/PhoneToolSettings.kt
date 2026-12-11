@@ -43,6 +43,10 @@ class PhoneToolSettings(context: Context, scope: HubScope, coroutineScope: Corou
         store.edit { it[KEY_REMOTE_CONTROL] = enabled }
     }
 
+    suspend fun setAllowNotificationOtpAutoLogin(allowed: Boolean) {
+        store.edit { it[KEY_ALLOW_OTP] = allowed }
+    }
+
     suspend fun setBlockRealPayment(blocked: Boolean) {
         store.edit { it[KEY_BLOCK_PAYMENT] = blocked }
     }

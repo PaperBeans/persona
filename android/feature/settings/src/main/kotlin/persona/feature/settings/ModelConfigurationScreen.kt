@@ -122,6 +122,17 @@ private fun ModelConfigurationDetails(models: ModelConfiguration?, onBack: () ->
         RuntimesPage(execution = execution, onBack = { executionSubpage = null }, owner = owner)
         return
     }
+    if (executionSubpage == "discovered" && execution != null) {
+        DiscoveredToolsPage(
+            execution = execution,
+            onBack = {
+                executionSubpage = null
+                scope.launch { model.load() }
+            },
+            owner = owner,
+        )
+        return
+    }
     if (executionSubpage == "channels" && execution != null) {
         ExecutionChannelsScreen(
             execution = execution,
@@ -263,6 +274,7 @@ private fun ModelConfigurationDetails(models: ModelConfiguration?, onBack: () ->
             val entries = listOfNotNull(
                 onProviders?.let { R.string.settings_providers_title to it },
                 providers?.let { R.string.settings_model_add_provider to { adding = "manual" } },
+                execution?.let { R.string.settings_execution_discovered_title to { executionSubpage = "discovered" } },
                 execution?.let { R.string.settings_execution_runtimes_title to { executionSubpage = "runtimes" } },
                 execution?.let { R.string.settings_execution_channels_title to { executionSubpage = "channels" } },
             )
@@ -436,6 +448,7 @@ private fun ModelPurposeDetails(models: ModelConfiguration?, purposeId: String, 
             models = state.modelList?.models.orEmpty(),
             resolvedEfforts = purpose.effectiveResolved?.modelEfforts?.takeIf { sameResolvedTarget },
             currentEffort = state.draft.effort,
+            effortRule = state.modelList?.effortRule,
         )
         val defaultEffort = purposeDefaultEffort(purpose, state.draft.provider, state.draft.model, state.modelList)
         val current = state.draft.effort

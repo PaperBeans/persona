@@ -43,6 +43,7 @@ class PhoneControlExecutor(
     private val deviceStateProvider: DeviceControlStateProvider,
     private val onSessionLifecycle: (active: Boolean, terminal: Boolean) -> Unit = { _, _ -> },
     private val callGate: PhoneControlCallGate = PhoneControlCallGate(),
+    private val handedOutCodes: () -> Set<String> = { emptySet() },
 ) {
     private val gate = SafetyGatePolicy(safetyPolicyProvider)
     private val screenRef = AtomicReference<ScreenPort?>(null)
@@ -139,12 +140,14 @@ class PhoneControlExecutor(
             onSessionLifecycle(true, false)
         }
 
-        val snap = screen().captureSnapshot(
+        val captured = screen().captureSnapshot(
             includeScreenshot = includeScreenshot,
             screenshotMaxEdge = maxEdge,
             screenshotQuality = quality,
         )
-        lastSnapshot = snap
+        lastSnapshot = captured
+        // A code already read or filled stays on screen (in the field it was typed into); it is not sent again.
+        val snap = captured.maskingCodes(handedOutCodes())
 
         val policy = safetyPolicyProvider()
         val otpMeta = if (includeOtpMeta && policy.allowNotificationOtpAutoLogin) {
@@ -475,6 +478,19 @@ class PhoneControlExecutor(
         }
         error?.let { put("error", it) }
         put("overlay_control", _controlState.value.toJson())
+    }
+
+    private fun ScreenSnapshot.maskingCodes(codes: Set<String>): ScreenSnapshot {
+        if (codes.isEmpty()) return this
+        fun mask(text: String): String = codes.fold(text) { acc, code -> OtpExtractor.redactCode(acc, code) }
+        return copy(
+            elements = elements.map { e ->
+                val name = mask(e.name)
+                val placeholder = e.placeholder?.let(::mask)
+                if (name == e.name && placeholder == e.placeholder) e else e.copy(name = name, placeholder = placeholder)
+            },
+            visibleTexts = visibleTexts.map(::mask),
+        )
     }
 
     private fun JsonObject.string(key: String): String? =

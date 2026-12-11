@@ -35,7 +35,7 @@ func (n *Node) liveStatus(id string, a host.Agent, now time.Time) string {
 	case agyAgent:
 		return n.agyStatus(id, a, now)
 	case cursorAgent:
-		return n.workAgentStatus(a, now)
+		return n.cursorStatus(id, a, now)
 	}
 	return a.AgentStatus
 }

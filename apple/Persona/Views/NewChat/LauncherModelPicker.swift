@@ -108,12 +108,23 @@ nonisolated struct LauncherModelChoice: Equatable {
         }
     }
 
+    /// Server-declared effort rule on this catalog ("any", "listed", "none"), or nil when omitted.
+    var effortRule: String? { list.effortRule }
+
+    /// Whether the active non-custom model row carries server-supplied `effort_options`.
+    var hasServerEffortOptions: Bool {
+        if unlisted != nil { return false }
+        let running = selected ?? (configured.isEmpty ? defaultModel : listed(configured))
+        guard let running, !running.custom else { return false }
+        return running.effortOptions != nil
+    }
+
     /// The thinking efforts the model that will run takes; nil: not known (every level stays offered): a typed ID's.
     var efforts: [String]? {
         if unlisted != nil { return nil }
         let running = selected ?? (configured.isEmpty ? defaultModel : listed(configured))
         guard let running, !running.custom else { return nil }
-        return running.efforts ?? []
+        return running.selectableEfforts ?? []
     }
 
     /// What is typed, as an id to use when no model has exactly that id and the hub would take it (`ModelID`); nil: none.

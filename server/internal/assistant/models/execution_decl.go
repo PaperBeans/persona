@@ -102,11 +102,43 @@ func agentModelsToChannelModels(models []proto.AgentModel) []proto.ChannelModel 
 		if m.Default && defaultIdx < 0 {
 			defaultIdx = len(concrete)
 		}
+		efforts := slices.Clone(m.Efforts)
+		var effortMap map[string]string
+		for k, v := range m.EffortModels {
+			k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+			if k == "" || v == "" {
+				continue
+			}
+			if effortMap == nil {
+				effortMap = map[string]string{}
+			}
+			effortMap[k] = v
+		}
+		for _, opt := range m.EffortOptions {
+			id := strings.TrimSpace(string(opt.ID))
+			if id == "" {
+				continue
+			}
+			if !slices.Contains(efforts, id) {
+				efforts = append(efforts, id)
+			}
+			if mod := strings.TrimSpace(opt.Model); mod != "" {
+				if effortMap == nil {
+					effortMap = map[string]string{}
+				}
+				effortMap[id] = mod
+			}
+		}
+		var effortWire *proto.EffortWire
+		if len(effortMap) > 0 {
+			effortWire = &proto.EffortWire{Via: proto.EffortModelSuffix, Map: effortMap}
+		}
 		concrete = append(concrete, proto.ChannelModel{
 			Canonical:     m.ID,
 			Name:          m.Name,
-			Efforts:       slices.Clone(m.Efforts),
+			Efforts:       efforts,
 			DefaultEffort: m.DefaultEffort,
+			EffortWire:    effortWire,
 		})
 	}
 	if defaultIdx > 0 {

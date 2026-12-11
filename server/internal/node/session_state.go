@@ -647,8 +647,8 @@ func (s *stateFile) get(id string) (sessionState, bool) {
 
 func (s *stateFile) personaStart(id string) (sessionState, bool) {
 	row, ok := s.get(id)
-	if ok && row.Launcher == "" && (isCodexWaitID(id) || row.ExternalResume) {
-		return sessionState{}, false // a manually discovered waiting row or external stopped mode pick
+	if ok && row.Launcher == "" && (isCodexWaitID(id) || isCursorSessionID(id) || row.ExternalResume) {
+		return sessionState{}, false // a manually discovered waiting/Cursor pane row or external stopped mode pick
 	}
 	return row, ok
 }
@@ -662,7 +662,7 @@ func (s *stateFile) launchOrigin(id string) (owned, known bool) {
 	if s.olderStarts[id] {
 		return true, true
 	}
-	if row, ok := s.Sessions[id]; ok && (!isCodexWaitID(id) || row.Launcher != "") {
+	if row, ok := s.Sessions[id]; ok && (!(isCodexWaitID(id) || isCursorSessionID(id)) || row.Launcher != "") {
 		return !row.ExternalResume, true
 	}
 	if alias := s.startAliases[id]; alias != "" {

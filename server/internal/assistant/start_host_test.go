@@ -185,3 +185,61 @@ func TestAgentStartHost(t *testing.T) {
 		t.Fatalf("unknown host: %v, starts %q", err, startHosts(f))
 	}
 }
+
+// A top-level agent session started via agent_start (origin="assistant_start") must stay visible
+// as a root session in the sidebar instead of being tagged IsSubagent / folded under the assistant
+// conversation, while genuine subagent origins (a2a, dispatch, spawned) still fold under their parent.
+func TestAgentStartSessionNotFoldedAsSubagent(t *testing.T) {
+	s, f := newTaskService(t)
+	f.launcherList = []proto.Launcher{{Name: "cursor", Agent: "cursor"}}
+	ctx := context.Background()
+
+	out, err := s.runTool(ctx, "server", "conv-main", "agent_start",
+		json.RawMessage(`{"machine":"box","cwd":"/code/app","prompt":"hello","launcher":"cursor"}`))
+	if err != nil {
+		t.Fatalf("agent_start: %v", err)
+	}
+	if !strings.Contains(out, "session s1") {
+		t.Fatalf("unexpected agent_start output = %s", out)
+	}
+	startedID := "s1"
+
+	rows := []proto.Session{{
+		SessionID: startedID,
+		Agent:     "cursor",
+		Cwd:       "/code/app",
+		Status:    proto.StatusDone,
+	}}
+	s.decorateSubagents(ctx, "box", rows)
+	if rows[0].IsSubagent || rows[0].ParentSessionID != "" {
+		t.Fatalf("agent_start session misclassified as subagent: IsSubagent=%v ParentSessionID=%q Origin=%q",
+			rows[0].IsSubagent, rows[0].ParentSessionID, rows[0].SubagentOrigin())
+	}
+	if !rows[0].AgentIntroduced() {
+		t.Fatalf("agent_start session lost AgentIntroduced provenance")
+	}
+	if _, ok := s.resolvedLaunchFor(ctx, "box", startedID); !ok {
+		t.Fatalf("agent_start session lost resolvedLaunchFor entry")
+	}
+
+	// Genuine subagent origins still tag IsSubagent and ParentSessionID.
+	rl, _ := s.resolvedLaunchFor(ctx, "box", startedID)
+	s.recordCustodyResolvedLaunch(ctx, "box", "child-a2a", rl, launchCustodyMeta{
+		ParentKind:    db.CustodyParentAgent,
+		ParentMachine: "box",
+		ParentSession: startedID,
+		Origin:        proto.SubagentOriginA2A,
+		A2ATaskID:     "task-1",
+	})
+	childRows := []proto.Session{{
+		SessionID: "child-a2a",
+		Agent:     "cursor",
+		Cwd:       "/code/app",
+		Status:    proto.StatusDone,
+	}}
+	s.decorateSubagents(ctx, "box", childRows)
+	if !childRows[0].IsSubagent || childRows[0].ParentSessionID != startedID {
+		t.Fatalf("a2a child session was not tagged as subagent: IsSubagent=%v ParentSessionID=%q",
+			childRows[0].IsSubagent, childRows[0].ParentSessionID)
+	}
+}

@@ -137,6 +137,10 @@ func nodeTestModes() (code int, done bool) {
 		runFakeClaudeUsageCLI()
 		return 0, true
 	}
+	if os.Getenv("GO_WANT_FAKE_CURSOR_ACP") == "1" { // fake cursor-agent acp before TestMain unsets PERSONA_HOME
+		runFakeCursorACPServer()
+		os.Exit(0)
+	}
 	if os.Getenv("NODE_TEST_PREFLIGHT") == "1" { // the test binary as the preflight's child (preflight_test.go)
 		// NODE_TEST_PREFLIGHT_SLOW: start that much later, as on a busy machine; NODE_TEST_PREFLIGHT_STARTED: a file
 		// to write the time to once running, for a test that times the run without the start.

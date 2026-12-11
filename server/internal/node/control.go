@@ -246,8 +246,9 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 			if argv, err = n.codexReadonlyArgs(launcher, argv, mode); err != nil {
 				return nil, err
 			}
-		} else if kind != "claude" {
-			// This launcher path has no verified read-only argument mapping.
+		} else if kind != "claude" && !(mode == proto.ModePlan && resume == "" && workAgentKind(launcher, kind) == cursorAgent) {
+			// This launcher path has no verified read-only argument mapping. A new Cursor start has one: --mode plan
+			// (cursorModeFlags).
 			return nil, readonlyStartUnsupported()
 		}
 	}

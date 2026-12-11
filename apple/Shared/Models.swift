@@ -1221,6 +1221,18 @@ nonisolated struct LocalCLIDefault: Codable, Hashable, Sendable {
     }
 }
 
+/// One server-supplied thinking effort choice on an `AgentModel`, in display order (weakest first).
+/// When picking this effort maps to a distinct concrete model ID, `model` names it; nil means the row's own ID is used.
+nonisolated struct ModelEffortOption: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var model: String? = nil
+
+    init(id: String, model: String? = nil) {
+        self.id = id
+        self.model = model
+    }
+}
+
 /// What a launcher's agent offers in its own /model menu (`GET /api/v1/machines/{id}/launchers/{name}/models`,
 /// docs/assistant/model-config.md「Choosing a model for a new Agent」): Claude Code's aliases and its gateway's models, or Codex's model/list.
 nonisolated struct LauncherModels: Codable, Hashable, Sendable {
@@ -1239,12 +1251,15 @@ nonisolated struct LauncherModels: Codable, Hashable, Sendable {
     /// How the launcher's channel treats a model it does not list (#26266): "fixed" takes only its own, "passthrough"
     /// any ID. Absent (or empty) from an older hub: `isFixedModelPolicy` then decides from `locked` and the agent.
     var modelPolicy: String? = nil
+    /// Server-declared effort rule ("any", "listed", or "none"). Optional; nil falls back to legacy client rules.
+    var effortRule: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case agent, models, locked, machine
         case supportsStartModel = "supports_start_model"
         case localDefault = "local_default"
         case modelPolicy = "model_policy"
+        case effortRule = "effort_rule"
     }
 
     /// The agent takes a model ID typed by hand (#1644): Claude Code's `--model` / `/model` and Codex's `--model` take any
@@ -1277,6 +1292,9 @@ nonisolated struct AgentModel: Codable, Hashable, Sendable, Identifiable {
     /// The thinking efforts it takes, weakest first; nil or empty: none.
     var efforts: [String]?
     var defaultEffort: String?
+    /// Server-supplied ordered thinking effort choices, each optionally naming the concrete target model ID.
+    /// When present, clients render these verbatim without deriving per-agent effort rules.
+    var effortOptions: [ModelEffortOption]? = nil
     /// An ID the user typed before that ran, remembered on the hub for this computer and launcher (#1644); listed after
     /// the agent's own, most recent first, with no efforts (not known). It can be forgotten.
     var custom = false
@@ -1290,12 +1308,13 @@ nonisolated struct AgentModel: Codable, Hashable, Sendable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, description, resolved, efforts, custom, aliases, orchestrator
-        case isDefault = "default", defaultEffort = "default_effort", effortModels = "effort_models"
+        case isDefault = "default", defaultEffort = "default_effort", effortOptions = "effort_options", effortModels = "effort_models"
     }
 
     init(id: String, name: String, description: String? = nil, resolved: String? = nil, isDefault: Bool = false,
          efforts: [String]? = nil, defaultEffort: String? = nil, custom: Bool = false, aliases: [String]? = nil,
-         effortModels: [String: String]? = nil, orchestrator: OrchestratorSpec? = nil) {
+         effortModels: [String: String]? = nil, orchestrator: OrchestratorSpec? = nil,
+         effortOptions: [ModelEffortOption]? = nil) {
         self.id = id
         self.name = name
         self.description = description
@@ -1303,6 +1322,7 @@ nonisolated struct AgentModel: Codable, Hashable, Sendable, Identifiable {
         self.isDefault = isDefault
         self.efforts = efforts
         self.defaultEffort = defaultEffort
+        self.effortOptions = effortOptions
         self.custom = custom
         self.aliases = aliases
         self.effortModels = effortModels
@@ -1318,10 +1338,25 @@ nonisolated struct AgentModel: Codable, Hashable, Sendable, Identifiable {
         isDefault = try c.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
         efforts = try c.decodeIfPresent([String].self, forKey: .efforts)
         defaultEffort = try c.decodeIfPresent(String.self, forKey: .defaultEffort)
+        effortOptions = try c.decodeIfPresent([ModelEffortOption].self, forKey: .effortOptions)
         custom = try c.decodeIfPresent(Bool.self, forKey: .custom) ?? false
         aliases = try c.decodeIfPresent([String].self, forKey: .aliases)
         effortModels = try c.decodeIfPresent([String: String].self, forKey: .effortModels)
         orchestrator = try c.decodeIfPresent(OrchestratorSpec.self, forKey: .orchestrator)
+    }
+
+    /// Selectable effort IDs: server-supplied `effortOptions` verbatim when present, else `efforts`.
+    var selectableEfforts: [String]? {
+        if let effortOptions { return effortOptions.map(\.id) }
+        return efforts
+    }
+
+    /// Concrete model ID run when `effort` is selected on this row, falling back to `effortModels` or `id`.
+    func modelID(forEffort effort: String) -> String {
+        if let opt = effortOptions?.first(where: { $0.id == effort }) {
+            return opt.model ?? id
+        }
+        return effortModels?[effort] ?? id
     }
 }
 
@@ -1399,6 +1434,11 @@ nonisolated struct SessionCapabilities: Codable, Hashable, Sendable {
     /// an external Codex owner or Codex Desktop. Nil from an older node, or a value this app cannot read: the app keeps
     /// its agent-based fallback (`Session.steersQueue`).
     var queueSendNow: Bool?
+    /// The node's word on editing this session's queue (`queue_edit`; web `QueuePanel.tsx` `editable`): taking a queued
+    /// message back to the composer, deleting one, or moving rows into a new order. A Cursor ACP runtime says true; an
+    /// Antigravity CLI pane says false although its queue takes Send Now. Nil from an older node, or a value this app
+    /// cannot read: the app keeps the web's fallback (`Session.canEditQueue`).
+    var queueEdit: Bool?
 
     enum CodingKeys: String, CodingKey {
         case read, send, interrupt, approve, terminal, attach, modes, takeover, close, rename, model, rewind
@@ -1407,6 +1447,7 @@ nonisolated struct SessionCapabilities: Codable, Hashable, Sendable {
         case editInPlace = "edit_in_place"
         case permissionModes = "permission_modes"
         case queueSendNow = "queue_send_now"
+        case queueEdit = "queue_edit"
     }
 
     init(from decoder: Decoder) throws {
@@ -1428,6 +1469,7 @@ nonisolated struct SessionCapabilities: Codable, Hashable, Sendable {
         editInPlace = try? c.decodeIfPresent(Bool.self, forKey: .editInPlace)
         permissionModes = try? c.decodeIfPresent([String].self, forKey: .permissionModes)
         queueSendNow = try? c.decodeIfPresent(Bool.self, forKey: .queueSendNow)
+        queueEdit = try? c.decodeIfPresent(Bool.self, forKey: .queueEdit)
     }
 }
 
@@ -2103,10 +2145,25 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
         if let declared = capabilities?.queueSendNow { return declared }
         return assistant || (sourceKind != "runtime" && (isClaude || isCodex || agent == "agy"))
     }
+    /// Its own queued messages can be edited — taken back to the composer, deleted, or reordered — as on the web
+    /// (`QueuePanel.tsx` `editable`): the node's `capabilities.queue_edit` wins. An older node that omits it keeps the
+    /// web's fallback, a Persona conversation or a non-runtime source whose agent is not Antigravity CLI (its queue
+    /// takes Send Now but not an edit or a new order).
+    var canEditQueue: Bool {
+        guard canSend else { return false }
+        if let declared = capabilities?.queueEdit { return declared }
+        let runtimeSource = !assistant && sourceKind == "runtime"
+        return !runtimeSource && agent != "agy"
+    }
     /// Its queued messages move up and down (#6088): a Claude Code in a terminal pane, whose queue the node re-types in
-    /// the new order, or a Persona conversation. Send Now reaches further (`steersQueue`): an Antigravity CLI's queue
-    /// takes Send Now but not a new order (its node says `queue_edit: false`).
-    var reordersQueue: Bool { canSend && (assistant || (isClaude && !hasSource && paneID != nil)) }
+    /// the new order, or a Persona conversation; a node's explicit `queue_edit` decides for every other agent, so a
+    /// Cursor ACP queue that declares it can reorder too. Send Now reaches further (`steersQueue`): an Antigravity
+    /// CLI's queue takes Send Now but not a new order (its node says `queue_edit: false`).
+    var reordersQueue: Bool {
+        guard canSend else { return false }
+        if let declared = capabilities?.queueEdit { return declared }
+        return assistant || (isClaude && !hasSource && paneID != nil)
+    }
     /// A declared modes capability wins, including a runtime such as Orca or agy; an older hub that omits it keeps the old rule.
     /// As on the web, a non-assistant must be live, while an assistant can apply its modes to the next run even while offline.
     var canChangeModes: Bool { canSend && (assistant || status.isLive) && (capabilities?.modes ?? (assistant || isClaude)) }

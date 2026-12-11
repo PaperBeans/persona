@@ -1,33 +1,18 @@
-package assistant
+package gates
 
 import (
 	"cmp"
+	"errors"
+	"fmt"
+	"net/url"
 	"slices"
 	"strings"
-	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
-const (
-	todoBlockerKindTodoDone   = topology.TodoDone
-	todoBlockerKindPRMerged   = topology.PRMerged
-	todoBlockerKindManualWait = topology.ManualWait
-)
-
-type todoBlockerPRFact struct {
-	URL       string    `json:"url"`
-	State     string    `json:"state"`
-	Merged    bool      `json:"merged,omitempty"`
-	CheckedAt time.Time `json:"checked_at,omitzero"`
-}
-
-func (f todoBlockerPRFact) merged() bool {
-	return f.Merged || strings.EqualFold(strings.TrimSpace(f.State), "merged")
-}
-
-type todoBlockerSharedGroup struct {
+// SharedGroup is one target several to-dos wait on: how many, which to-dos, which blockers and of which kinds.
+type SharedGroup struct {
 	TargetRef  string   `json:"target_ref"`
 	Count      int      `json:"count"`
 	TodoIDs    []string `json:"todo_ids"`
@@ -35,9 +20,9 @@ type todoBlockerSharedGroup struct {
 	Kinds      []string `json:"kinds"`
 }
 
-// sharedActiveTodoBlockers aggregates active blockers sharing the same target_ref across
+// SharedBlockers aggregates active blockers sharing the same target_ref across
 // at least 2 distinct to-dos, sorted deterministically by Count descending then TargetRef ascending.
-func sharedActiveTodoBlockers(active []db.TodoBlockerRow) []todoBlockerSharedGroup {
+func SharedBlockers(active []db.TodoBlockerRow) []SharedGroup {
 	type acc struct {
 		todos    map[string]struct{}
 		blockers map[string]struct{}
@@ -71,7 +56,7 @@ func sharedActiveTodoBlockers(active []db.TodoBlockerRow) []todoBlockerSharedGro
 		}
 	}
 
-	var out []todoBlockerSharedGroup
+	var out []SharedGroup
 	for target, g := range byTarget {
 		if len(g.todos) < 2 {
 			continue
@@ -94,7 +79,7 @@ func sharedActiveTodoBlockers(active []db.TodoBlockerRow) []todoBlockerSharedGro
 		}
 		slices.Sort(kinds)
 
-		out = append(out, todoBlockerSharedGroup{
+		out = append(out, SharedGroup{
 			TargetRef:  target,
 			Count:      len(todoIDs),
 			TodoIDs:    todoIDs,
@@ -103,7 +88,7 @@ func sharedActiveTodoBlockers(active []db.TodoBlockerRow) []todoBlockerSharedGro
 		})
 	}
 
-	slices.SortFunc(out, func(a, b todoBlockerSharedGroup) int {
+	slices.SortFunc(out, func(a, b SharedGroup) int {
 		if c := cmp.Compare(b.Count, a.Count); c != 0 {
 			return c
 		}
@@ -112,7 +97,10 @@ func sharedActiveTodoBlockers(active []db.TodoBlockerRow) []todoBlockerSharedGro
 	return out
 }
 
-func normalizeTodoBlockerPRRef(raw string) string {
+// NormalizePRRef is a PR reference in the form blockers compare and store: trimmed and without a trailing slash, and
+// for an http or https URL with its scheme and host in lower case (its user info, path, query and fragment keep
+// theirs).
+func NormalizePRRef(raw string) string {
 	s := strings.TrimRight(strings.TrimSpace(raw), "/")
 	if s == "" {
 		return ""
@@ -138,4 +126,42 @@ func normalizeTodoBlockerPRRef(raw string) string {
 		authority = strings.ToLower(authority)
 	}
 	return lowerScheme + "://" + authority + suffix
+}
+
+const maxBlockedByPRURLs = 20
+
+// ParseBlockedByPRs validates and deduplicates external PR URLs for blocked_by_pr inputs (#16099).
+func ParseBlockedByPRs(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	if len(raw) > maxBlockedByPRURLs {
+		return nil, fmt.Errorf("blocked_by_pr accepts at most %d URLs", maxBlockedByPRURLs)
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		norm := NormalizePRRef(item)
+		if norm == "" {
+			return nil, errors.New("blocked_by_pr contains an empty URL")
+		}
+		u, err := url.Parse(norm)
+		if err != nil || !strings.EqualFold(u.Scheme, "https") || strings.TrimSpace(u.Host) == "" {
+			return nil, fmt.Errorf("blocked_by_pr URL %q must be a valid https:// URL", item)
+		}
+		key := strings.ToLower(norm)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, norm)
+	}
+	return out, nil
+}
+
+// LaterResolution reports whether row resolved after previous: a resolved row beats an unresolved one, and of two
+// resolved at the same instant the one with the greater id wins, so the latest does not depend on the rows' order.
+func LaterResolution(row, previous db.TodoBlockerRow) bool {
+	return row.ResolvedAt != nil && (previous.ResolvedAt == nil || row.ResolvedAt.After(*previous.ResolvedAt) ||
+		row.ResolvedAt.Equal(*previous.ResolvedAt) && row.ID > previous.ID)
 }

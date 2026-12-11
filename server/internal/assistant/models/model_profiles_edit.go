@@ -346,7 +346,7 @@ func checkTierCandidate(where string, c TierCandidate, stored []StoredLauncher, 
 		if !slices.Contains(proto.PermissionModes, c.PermissionMode) {
 			return profilePermissionModeErr(where, c.PermissionMode)
 		}
-		if slices.Contains([]string{"omp", "traex", "pi", "cursor"}, c.Launcher) {
+		if slices.Contains([]string{"omp", "traex", "pi"}, c.Launcher) {
 			return i18n.Err("assistant-models.err_permission_mode_unsupported")
 		}
 	}

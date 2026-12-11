@@ -215,6 +215,29 @@ type LocalCLIDefault struct {
 	Orchestrator   *OrchestratorConfig `json:"orchestrator,omitempty"`
 }
 
+// EffortRuleMode declares how clients determine selectable thinking efforts for models in a LauncherModels catalog:
+//   - "any":    a model's listed efforts, or all standard levels when a model does not list any
+//   - "listed": only the efforts explicitly listed on the selected model (none when empty)
+//   - "none":   this launcher does not accept a thinking effort
+type EffortRuleMode string
+
+const (
+	EffortRuleAny    EffortRuleMode = "any"
+	EffortRuleListed EffortRuleMode = "listed"
+	EffortRuleNone   EffortRuleMode = "none"
+)
+
+// EffortID names a selectable thinking effort level on the wire (e.g. "minimal", "low", "medium", "high", "xhigh", "max").
+type EffortID string
+
+// ModelEffortOption is one selectable thinking effort advertised by the server for an AgentModel, in display order
+// (weakest first). When picking this effort runs a distinct concrete model ID (for example Cursor effort variants
+// folded into one row), Model names that concrete ID; empty means the row's own ID is used.
+type ModelEffortOption struct {
+	ID    EffortID `json:"id"`
+	Model string   `json:"model,omitempty"`
+}
+
 // LauncherModels is what a launcher's agent offers in its /model menu, for "New agent"'s model picker
 // (node/launcher_models.go). No models: its agent has no list to ask for (a compatible CLI, a runtime's).
 type LauncherModels struct {
@@ -223,6 +246,9 @@ type LauncherModels struct {
 	// ModelPolicy is how this launcher's channel treats models not in Models: "fixed" (listed models only) or
 	// "passthrough" (any model ID accepted; Models are recommendations). Omitted by older nodes/hubs.
 	ModelPolicy ModelPolicyMode `json:"model_policy,omitempty"`
+	// EffortRule declares how clients determine selectable efforts for models in Models ("any", "listed", or "none").
+	// Optional for backward compatibility: when omitted, clients fall back to their legacy per-agent rule.
+	EffortRule EffortRuleMode `json:"effort_rule,omitempty"`
 	// Locked: why a model picked here would not reach the agent (the launcher fixes its own --model); empty: it would.
 	Locked string `json:"locked,omitempty"`
 	// SupportsStartModel: the node verified a new native omp session can take a model in this host.
@@ -258,6 +284,10 @@ type AgentModel struct {
 	// Efforts: the thinking efforts it takes, weakest first; none: no effort setting.
 	Efforts       []string `json:"efforts,omitempty"`
 	DefaultEffort string   `json:"default_effort,omitempty"`
+	// EffortOptions: ordered server-supplied thinking effort choices for this model, each optionally naming the concrete
+	// model ID run when that effort is selected. Clients display these verbatim when present without deriving per-agent
+	// effort rules; older clients continue reading Efforts and EffortModels.
+	EffortOptions []ModelEffortOption `json:"effort_options,omitempty"`
 	// ServiceTiers: the speed choices this model natively advertises (Codex's serviceTiers), unchanged.
 	ServiceTiers []ServiceTier `json:"service_tiers,omitempty"`
 	// Custom: an id the user typed that the agent's own list does not have, remembered on the hub for this machine

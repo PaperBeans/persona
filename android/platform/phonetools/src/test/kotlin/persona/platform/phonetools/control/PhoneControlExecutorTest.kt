@@ -364,6 +364,54 @@ class PhoneControlExecutorTest {
     }
 
     @Test
+    fun observeMasksACodeAlreadyHandedOutWhereItReappearsOnScreen() = runTest {
+        val fake = FakeScreenPort()
+        val executor = PhoneControlExecutor(
+            screenFactory = { fake },
+            masterEnabledProvider = { true },
+            safetyPolicyProvider = { SafetyGateConfig() },
+            deviceStateProvider = sampleDeviceState(),
+            handedOutCodes = fake.notifications::consumedCodes,
+        )
+        fake.notifications.record(
+            NotificationEntry("sms-7", "com.android.mms", "ShopApp", "Your login code is 640512", postedAtMs = System.currentTimeMillis()),
+        )
+        val fill = executor.execute(
+            testCall(
+                callId = "fill-7",
+                op = "action",
+                args = buildJsonObject {
+                    put("action", "fill_verification_code")
+                    putJsonObject("params") { put("otp_id", "sms-7") }
+                },
+            ),
+        )
+        assertTrue(fill.result!!["ok"]!!.jsonPrimitive.boolean)
+        assertEquals(listOf("640512"), fake.filledCodes)
+
+        // The field now shows the code; the next observe must not send it back.
+        fake.snapshot = sampleSnapshot().copy(
+            elements = sampleSnapshot().elements + UiElement(
+                ref = "@e2",
+                role = "edit",
+                name = "640512",
+                centerX = 500,
+                centerY = 900,
+                bounds = listOf(100, 850, 900, 950),
+                editable = true,
+                placeholder = "Code 640512",
+            ),
+            visibleTexts = listOf("Cart", "640512", "Enter code"),
+        )
+        val obs = executor.execute(testCall("obs-7", "observe"))
+        assertTrue(obs.ok)
+        val body = obs.result!!.toString()
+        assertFalse("observe must not echo a code it already handed out", body.contains("640512"))
+        assertTrue(body.contains("[otp-redacted]"))
+        assertTrue("other text is kept", body.contains("Enter code"))
+    }
+
+    @Test
     fun idempotencyDeduplicatesActionRetries() = runTest {
         val fake = FakeScreenPort()
         val executor = PhoneControlExecutor(

@@ -156,6 +156,8 @@ object MachineManagementModule {
         override suspend fun saveChannel(config: ChannelConfig, revision: Long?) = api().saveChannel(config, revision)
         override suspend fun deleteChannel(name: String, revision: Long?) = api().deleteChannel(name, revision)
         override suspend fun rollbackChannels(revision: Long?) = api().rollbackChannels(revision)
+        override suspend fun discovered(machine: String?) = api().discovered(machine)
+        override suspend fun saveDiscovered(update: persona.core.contracts.api.DiscoveredOptInUpdate) = api().saveDiscovered(update)
     }
 
     // The setup checklist's main-conversation steps: the selected group's hub, while its hello says assistant_readiness.
@@ -223,6 +225,7 @@ object MachineManagementModule {
         override suspend fun check(name: String, machine: String?) = api().check(name, machine)
         override suspend fun importPreview(machine: String, alias: String?) = api().importPreview(machine, alias)
         override suspend fun import(machine: String, providers: List<String>, alias: String?) = api().import(machine, providers, alias)
+        override suspend fun setDefaultPermissionMode(name: String, mode: String) = api().setDefaultPermissionMode(name, mode)
         override suspend fun parse(text: String) = api().parse(text)
     }
 

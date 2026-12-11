@@ -2026,6 +2026,21 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   the board's pending decisions (`todo_board_contract.go`), the to-do book's index (`todo_read_neighborhood.go`), the
   view's mapping to the root's triage, the push attention gate and the module's port (`modules_task_workspace.go`). The
   root's board tests build the root's listed rows and stay in the root; the package's own tests run on fake rows.
+- **The execution gates' rules** are `assistant/task/gates` (#7891; step 3 of the move plan on #19908): the rules of the
+  Core Task's gates that read no to-do, which are the blockers several to-dos wait on together, the normal form of a PR
+  a blocker waits for, the `blocked_by_pr` URL list, which resolution of a to-do's blockers came last, and the
+  weakest-link delivery gate over a task's target repositories with the "waiting on a PR" it shows.
+  `todo_blockers_engine.go` and `todo_repo_gate.go` moved with the codemod
+  (`server/scripts/assistant_extract/gates.map` has the replay command and the hand edits, so an open branch of #19908
+  can replay the move). It uses no `Service` member and holds no state, so it is a library with no `Host`, and the
+  `Service` gains no field. `gates_wire.go` keeps the root's side: `projectRepoGate`, which reads the root's `Todo`,
+  the gate states' root names, and one-line forwarders through which the files of #19908's lane and
+  `todo_after_ready.go` compile unchanged. The rest of the gates stays in the root: the blockers' reconciliation and the
+  PR watch (`todo_blockers_reconcile.go`, `todo_blocker_pr_watch.go`) read and write the to-do book and hand a resolved
+  round to supervision, and `acceptance_loop.go` reads the PR observations through the `Service`; the start readiness
+  (`todo_readiness.go`) is read through unexported fields by the root's start, placement and projection code; the gate
+  routes (`todo_blockers_routes.go`) write through the to-do book's topology write. The root's integration tests stay
+  in the root; the rules' own tests are the package's.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

@@ -256,11 +256,13 @@ type runtimeConn struct {
 	// pid is the process at the other end of the runtime socket; 0 when not known (a daemon's link, the Orca bridge,
 	// a system that does not tell). A runtime running the assistant vouches for its descendants' MCP servers
 	// (mcpAssistantOf). hostPIDs optionally records verified sibling desktop host PIDs (runtime.host_pids).
-	pid         int
-	procID      osproc.ProcIdentity
-	sameUser    bool // the process at the other end of the runtime socket runs as this node's user
-	hostPIDs    []int
-	hostProcIDs map[int]osproc.ProcIdentity
+	pid            int
+	procID         osproc.ProcIdentity
+	sameUser       bool // the process at the other end of the runtime socket runs as this node's user
+	hostPIDs       []int
+	hostProcIDs    map[int]osproc.ProcIdentity
+	sessionPIDs    map[int]string              // live worker PID -> session ID (reported via runtime.session_pids)
+	sessionProcIDs map[int]osproc.ProcIdentity // OS start identity per session worker PID (anti-reuse)
 	// superseded is true once a newer runtime.hello of the same runtime replaced this connection as stale (guarded by
 	// runtimeRegistry.mu).
 	superseded bool

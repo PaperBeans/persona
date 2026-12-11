@@ -40,8 +40,9 @@ import persona.platform.phonetools.PhoneToolSettings
 import java.io.File
 
 /**
- * Settings › This phone › Remote control: off by default, the switch turns it on, the accessibility row and the safety
- * switch appear, in each language (docs/protocol/i18n.md), light and dark. PNGs go to `build/i18n-shots/` (or
+ * Settings › This phone › Remote control: off by default, the switch turns it on, the accessibility and notification
+ * access rows and the two safety switches appear, and turning verification codes off hides notification access, in each
+ * language (docs/protocol/i18n.md), light and dark. PNGs go to `build/i18n-shots/` (or
  * `-Dpersona.shots=<dir>`).
  */
 @RunWith(AndroidJUnit4::class)
@@ -53,15 +54,28 @@ class PhoneControlSettingsUiTest {
     @After fun stop() = scope.cancel()
 
     @Config(sdk = [35], qualifiers = "en-w400dp-h1400dp-xhdpi")
-    @Test fun english() = run("en", "Remote screen control", "Off", "Accessibility needed", "Stop at payments and transfers")
+    @Test fun english() = run(
+        "en", "Remote screen control", "Off", "Accessibility needed", "Stop at payments and transfers",
+        "Verification codes from notifications", "Notification access",
+    )
 
     @Config(sdk = [35], qualifiers = "zh-w400dp-h1400dp-xhdpi")
-    @Test fun simplifiedChinese() = run("zh", "远程屏幕操控", "已关闭", "需要开启无障碍", "遇到付款和转账时停下")
+    @Test fun simplifiedChinese() = run("zh", "远程屏幕操控", "已关闭", "需要开启无障碍", "遇到付款和转账时停下", "从通知读取验证码", "通知使用权")
 
     @Config(sdk = [35], qualifiers = "ja-w400dp-h1400dp-xhdpi")
-    @Test fun japanese() = run("ja", "リモート画面操作", "オフ", "ユーザー補助が必要", "支払いと送金の前で止める")
+    @Test fun japanese() = run(
+        "ja", "リモート画面操作", "オフ", "ユーザー補助が必要", "支払いと送金の前で止める", "通知から認証コードを読み取る", "通知へのアクセス",
+    )
 
-    private fun run(language: String, title: String, off: String, needsA11y: String, paymentTitle: String) {
+    private fun run(
+        language: String,
+        title: String,
+        off: String,
+        needsA11y: String,
+        paymentTitle: String,
+        otpTitle: String,
+        notificationAccess: String,
+    ) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = PhoneToolSettings(context, HubScope("control-ui-$language", "one"), scope)
         val snapshot = {
@@ -89,6 +103,7 @@ class PhoneControlSettingsUiTest {
         assertFalse("off by default", settings.remoteControlEnabled.value)
         rule.onNodeWithText(off).assertExists()
         rule.onNodeWithText(paymentTitle).assertDoesNotExist()
+        rule.onNodeWithText(otpTitle).assertDoesNotExist()
         capture("phone-control-$language-off-light")
 
         rule.onNodeWithText(title).performClick()
@@ -97,6 +112,9 @@ class PhoneControlSettingsUiTest {
         assertTrue(settings.remoteControlEnabled.value)
         rule.onNodeWithText(needsA11y).assertExists()
         rule.onNodeWithText(paymentTitle).assertExists()
+        rule.onNodeWithText(otpTitle).assertExists()
+        rule.onNodeWithText(notificationAccess).assertExists()
+        assertTrue("verification codes on by default", settings.allowNotificationOtpAutoLogin.value)
         for (isDark in listOf(false, true)) {
             dark = isDark
             rule.waitForIdle()
@@ -105,6 +123,15 @@ class PhoneControlSettingsUiTest {
 
         rule.onNodeWithText(paymentTitle).performClick()
         rule.waitUntil(5_000) { !settings.blockRealPayment.value }
+
+        // Verification codes off: no notification access row, and nothing is read.
+        rule.onNodeWithText(otpTitle).performClick()
+        rule.waitUntil(5_000) { !settings.allowNotificationOtpAutoLogin.value }
+        rule.waitForIdle()
+        rule.onNodeWithText(notificationAccess).assertDoesNotExist()
+        dark = false
+        rule.waitForIdle()
+        capture("phone-control-$language-codes-off-light")
     }
 
     private fun capture(name: String) {

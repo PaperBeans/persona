@@ -60,6 +60,10 @@ func (s *Service) startResolvedFrom(ctx context.Context, r assistantwire.Resolve
 	return s.startResolved(ctx, r, params, launchCustodyMeta{Origin: origin})
 }
 
+func isSubagentOrigin(origin string) bool {
+	return origin == proto.SubagentOriginA2A || origin == proto.SubagentOriginDispatch || origin == proto.SubagentOriginSpawned
+}
+
 func (s *Service) recordCustodyResolvedLaunch(ctx context.Context, machine, session string, r assistantwire.ResolvedLaunchWire, meta launchCustodyMeta) {
 	if machine == "" || session == "" {
 		return
@@ -72,7 +76,10 @@ func (s *Service) recordCustodyResolvedLaunch(ctx context.Context, machine, sess
 	key := [2]string{machine, session}
 	cur := s.fleet.subagents[key]
 	cur.ResolvedLaunch, cur.Origin, cur.A2ATaskID = &cp, cmp.Or(cur.Origin, meta.Origin), cmp.Or(cur.A2ATaskID, meta.A2ATaskID)
-	if cur.ParentSession == "" && meta.ParentSession != "" {
+	// Only genuine subagent origins (a2a, dispatch, spawned) fold under a parent in the
+	// sidebar; top-level launches (assistant_start, task_plan, task_successor, review) keep
+	// their custody row in DB without setting ParentSession on the subagent fold index.
+	if isSubagentOrigin(meta.Origin) && cur.ParentSession == "" && meta.ParentSession != "" {
 		cur.ParentMachine, cur.ParentSession = meta.ParentMachine, meta.ParentSession
 	}
 	s.fleet.subagents[key] = cur

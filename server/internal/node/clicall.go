@@ -1086,18 +1086,22 @@ func (n *Node) runtimeAgentCaller(line []int, req sockRequest, claimed string) (
 		return "", false
 	}
 	id := ""
-	for i := runtimeIdx - 1; i >= 0; i-- {
-		env := paneEnvOfPID(line[i])
-		if len(env) == 0 {
-			continue
-		}
-		if raw := env[agyConversationEnv]; raw != "" && h.isAgyRuntime() {
-			id = n.runtimeAgySession(h, raw)
-			break
-		}
-		if sid := runtimeEnvSessionID(env); sid != "" {
-			id = sid
-			break
+	if pinned := n.runtimes.sessionForPID(h, line[runtimeIdx]); pinned != "" {
+		id = pinned
+	} else {
+		for i := runtimeIdx - 1; i >= 0; i-- {
+			env := paneEnvOfPID(line[i])
+			if len(env) == 0 {
+				continue
+			}
+			if raw := env[agyConversationEnv]; raw != "" && h.isAgyRuntime() {
+				id = n.runtimeAgySession(h, raw)
+				break
+			}
+			if sid := runtimeEnvSessionID(env); sid != "" {
+				id = sid
+				break
+			}
 		}
 	}
 	// A shared MCP stdio server spawned directly by a verified desktop host process (runtimeIdx == 1,

@@ -406,6 +406,20 @@ type Node struct {
 	ompTranscripts *ompTranscriptCache
 	ompFiles       map[string]string // omp session id -> the session file herdr's omp integration reported (ompresume.go)
 
+	// cursor reads Cursor CLI's conversations under ~/.cursor once the manager turns it on (node.configure
+	// cursor_history, cursor_history.go); off by default.
+	cursor cursorState
+	// cursorACPOff disables the default Cursor ACP start path so new Cursor starts fall back to terminal mode
+	// (node.configure cursor_acp, cursoracp_route.go); off (ACP enabled) by default.
+	cursorACPOff atomic.Bool
+	// cursorDefaultMode is the configured default permission mode for new Cursor sessions when no explicit
+	// permission_mode is passed (node.configure cursor_default_permission_mode); defaults to bypassPermissions.
+	cursorDefaultMode atomic.Pointer[string]
+	// cursorPanes: which conversation each Cursor pane runs and its turn (cursor_pane.go)
+	cursorPanes cursorPanes
+	// cursorAsk: when each open Cursor approval card was first seen (cursorask.go)
+	cursorAsk cursorAsks
+
 	// usageRetried: when a conversation's message was last sent again after its transcript's usage was repaired
 	// (assistant_usage.go): once in a while at most. Under mu; nil until the first.
 	usageRetried map[string]time.Time
@@ -736,8 +750,8 @@ func (n *Node) prepareAgentFiles() {
 	if err := n.writeClaudeConfig(); err != nil {
 		n.logger.Printf("write claude config: %v", err)
 	}
-	n.ensureAgyHooks()
-	n.ensureAgyDesktopMCP()
+	n.ensureAgyHooks()      // agyhooks.go
+	n.ensureAgyDesktopMCP() // agy_desktop_mcp.go
 }
 
 // Serve runs the manager protocol for one session using injected local services.
@@ -747,7 +761,6 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	if n.keeper != nil {
 		defer n.handOverAssistants() // last, once nothing of this connection runs (assistant_keep.go)
 	}
-
 	n.sessionConfigReady = make(chan struct{})
 	n.assistantConfigReady = make(chan struct{})
 	n.sessionListingPending.Store(true)
@@ -1781,6 +1794,12 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		// Manager-leased app_server or terminal route bypasses runtime interception (#12604).
 	} else if pane, a, held := n.agyOpenCall(method, p.SessionID); held {
 		return n.agyHeldCall(ctx, method, p.SessionID, pane, a, params, paneMessage{Text: p.Text, Images: p.Images, Source: p.MessageSource})
+	} else if a, ok := n.agent(p.SessionID); ok && a.Agent == cursorAgent {
+		// A live Cursor pane owns its conversation (cursor-cli-<uuid> or fallback cursor-<pane>) ahead of both the
+		// optional cursor-cli companion and the built-in disk history reader, so send/interrupt/approve/terminal work.
+		if res, err, handled := n.workAgentCalls(ctx, method, p.SessionID, a, params, paneMessage{Text: p.Text, Images: p.Images, Source: p.MessageSource}); handled {
+			return res, err
+		}
 	} else if h, err := n.runtimeFor(ctx, method, p.SessionID); err != nil {
 		return nil, err
 	} else if h != nil {
@@ -1797,6 +1816,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if res, err, handled := n.ompOfflineCalls(ctx, method, p.SessionID, params); handled {
 			return res, err
 		}
+	} else if n.cursorStored(method, p.SessionID) { // a Cursor CLI conversation read from disk (cursor_history.go)
+		return n.cursorOfflineCalls(ctx, method, p.SessionID, params)
 	} else if a, ok := n.agent(p.SessionID); ok && (a.Agent == cursorAgent || a.Agent == agyAgent) {
 		// Herdr drives the pane (workagent.go). Messages go through agent.prompt, and Persona sends Esc through
 		// herdr to interrupt. Agy reads the verified pane conversation when available. Cursor shows a terminal notice.
@@ -1980,6 +2001,16 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			// in a full configuration or a partial one of its own (nodeproto.OwnerLines). Another partial update omits
 			// it; a full configuration without it is a manager that takes nothing.
 			ManagerFeatures *[]string `json:"manager_features"`
+			// CursorHistory: list this computer's Cursor CLI conversations read-only (cursor_history.go), sent by the
+			// manager while Cursor is switched on for it under Settings › discovered tools. nil leaves it as it is,
+			// except that a full configuration without it (an older manager) turns it off.
+			CursorHistory *bool `json:"cursor_history"`
+			// CursorACP: master switch for starting new Cursor sessions through `cursor-agent acp` instead of a
+			// terminal pane (cursoracp_route.go). Defaults to true when omitted.
+			CursorACP *bool `json:"cursor_acp"`
+			// CursorDefaultPermissionMode: default permission mode for new Cursor sessions when no explicit
+			// permission_mode is passed (cursoracp_route.go, cursoracp_bridge.go). Defaults to bypassPermissions.
+			CursorDefaultPermissionMode *string `json:"cursor_default_permission_mode"`
 		}
 		if err := json.Unmarshal(params, &c); err != nil {
 			return nil, err
@@ -2026,9 +2057,21 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if c.ManagerFeatures != nil || c.MachineID != "" {
 			n.managerOwnerLines.Store(c.ManagerFeatures != nil && slices.Contains(*c.ManagerFeatures, assistantwire.ManagerFeatureOwnerLines))
 		}
+		if c.CursorHistory != nil {
+			n.setCursorHistory(*c.CursorHistory)
+		} else if c.MachineID != "" {
+			n.setCursorHistory(false) // the manager's own call follows a new connection's configuration
+		}
+		if c.CursorACP != nil {
+			n.setCursorACP(*c.CursorACP)
+		}
+		if c.CursorDefaultPermissionMode != nil {
+			n.setCursorDefaultPermissionMode(*c.CursorDefaultPermissionMode)
+		}
 		if c.ClaudeDirs != nil || ((c.HubFeatures == nil || c.MachineID != "") &&
 			c.Keep == nil && c.AgyIdleCompaction == nil && c.PendingInteractionSessions == nil &&
-			c.BotmuxOwnerUnionID == nil && c.ManagerFeatures == nil && c.CodexDirsBlocked == nil) { // partial updates leave the directories
+			c.BotmuxOwnerUnionID == nil && c.ManagerFeatures == nil && c.CodexDirsBlocked == nil &&
+			c.CursorHistory == nil && c.CursorACP == nil && c.CursorDefaultPermissionMode == nil) { // partial updates leave the directories
 			n.setKnownClaudeDirsWithExplicit(c.ClaudeDirs, c.ClaudeConfigDirs)
 		}
 		if c.ClaudeDirsBlocked != nil {
@@ -2409,12 +2452,12 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if p.ResumeSessionID == "" {
 			p.TaskInstructions = n.agentStartRules(p.TaskInstructions)
 		}
-		speed, err := n.prepareSessionStartSpeed(ctx, p.Speed, p.Launcher, p.Host, p.ResumeSessionID)
+		speed, err := n.prepareSessionStartSpeed(ctx, p.Speed, p.Launcher, p.AgentType, p.Host, p.ResumeSessionID)
 		if err != nil {
 			return nil, err
 		}
 		p.Speed = speed
-		if err := n.checkStartServiceTier(withStartHost(ctx, p.Host), p.ServiceTier, p.Speed, p.Launcher, p.ResumeSessionID); err != nil {
+		if err := n.checkStartServiceTier(withStartHost(ctx, p.Host), p.ServiceTier, p.Speed, p.Launcher, p.AgentType, p.ResumeSessionID); err != nil {
 			return nil, err
 		}
 		rawPrompt := p.Prompt
@@ -2425,7 +2468,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			echoImages = len(p.Images)
 			startCtx := withStartHost(ctx, p.Host)
 			runtime, _ := n.startRuntimeIn(startCtx, p.Launcher)
-			if p.ResumeSessionID == "" && runtime != nil && (runtime.id() == agyAgent || runtime.id() == agyDesktopRuntimeID) && !n.usesAgyPane(startCtx, p.Launcher, p.AgentType) {
+			if (p.ResumeSessionID == "" && runtime != nil && (runtime.id() == agyAgent || runtime.id() == agyDesktopRuntimeID) && !n.usesAgyPane(startCtx, p.Launcher, p.AgentType)) ||
+				n.willRouteCursorACPStart(ctx, p.Host, p.InPane, p.ResumeSessionID, p.Launcher, p.AgentType) {
 				runtimeImages = p.Images
 			} else {
 				paths, err := n.saveImages(p.Images)
@@ -2641,6 +2685,11 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			if s, instead, err, ok := n.runtimeStart(withStartHost(ctx, p.Host), rp); ok {
 				res, err := n.creationResultWithTodo(s, err, p.ResumeSessionID, p.CreationID, p.Incarnation, p.TodoCreationID, taskSpace)
 				return withInstead(res, err, instead)
+			}
+		}
+		if method == "session.start" {
+			if s, err, ok := n.tryStartCursorACP(ctx, p.Host, p.InPane, p.ResumeSessionID, p.Launcher, p.AgentType, rp); ok {
+				return n.creationResultWithTodo(s, err, p.ResumeSessionID, p.CreationID, p.Incarnation, p.TodoCreationID, taskSpace)
 			}
 		}
 		if err := n.checkStartHost(p.Host); err != nil {

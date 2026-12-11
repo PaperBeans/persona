@@ -483,8 +483,12 @@ func mergeLaunchersWithAgyEnv(out string) (list []proto.Launcher, codex map[stri
 		{"agy", agyAgent, "Antigravity CLI", agyPath},
 	} {
 		if _, listed := helperRows[bin.name]; strings.TrimSpace(bin.path) != "" && !listed && codex[bin.name] == nil {
-			list = append(list, proto.Launcher{Name: bin.name, Agent: bin.agent, Source: "zshrc",
-				DisplayName: bin.displayName, RuntimeFallback: bin.agent == agyAgent && !taken[bin.name]})
+			l := proto.Launcher{Name: bin.name, Agent: bin.agent, Source: "zshrc",
+				DisplayName: bin.displayName, RuntimeFallback: bin.agent == agyAgent && !taken[bin.name]}
+			if bin.agent == cursorAgent {
+				l.PermissionModes = cursorACPPermissionModes
+			}
+			list = append(list, l)
 			if bin.agent == agyAgent && taken[bin.name] {
 				if proxyEnv, ok := parseAgyProxyShellOverride(aliases, agyFuncDef); ok {
 					agyEnvs[agyAgent] = proxyEnv

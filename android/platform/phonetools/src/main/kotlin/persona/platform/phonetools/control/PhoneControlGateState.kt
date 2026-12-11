@@ -19,6 +19,11 @@ object PhoneControlGateState {
 
     fun isOtpIngestionActive(): Boolean = masterEnabled.get() && otpAllowed.get()
 
+    /** Buffers one notification from [PhoneControlNotificationListener]; dropped unless both switches are on. */
+    fun recordNotification(entry: NotificationEntry) {
+        if (isOtpIngestionActive()) notificationBuffer.record(entry)
+    }
+
     fun update(master: Boolean, otp: Boolean) {
         masterEnabled.set(master)
         otpAllowed.set(otp)

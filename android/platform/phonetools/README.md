@@ -93,5 +93,12 @@ tap or type while a task runs. It is off by default and needs the app's accessib
 - Safety gates (`control/SafetyGatePolicy`) stop before payments and transfers (switchable, on by default), and always
   before biometric prompts and puzzle or slider checks. A gated action is not performed: the call returns it as gated,
   and the extension waits for the person to finish that step on the phone (until its own timeout).
-- Not here yet: a virtual display, the on-phone task overlay (pause, take over, stop) and verification codes read from
-  notifications. Until the notification listener lands, `otp_consume` finds no code.
+- Verification codes (`control/PhoneControlNotificationListener`): once the person grants notification access, the
+  listener keeps recent notifications in memory (at most 64, never on disk, Persona's own skipped) while Remote screen
+  control and "Verification codes from notifications" (on by default) are both on; turning either off clears them.
+  `fill_verification_code` types a code into a field on the phone without returning it; `read_verification_code` and
+  `otp_consume` hand one code to the caller, once. `observe` only reports that a code is available (`otp_meta`, with
+  the code masked in its preview), and masks a code already handed out where it shows on screen again. Nothing logs
+  the notification text or a code. With verification codes off, these actions return as gated
+  (`login_verification`) and the task waits for the person.
+- Not here yet: a virtual display and the on-phone task overlay (pause, take over, stop).

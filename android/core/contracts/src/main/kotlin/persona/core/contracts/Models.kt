@@ -464,6 +464,10 @@ data class SessionCapabilities(
     @SerialName("permission_modes") val permissionModes: List<String>? = null,
     /** Reply to asynchronous questions without granting general approval support. */
     @SerialName("answer_questions") val answerQuestions: Boolean = false,
+    /** Queue items can be edited, deleted or reordered through `POST …/queue`; null from an older node. */
+    @SerialName("queue_edit") val queueEdit: Boolean? = null,
+    /** Queued messages can be sent immediately through `POST …/queue/send-now`; null from an older node. */
+    @SerialName("queue_send_now") val queueSendNow: Boolean? = null,
 )
 
 /**

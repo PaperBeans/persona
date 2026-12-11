@@ -44,7 +44,8 @@ internal fun phoneControlStatus(enabled: Boolean, accessibility: Boolean): Phone
 
 /**
  * Settings › Connectors › This phone › Remote control: the switch (off by default), its status, the accessibility
- * permission it needs, the battery notice and the payment safety switch. [revision] changes whenever the screen
+ * permission it needs, notification access while verification codes are on, the battery notice and the two safety
+ * switches (verification codes from notifications, stop at payments). [revision] changes whenever the screen
  * resumes, so permissions granted in Android's settings show at once.
  */
 @Composable
@@ -58,8 +59,10 @@ internal fun PhoneControlSection(
     val scope = rememberCoroutineScope()
     val enabled by settings.remoteControlEnabled.collectAsStateWithLifecycle()
     val blockPayment by settings.blockRealPayment.collectAsStateWithLifecycle()
+    val allowOtp by settings.allowNotificationOtpAutoLogin.collectAsStateWithLifecycle()
     val service by PhoneControlAccessibilityService.instance.collectAsStateWithLifecycle()
-    val current = remember(revision, enabled, blockPayment, service) { snapshot() }
+    val listener by PhoneControlNotificationListener.isConnected.collectAsStateWithLifecycle()
+    val current = remember(revision, enabled, blockPayment, allowOtp, service, listener) { snapshot() }
     val toggleFailed = stringResource(R.string.phonetools_error_toggle)
     val settingsFailed = stringResource(R.string.phonetools_error_settings)
     fun openSettings(open: () -> Unit) {
@@ -107,27 +110,19 @@ internal fun PhoneControlSection(
                     Modifier.fillMaxWidth().padding(Tokens.Space.l),
                     verticalArrangement = Arrangement.spacedBy(Tokens.Space.s),
                 ) {
-                    Text(
-                        stringResource(R.string.phonetools_control_perm_a11y_title),
-                        style = PersonaTheme.type.headline,
-                        color = PersonaTheme.palette.ink,
+                    PermissionRow(
+                        title = stringResource(R.string.phonetools_control_perm_a11y_title),
+                        detail = stringResource(R.string.phonetools_control_perm_a11y_detail),
+                        granted = current.permissions.accessibility,
+                        onOpen = { openSettings { PhoneControlPermissionsChecker.openAccessibilitySettings(context) } },
                     )
-                    Text(
-                        stringResource(R.string.phonetools_control_perm_a11y_detail),
-                        style = PersonaTheme.type.caption,
-                        color = PersonaTheme.palette.ink2,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalAlignment = Alignment.CenterVertically) {
-                        val granted = current.permissions.accessibility
-                        JTag(
-                            stringResource(if (granted) R.string.phonetools_status_granted else R.string.phonetools_status_denied),
-                            status = if (granted) Status.Unread else Status.NeedsYou,
-                        )
-                        JButton(
-                            stringResource(R.string.phonetools_control_open_settings),
-                            { openSettings { PhoneControlPermissionsChecker.openAccessibilitySettings(context) } },
-                            kind = JButtonKind.Secondary,
-                            size = JButtonSize.Small,
+                    if (allowOtp) {
+                        PermissionRow(
+                            title = stringResource(R.string.phonetools_control_perm_notif_title),
+                            detail = stringResource(R.string.phonetools_control_perm_notif_detail),
+                            granted = current.permissions.notificationListener,
+                            onOpen = { openSettings { PhoneControlPermissionsChecker.openNotificationListenerSettings(context) } },
+                            modifier = Modifier.padding(top = Tokens.Space.s).testTag("phonetools-control-notification-access"),
                         )
                     }
                     if (!current.permissions.batteryOptimizationIgnored) {
@@ -139,6 +134,24 @@ internal fun PhoneControlSection(
                         )
                     }
                 }
+                JDivider()
+                JSwitchRow(
+                    title = stringResource(R.string.phonetools_control_gate_otp_title),
+                    checked = allowOtp,
+                    subtitle = stringResource(R.string.phonetools_control_gate_otp_detail),
+                    subtitleLines = Int.MAX_VALUE,
+                    titleLines = 2,
+                    onCheckedChange = { value ->
+                        scope.launch {
+                            try {
+                                settings.setAllowNotificationOtpAutoLogin(value)
+                                onError(null)
+                            } catch (_: Exception) {
+                                onError(toggleFailed)
+                            }
+                        }
+                    },
+                )
                 JDivider()
                 JSwitchRow(
                     title = stringResource(R.string.phonetools_control_gate_payment_title),
@@ -164,6 +177,33 @@ internal fun PhoneControlSection(
                     color = PersonaTheme.palette.ink3,
                 )
             }
+        }
+    }
+}
+
+/** A system permission remote screen control needs: what it is for, whether it is granted, and a shortcut to grant it. */
+@Composable
+private fun PermissionRow(
+    title: String,
+    detail: String,
+    granted: Boolean,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
+        Text(title, style = PersonaTheme.type.headline, color = PersonaTheme.palette.ink)
+        Text(detail, style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2)
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalAlignment = Alignment.CenterVertically) {
+            JTag(
+                stringResource(if (granted) R.string.phonetools_status_granted else R.string.phonetools_status_denied),
+                status = if (granted) Status.Unread else Status.NeedsYou,
+            )
+            JButton(
+                stringResource(R.string.phonetools_control_open_settings),
+                onOpen,
+                kind = JButtonKind.Secondary,
+                size = JButtonSize.Small,
+            )
         }
     }
 }

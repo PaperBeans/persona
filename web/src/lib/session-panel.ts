@@ -29,7 +29,7 @@ function rowEfforts(engine: string, m: AgentModel, listed: boolean, current: boo
   if (engine === "agy") return [];
   if (current && !sessionSwitches(s).effort) return [];
   if (current && s.efforts?.length) return s.efforts;
-  if (listed && !m.custom) return m.efforts ?? [];
+  if (listed && !m.custom) return m.effort_options !== undefined ? m.effort_options.map((o) => o.id) : (m.efforts ?? []);
   return engine === "claude" ? ALL_EFFORTS : [];
 }
 

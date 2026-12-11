@@ -2593,7 +2593,7 @@ func interactivePermissionRuntimeHost(instanceID string) bool {
 // headlessPermissionRuntimeInstance reports runtime instance IDs whose own permission bridge is headless ACP.
 func headlessPermissionRuntimeInstance(instanceID string) bool {
 	switch instanceID {
-	case "agy", "grok", "grok-chat", "opencode":
+	case "agy", "grok", "grok-chat", "opencode", "cursor-acp":
 		return true
 	}
 	return false

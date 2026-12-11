@@ -4,7 +4,7 @@ import { Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRe
 import { formatList, t } from "../../i18n";
 import { useApprovalReview } from "./ApprovalReview";
 import { offersHandBack } from "../../lib/card-actions";
-import { approvalAction, approvalCommand, sentenceCaseActions } from "../../lib/approval-action";
+import { approvalAction, approvalCommand, isDangerousConfirmImpact, sentenceCaseActions } from "../../lib/approval-action";
 import { alwaysScope, offersAlways } from "../../lib/always-scope";
 import { gatedCommandRiskLabel } from "../../lib/inbox";
 import { lazyPage } from "../../lib/lazy-page";
@@ -161,8 +161,8 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
     void goAllow(body, "allow");
   };
   const allowAlways = () => {
-    if (anyBusy || sending.current || !canAllow || editable.changed || sender.hasOptions || hasHardBlocks) return;
-    if (review.request("allow")) return;
+    if (anyBusy || sending.current || !canAllow || editable.changed || sender.hasOptions || hasHardBlocks || ix.fields?.length) return;
+    if (review.request("always")) return;
     const body = allowResolution();
     if (body) void goAllow({ ...body, always: true }, "always");
   };
@@ -177,6 +177,10 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
     }
     const body = allowResolution();
     if (!body) return;
+    if (choice === "always") {
+      void goAllow({ ...body, always: true }, "always");
+      return;
+    }
     void goAllow(body, "allow");
   };
   // Enter allows (the Allow button), except while the independent question
@@ -197,6 +201,8 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
     ? t(`approval-action.${impactLine}`) : t(`approval-impact.${impactLine}`)];
   if (gated?.risk === "unknown" && impactLine !== "unknown") subtitleParts.push(t("chat-interactions.gated_script_unknown"));
   if (gated?.local_files) subtitleParts.push(t("chat-interactions.gated_local_files"));
+  const dangerousConfirm = isDangerousConfirmImpact(review.impact);
+  const canOfferAlways = !dangerousConfirm && !hasHardBlocks && !ix.fields?.length && !sender.hasOptions && offersAlways(ix) && !editable.changed;
   const dotTone = impactLine === "local_read" || impactLine === "local_change" && !review.impact ? "needs" : "warm";
   return (
     <Card
@@ -237,8 +243,8 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
             </Button>
             <RowConfirm open={confirming && canAllow} onCancel={review.cancel} onConfirm={confirm} alignEnd
               confirm={t("approval-impact.confirm")} busy={anyBusy} trigger={<span className="flex flex-wrap items-center justify-end gap-2">
-              {/* Only where an Always is kept (offersAlways): never on the manager's own cards or sender-option cards. */}
-              {!review.impact && !sender.hasOptions && offersAlways(ix) && !editable.changed && (
+              {/* Only where an Always is kept (offersAlways): never on the manager's own cards, fields, sender-option cards, or dangerous outward actions while confirmation is on. */}
+              {canOfferAlways && (
                 <Button tone="secondary" busy={busy === "always"} disabled={anyBusy || !canAllow} onClick={allowAlways} className="rounded-control">
                   {t("chat-interactions.always_allow")}
                 </Button>
@@ -289,7 +295,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
       ))}
       {editable.editor}
       {questionOpen && <Suspense fallback={null}><ApprovalQuestion ix={ix} busy={anyBusy} onClose={closeQuestion} editor={question} /></Suspense>}
-      {!review.impact && !sender.hasOptions && alwaysScope(ix) && <p className="mt-2 text-label leading-relaxed text-ink-3">{alwaysScope(ix)}</p>}
+      {canOfferAlways && alwaysScope(ix) && <p className="mt-2 text-label leading-relaxed text-ink-3">{alwaysScope(ix)}</p>}
     </Card>
   );
 }

@@ -752,6 +752,7 @@ export const Composer = memo(function Composer({
   const overflowMeter = useSyncExternalStore(
     subscribeContextMeterOverflow,
     () => (wantsOverflowMeter ? getContextMeterOverflow(draftKey) : null),
+    () => (wantsOverflowMeter ? getContextMeterOverflow(draftKey) : null),
   );
   const hasPlusTrigger = composerPlacements.showOpenAttachments || composerPlacements.pinnedMenuActions.some((id) =>
     id === "core/composer.reference-file" || id === "core/composer.reference-session" || id === "core/composer.reference-skill",

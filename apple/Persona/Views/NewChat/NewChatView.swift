@@ -278,7 +278,7 @@ struct NewChatView: View {
     private var presetSentEffort: String? {
         if isOrchestratorActive { return nil }
         if codex { return listsModes ? providerEffortSent : nil }
-        return limitedModes ? providerEffortSent : (effort.isEmpty ? nil : effort)
+        return usesProviderEffort ? providerEffortSent : (effort.isEmpty ? nil : effort)
     }
 
     /// What of the picked preset this start would leave out, once its own model-list request has settled. A missing or
@@ -308,9 +308,16 @@ struct NewChatView: View {
         return typesWithoutList && ModelID.isValid(pickedModel) ? pickedModel : nil
     }
 
-    /// The efforts the model that will run takes (all of them when that is not known; none for a Paseo provider other
-    /// than Claude Code and Codex then, `StartModes.efforts`).
-    private var effortOptions: [SessionModes.Option] { StartModes.efforts(known: modelChoice?.efforts, for: runEntry) }
+    /// The efforts the model that will run takes: rendered directly from server-supplied `effort_options` / `effort_rule`
+    /// when present, otherwise falling back to legacy launcher rules (`StartModes.efforts`).
+    private var effortOptions: [SessionModes.Option] {
+        StartModes.efforts(
+            known: modelChoice?.efforts,
+            for: runEntry,
+            rule: modelChoice?.effortRule,
+            serverSupplied: modelChoice?.hasServerEffortOptions == true
+        )
+    }
 
     /// The launcher that will run, as this computer lists it; nil before its launchers are in.
     private var runEntry: Launcher? { launchers.first(where: { $0.name == runLauncher }) }
@@ -320,6 +327,11 @@ struct NewChatView: View {
     /// and Codex on an older computer (#8144). Use Launcher's and, where it has one, Allow Everything, picked in
     /// `providerMode`; only the efforts its model lists, picked in `providerEffort`.
     private var limitedModes: Bool { StartModes.limited(runEntry) }
+    /// Effort is scoped to the current sheet (`providerEffort`, never saved over Claude's remembered effort): either a
+    /// limited-mode launcher or one whose catalog declares a non-"any" `effort_rule` ("listed" or "none").
+    private var usesProviderEffort: Bool {
+        limitedModes || modelChoice?.effortRule == "listed" || modelChoice?.effortRule == "none"
+    }
     /// The launcher lists the modes a start on it takes (#8261): a Codex of Paseo's takes them too, and its chat can
     /// switch between them, which the footer says.
     private var listsModes: Bool { StartModes.listed(runEntry) != nil }
@@ -782,6 +794,13 @@ struct NewChatView: View {
                 guard !presetNeedsModels else { return }
                 settleEffort(ids)
             }
+            .onChange(of: usesProviderEffort) { _, scoped in
+                guard scoped, let tier = pickedTier, !OrchestratorModelLogic.isOrchestratorModelID(tier.model) else { return }
+                if providerEffort.isEmpty, let tierEffort = tier.effort, !tierEffort.isEmpty {
+                    providerEffort = tierEffort
+                    effort = ""
+                }
+            }
             .onAppear {
                 if prompt.isEmpty { prompt = initialPrompt }
                 if !forwardedAttached {
@@ -892,9 +911,9 @@ struct NewChatView: View {
     }
 
     private var effortByHand: Binding<String> {
-        Binding(get: { limitedModes ? providerEffort : effort }, set: { value in
+        Binding(get: { usesProviderEffort ? providerEffort : effort }, set: { value in
             clearPickedTier()
-            if limitedModes { providerEffort = value } else { effort = value }
+            if usesProviderEffort { providerEffort = value } else { effort = value }
         })
     }
 
@@ -1258,9 +1277,9 @@ struct NewChatView: View {
 
     /// Drops an effort only after the list for the launcher and model that will run has settled.
     private func settleEffort(_ ids: [String]) {
-        // Only the picker on screen: the remembered Claude Code effort is not dropped for a limited launcher's model,
-        // whose own pick is `providerEffort`.
-        if limitedModes {
+        // Only the picker on screen: the remembered Claude Code effort is not dropped for a provider-scoped launcher's
+        // model, whose own pick is `providerEffort`.
+        if usesProviderEffort {
             if !providerEffort.isEmpty, !ids.contains(providerEffort) { providerEffort = "" }
         } else if !effort.isEmpty, !ids.contains(effort) { effort = "" }
     }
@@ -1393,15 +1412,15 @@ struct NewChatView: View {
             let s = try await api.start(.init(machineID: ref.id, cwd: dir, launcher: launcher, prompt: nil,
                                               workspaceID: targetPreset?.workspaceID, host: targetPreset?.host,
                                               permissionMode: StartModes.sent(startMode, for: runEntry),
-                                              effort: isOrchestratorActive ? nil : (limitedModes ? providerEffortSent : (effort.isEmpty ? nil : effort)),
+                                              effort: isOrchestratorActive ? nil : (usesProviderEffort ? providerEffortSent : (effort.isEmpty ? nil : effort)),
                                               model: sentModel, tabName: name.isEmpty ? nil : name,
                                               async: true, nameHint: nameHint ?? (p.isEmpty ? nil : p), todoID: todoID,
                                               ultracode: sendsUltracode ? true : nil,
                                               orchestrator: sentOrchestrator))
             if !unifiedModels {
                 UserDefaults.standard.set(launcher, forKey: "launcher.\(machineID)")
-                // The remembered effort is Claude Code's: a limited launcher's start leaves it as it was (#8261).
-                if !limitedModes { UserDefaults.standard.set(effort, forKey: "effort.\(machineID)") }
+                // The remembered effort is Claude Code's: a provider-scoped launcher's start leaves it as it was (#8261).
+                if !usesProviderEffort { UserDefaults.standard.set(effort, forKey: "effort.\(machineID)") }
             }
             // The remembered mode is Claude Code's: a limited launcher's start leaves it as it was.
             if !limitedModes { UserDefaults.standard.set(mode, forKey: "mode.\(machineID)") }

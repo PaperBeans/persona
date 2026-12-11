@@ -14,6 +14,9 @@ data class NotificationEntry(
 ) {
     val combinedText: String
         get() = listOf(title, text, subText).filter { it.isNotBlank() }.joinToString(" ")
+
+    /** Never prints the text: it may hold a verification code. */
+    override fun toString(): String = "NotificationEntry(id=$id, packageName=$packageName, postedAtMs=$postedAtMs)"
 }
 
 data class ExtractedOtp(
@@ -32,6 +35,9 @@ data class ExtractedOtp(
         postedAtMs = postedAtMs,
         redactedPreview = redactedPreview,
     )
+
+    /** Never prints the code. */
+    override fun toString(): String = "ExtractedOtp(otpId=$otpId, packageName=$packageName, postedAtMs=$postedAtMs)"
 }
 
 /**
@@ -142,6 +148,17 @@ class NotificationBuffer(
     }
 
     fun size(): Int = synchronized(lock) { entries.size }
+
+    /**
+     * The codes already handed out (read, filled or consumed) that are still buffered, so the executor can mask them
+     * where they reappear on screen, for example in the field they were typed into.
+     */
+    fun consumedCodes(): Set<String> = synchronized(lock) {
+        entries.asSequence()
+            .filter { it.id in consumedIds }
+            .mapNotNull { OtpExtractor.extract(it)?.code }
+            .toSet()
+    }
 
     fun clear() {
         synchronized(lock) {

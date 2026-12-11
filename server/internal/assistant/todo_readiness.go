@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/gates"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -157,7 +158,7 @@ func (s *Service) evaluateTodoReadiness(ctx context.Context, todo Todo, task Pla
 	}
 	var last db.TodoBlockerRow
 	for _, row := range rows {
-		if (!row.LegacyAfter || row.EdgeEpoch > 1) && laterBlockerResolution(row, last) {
+		if (!row.LegacyAfter || row.EdgeEpoch > 1) && gates.LaterResolution(row, last) {
 			last = row
 		}
 		switch row.State {

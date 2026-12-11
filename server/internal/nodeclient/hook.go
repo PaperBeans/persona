@@ -79,6 +79,10 @@ func RunHook(ctx context.Context, args []string, stdin io.Reader, stdout io.Writ
 		RunAgyHook(ctx, args[1:], stdin, stdout, os.Getenv)
 		return
 	}
+	if len(args) > 0 && args[0] == CursorFlag { // an entry in the Cursor CLI's user hooks: report only, prints {}
+		RunCursorHook(ctx, args[1:], stdin, stdout, os.Getenv)
+		return
+	}
 	input, err := io.ReadAll(stdin)
 	if err != nil || !json.Valid(input) {
 		return
