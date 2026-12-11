@@ -966,6 +966,13 @@ background report counts as activity even when agy emits no matching ACP notific
 to resume the prompt. The next model step still comes from agy. If the prompt stays inactive, the companion replaces
 the worker only when it can do so without stopping other work on that process.
 
+A Swarm coordinator parked in `swarm_wait` sends no ACP update while the workers it woke run in the same `agy acp`
+process (#29258). The watchdog and the stalled-worker replacement therefore count a worker listed in the coordinator's
+`.system_generated/swarm/members.json` (not killed, not the coordinator) as live work while agy's summary says it is
+running and its own conversation files changed within the watchdog window. A summary row that an exited process left
+running does not count, so a Swarm where nothing moves still ends the wait and replaces the process on the original
+timeout. Rows left running that way are not cleared here.
+
 CLI companion sessions and herdr panes show images from exported tool results. Conversation pages carry only image
 references; Persona loads the bytes when an image is shown. It accepts PNG, JPEG, GIF and WebP up to 1,152 KiB from
 the result's inline data or local file. The Desktop companion still omits these images.
