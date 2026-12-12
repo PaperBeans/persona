@@ -2767,6 +2767,18 @@ A browser-local experiment outside the seen-tracking catalog: **Keep the sidebar
 sidebar's scroll (`holdSidebarScroll`) instead of revealing the same Agent in the Agents section; clicks in the Agents
 section always reveal. Off, nothing changes.
 
+**Graph cards that fit a phone** (#30400, `web/src/lib/labs-graph-narrow.ts`) is a browser-local experiment outside the
+seen-tracking catalog, stored under `persona.labs.graph_narrow` (`web/src/lib/labs.ts`), off by default; nothing reaches the
+hub, because the look depends on this window's width. On, every graph draws a 6 px arrowhead at the end of each edge and wraps
+a node title to two lines. Top to bottom, `web/src/lib/graph-route.ts` draws the lines and labels: an edge into the next row
+ends at its own point along its target's top, an edge that skips rows or goes back up runs in a lane outside the nodes (never
+under a node box), and a label sits on one line beside its own edge on a spot that covers no node, fold control, line or other
+label, cut with an ellipsis when only a narrower spot is free (the row gap is 20 px taller when the graph has labels). A graph whose inline canvas is narrower than 600 px and whose view sets no `direction` is laid out top to bottom with
+the narrow node pitch (152 wide, 180 apart) and drawn as a still preview as tall as the fitted drawing needs (200 px to 70% of
+the window): a swipe that starts on it scrolls the chat, and a tap opens Full screen, which opens the whole graph when it fits
+at 50% or more. A view that sets `direction` keeps it. Settings › Labs shows a live Before / After miniature beside the switch.
+Off, the graph is drawn exactly as before. Graduation or removal is tracked in #30400.
+
 **Expand main chat tasks in the sidebar** (#22401) is no longer in Labs: #29760 replaced it with **Expand tasks & agents
 in sidebar** under Settings › Appearance › Icons & Navigation (`web/src/lib/sidebar-conversation-tree.ts`), off by default
 and stored in this browser. Turning it on lets Main chat and unpinned chats in the sidebar expand to their open tasks and
@@ -2834,6 +2846,19 @@ newly opened chats and broadcast `assistant_settings` to keep other open tabs in
 uniform timeline rail immediately and stops all background model calls with zero effect on messages, stars, or history.
 Older hubs that omit boolean `timeline_highlights` degrade to a read-only row with an update hint. Graduation or
 removal is tracked in #18813.
+
+**Topics inside topics** (`web/src/lib/labs-kb-topic-tree.ts`) is a browser-local trial, off by default: the choice
+lives in this browser's storage (`persona.labs.kb_topic_tree`, `web/src/lib/labs.ts`), as the sidebar's keep-place lab
+does, and another browser or device keeps its own. On, the knowledge map's Topics view reads the topic list with
+`?groups=1`, which adds the groups above the listed topics (a group is a topic with no points of its own; the plain
+list, which every other client reads, still holds only topics with points), and draws each topic under the topic named
+by its row's string `parent`, at any depth, with stable node ids (`buildTopicTreeMap` in `web/src/lib/kb-map.ts`); a
+missing parent or one that would close a cycle leaves the topic at the top, as in the project tree. A topic page draws
+its subtopics at every level instead of folding the third and deeper into the second. Past three levels, of topics or
+of subtopics, the map's panel and the topic page show the same light hint as the project tree (`SUGGESTED_DEPTH`);
+nothing is refused. Off, the map reads and draws what it did before and the topic page is unchanged; the topics, their
+parents and their points are kept. The mock hub's `MOCK_KB_TOPIC_TREE=1` (`scripts/mock/kb_topic_tree_mock.py`) has
+fictional nested topics, and `MOCK_KB_TOPICS_DIR=<topics dir>` reads a knowledge base's `topics/` directory instead.
 
 **Collaboration roles** (#26447, `web/src/lib/labs-collaboration-roles.ts`) is an opt-in trial for the selected Assistant.
 It defaults to off. `GET /api/v1/assistant` reports the boolean `collaboration_roles`. Settings saves it for that
