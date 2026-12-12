@@ -13,6 +13,9 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func continuousMeetingStart(rec, sid string, more map[string]any) map[string]any {
@@ -39,6 +42,12 @@ func TestContinuousMeetingStreamsAudioAndDelegatesToRoom(t *testing.T) {
 			Tools:  new(true),
 		}},
 	}, hub.server(t))
+	// An earlier continuous call's question, said aloud by anyone in the meeting (#30001): not the owner's, so the
+	// snapshot leaves it and its answer out.
+	hub.add("room1",
+		proto.Item{Role: "user", Kind: proto.KindText, Text: prompts.RenderMeetingRoomSpeech(prompts.MeetingRoomSpeech{Question: "heron-heard-41: who signs off?"})},
+		proto.Item{Role: "assistant", Kind: proto.KindText, Text: "heron-reply-42: Dana does."},
+	)
 
 	a := dialApp(t, pl, continuousMeetingStart("rec1", "room1", nil), english)
 	ready := a.until(ofType("ready"))
@@ -67,7 +76,7 @@ func TestContinuousMeetingStreamsAudioAndDelegatesToRoom(t *testing.T) {
 			t.Errorf("continuous instructions missing %q:\n%s", want, instructions)
 		}
 	}
-	for _, not := range []string{"while holding Talk", "private-owner-note-never-share"} {
+	for _, not := range []string{"while holding Talk", "private-owner-note-never-share", "heron-"} {
 		if strings.Contains(instructions, not) {
 			t.Errorf("continuous instructions should not contain %q:\n%s", not, instructions)
 		}
@@ -92,11 +101,13 @@ func TestContinuousMeetingStreamsAudioAndDelegatesToRoom(t *testing.T) {
 		}
 	}
 
-	// Asking a question delegates directly to the bound meeting room (not main) with no approval gate.
+	// Asking a question delegates directly to the bound meeting room (not main) with no approval gate. Anyone in the
+	// meeting may have said it, so it goes marked as said aloud there, never as the owner's own (#30001).
 	a.send(map[string]any{"type": "text", "text": "Persona, when does the Q3 roadmap ship?"})
 	m := hub.waitSent(1)
-	if m.Session != "room1" || m.Text != "Persona, when does the Q3 roadmap ship?" {
-		t.Fatalf("delegated message = %+v, want room1", m)
+	want := prompts.RenderMeetingRoomSpeech(prompts.MeetingRoomSpeech{Question: "Persona, when does the Q3 roadmap ship?"})
+	if m.Session != "room1" || m.Text != want || !prompts.IsMeetingRoomSpeech(m.Text) || !strings.HasSuffix(m.Text, "\nPersona, when does the Q3 roadmap ship?") {
+		t.Fatalf("delegated message = %+v, want room1 with %q", m, want)
 	}
 	a.runStates(m.ID, runDone)
 	if got := content(up.nextMatch(on("dlg1"))); !strings.Contains(got, "The Q3 roadmap ships next Friday.") {

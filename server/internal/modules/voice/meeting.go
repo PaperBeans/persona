@@ -143,7 +143,8 @@ func (c *conversation) recentFrom(items []proto.Item) []prompts.VoiceLine {
 }
 
 // roomRecent is a room's last questions and answers in items: the owner's own messages (no message source: not a
-// batch, a heard ask, a photo or the meeting's header) and the room's replies to them, made speakable and cut. What
+// batch, a heard ask, a photo or the meeting's header; nor a continuous call's question, said aloud by anyone in the
+// meeting: prompts.IsMeetingRoomSpeech) and the room's replies to them, made speakable and cut. What
 // the room wrote after any other message (a heard ask's answer, a batch or a photo it wrote about) goes with that
 // message: kept, it would read as the answer to the owner's question before it. Tool calls (the topics) are left out.
 func roomRecent(l i18n.Lang, items []proto.Item) []prompts.VoiceLine {
@@ -155,7 +156,7 @@ func roomRecent(l i18n.Lang, items []proto.Item) []prompts.VoiceLine {
 		}
 		switch it.Role {
 		case "user":
-			answering = it.Source == nil && it.Injected == nil && it.From == ""
+			answering = it.Source == nil && it.Injected == nil && it.From == "" && !prompts.IsMeetingRoomSpeech(it.Text)
 		case "assistant":
 		default:
 			continue

@@ -156,7 +156,13 @@ func (c *conversation) message(task string, recent []prompts.VoiceLine) string {
 	if c.meeting != nil {
 		// The room gets the question's text only, as …/ask sends a spoken one
 		// (docs/assistant/meeting-minutes.md "Asking the room"): its own rules say how it answers, and the call's lines
-		// are not the room's to keep.
+		// are not the room's to keep. A push-to-talk call's question is the owner's own (only they hold Talk); a
+		// continuous call hears the whole online meeting, so its question goes marked as said aloud there by anyone
+		// (meeting/room_speech, #30001), never as the owner's words. The hub keeps a message source to Persona's own
+		// senders, so the mark is in the text.
+		if c.meeting.continuous {
+			return prompts.RenderMeetingRoomSpeech(prompts.MeetingRoomSpeech{Question: task})
+		}
 		return task
 	}
 	l := string(c.language())
