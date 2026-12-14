@@ -45,10 +45,6 @@ var (
 	relayRetryGap = 30 * time.Second
 	// relaySetupBackoffMax caps exponential backoff for setup-class relay failures (e.g. launcher_missing, claude_missing).
 	relaySetupBackoffMax = supervisequeue.SetupBackoffMax
-	// relayToolSetupBackoffMax caps the backoff of a tool-setup failure (a runtime's tools did not load, #31628).
-	relayToolSetupBackoffMax = supervisequeue.ToolSetupBackoffMax
-	// relayToolSetupNoticeAfter is how many consecutive tool-setup failures are retried quietly before the owner is told.
-	relayToolSetupNoticeAfter = supervisequeue.ToolSetupNoticeAfter
 	// relayPlaceholderGoneRetries bounds how many "is gone" answers a queued relay tolerates while the receiver is still
 	// projected as an offline LogicalPlaceholder (for example right after a restart before an older node reports its
 	// runtime sessions). Once exhausted, the message leaves the queue and its sender is notified.
@@ -1054,16 +1050,8 @@ func (s *Service) drainIfIdle(ctx context.Context, machine, id string) {
 func (s *Service) recordSetupFailureLocked(machine, id string, err error, now time.Time) (time.Duration, func(context.Context)) {
 	code, _ := relayErrCode(err)
 	b := &s.relays
-	backoffMax := relaySetupBackoffMax
-	toolSetup := supervisequeue.ToolSetupCode(code)
-	if toolSetup {
-		backoffMax = relayToolSetupBackoffMax
-	}
-	wait := b.setup.Record(id, machine, code, relayRetryGap, backoffMax, now)
-	if toolSetup && b.setup.Fails(id) < relayToolSetupNoticeAfter {
-		return wait, nil // tools that did not load usually load on a later try: the owner hears only when they keep failing
-	}
-	if !s.relayLocked(context.Background()) {
+	wait := b.setup.Record(id, machine, code, relayRetryGap, supervisequeue.SetupBackoffMaxFor(code, relaySetupBackoffMax), now)
+	if !supervisequeue.SetupNoticeDue(code, b.setup.Fails(id)) || !s.relayLocked(context.Background()) {
 		return wait, nil
 	}
 	next, newly := supervisequeue.MarkSetupNotice(b.st.SetupNotified, id, code)

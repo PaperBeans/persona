@@ -65,6 +65,22 @@ var RelayToolSetupCodes = []string{"agy_mcp_unavailable"}
 // ToolSetupCode reports whether code is a tool-setup refusal (RelayToolSetupCodes).
 func ToolSetupCode(code string) bool { return slices.Contains(RelayToolSetupCodes, code) }
 
+// SetupBackoffMaxFor is the retry backoff cap for a setup failure with code: maxCap, or ToolSetupBackoffMax when the
+// code is a tool-setup refusal and that is lower.
+func SetupBackoffMaxFor(code string, maxCap time.Duration) time.Duration {
+	if ToolSetupCode(code) {
+		return min(maxCap, ToolSetupBackoffMax)
+	}
+	return maxCap
+}
+
+// SetupNoticeDue reports whether the owner is told of a setup failure with code at its fails-th consecutive failure:
+// at once for a launcher or computer the owner fixes, and from the ToolSetupNoticeAfter-th on for tools that did not
+// load, which usually load on a later try (#31628). Telling stays once per conversation and code (MarkSetupNotice).
+func SetupNoticeDue(code string, fails int) bool {
+	return !ToolSetupCode(code) || fails >= ToolSetupNoticeAfter
+}
+
 // PermanentRPCError reports whether err is a permanent downstream RPC failure (archived thread, missing rollout,
 // or JSON-RPC -32600 Invalid Request) that should back off exponentially and stop after the retry cap.
 func PermanentRPCError(err error) (code string, permanent bool) {
