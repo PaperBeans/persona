@@ -117,6 +117,76 @@ func TestQueuedNotNowRefusalWaitsForTheGap(t *testing.T) {
 	}
 }
 
+// A conversation whose runtime could not load Persona's tools took no prompt (Antigravity's agy_mcp_unavailable, #31628).
+// A supervision message for it is not refused for good: it stays queued, goes in once when the tools load, and is never
+// sent twice. The owner hears only after relayToolSetupNoticeAfter failed tries in a row, once, and the held notice
+// clears with the delivery.
+func TestQueuedSupervisionWaitsForToolsToLoad(t *testing.T) {
+	toolsNotLoaded := &rpc.Error{Code: "agy_mcp_unavailable", Message: "Antigravity could not load Persona tools. Try again.",
+		Data: json.RawMessage(`{"delivered":"none","retryable":true}`)}
+	for _, tc := range []struct {
+		name   string
+		fails  int
+		pushes int
+	}{
+		{"the tools load on the next try", 1, 0},
+		{"the tools keep failing", relayToolSetupNoticeAfter, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gap := relayRetryGap
+			relayRetryGap = 0 // the next drain tries again at once
+			t.Cleanup(func() { relayRetryGap = gap })
+			s, f, tries := relayRefusalEnv(t, toolsNotLoaded)
+			s.queueRelay("side1", relayMsg{From: superviseTool, FromTitle: "Supervision", Tool: superviseTool,
+				Text: "📋 a task waits for review", At: time.Now().UTC()})
+			for i := range tc.fails {
+				drainSettled(t, s, side1)
+				if got := len(triesOf(f, tries)); got != i+1 || s.queuedFor("side1") != 1 || f.sentTo("side1") != 0 {
+					t.Fatalf("after failed try %d: %d tries, %d queued, %d taken; want the review kept for another try",
+						i+1, got, s.queuedFor("side1"), f.sentTo("side1"))
+				}
+			}
+			if tc.pushes > 0 {
+				waitFor(t, "the owner's held notice", func() bool { return len(f.pushList()) == tc.pushes })
+				p := f.pushList()[0]
+				if want := i18n.T(s.lang(context.Background()), "assistant-conversations.relay_tools_held_title"); p.SessionID != "side1" || p.Title != want {
+					t.Fatalf("push %+v, want one about side1 titled %q", p, want)
+				}
+			}
+			f.mu.Lock() // the tools load: side1 takes the next send
+			prev := f.onAssistantSend
+			f.onAssistantSend = func(f *fakeHub, p map[string]any) {
+				prev(f, p)
+				f.failAssistant = nil
+			}
+			f.mu.Unlock()
+			drainSettled(t, s, side1)
+			waitFor(t, "the review to go in", func() bool { return s.queuedFor("side1") == 0 && f.sentTo("side1") == 1 })
+			for range 3 {
+				drainSettled(t, s, side1)
+			}
+			ids := triesOf(f, tries)
+			if f.sentTo("side1") != 1 || len(ids) != tc.fails+1 {
+				t.Fatalf("%d taken in %d tries, want 1 in %d", f.sentTo("side1"), len(ids), tc.fails+1)
+			}
+			for _, id := range ids {
+				if id != ids[0] || id == "" {
+					t.Fatalf("the tries carried once_ids %q: a retry must be the same delivery", ids)
+				}
+			}
+			if got := len(f.pushList()); got != tc.pushes {
+				t.Fatalf("%d pushes, want %d", got, tc.pushes)
+			}
+			s.relays.mu.Lock()
+			notified, backoff := s.relays.st.SetupNotified["side1"], s.relays.setup.Fails("side1")
+			s.relays.mu.Unlock()
+			if len(notified) != 0 || backoff != 0 {
+				t.Fatalf("after the delivery: notices %q, %d failures still counted", notified, backoff)
+			}
+		})
+	}
+}
+
 // A role-change refusal holds the whole conversation, not only the message that happened to be picked. Otherwise two
 // queued messages take turns being b.stuck and every drain finds a different one to send before relayRetryGap (#13918).
 func TestQueuedRoleChangeRefusalDoesNotRotateAroundRetryGap(t *testing.T) {
