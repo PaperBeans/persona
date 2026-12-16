@@ -65,9 +65,11 @@ func (h convswitchHost) FailoverEligibleOffline(ctx context.Context, machine str
 	return h.s.isFailoverEligibleOffline(ctx, machine, sid)
 }
 
-func (h convswitchHost) LimitFallbackValid(ctx context.Context, item convswitch.ConversationSwitchItem, row proto.Session, fb convswitch.ConversationSwitchFallback) bool {
-	return h.s.limitFallbackStillStopped(ctx, item.Machine, item.ConversationID, row, fb) &&
+func (h convswitchHost) LimitFallbackStatus(ctx context.Context, item convswitch.ConversationSwitchItem, row proto.Session, fb convswitch.ConversationSwitchFallback) (valid, held bool) {
+	machine, id := item.Machine, item.ConversationID
+	valid = h.s.limitFallbackStillStopped(ctx, machine, id, row, fb) &&
 		h.s.limitFallbackPassedOver(ctx, item.Before.Machine, item.Target.Launcher, item.Before.Model) == ""
+	return valid, fb.FailedTurnAt.IsZero() && (h.s.conversationSwitchBusy(machine, id, row) || h.s.meetingTurnNow(machine, id))
 }
 
 func (h convswitchHost) HistoryWake() { h.s.historyWake() }

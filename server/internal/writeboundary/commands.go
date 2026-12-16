@@ -421,7 +421,7 @@ func gitSubcommandReadOnly(sub string, args []string) bool {
 	switch sub {
 	case "version":
 		return len(args) == 0 || (len(args) == 1 && args[0] == "--build-options")
-	case "status", "log", "diff", "diff-tree", "diff-index", "diff-files", "show", "rev-parse", "ls-files", "blame",
+	case "status", "log", "diff", "diff-tree", "diff-index", "diff-files", "range-diff", "show", "rev-parse", "ls-files", "blame",
 		"merge-base", "describe", "ls-tree", "grep", "rev-list", "shortlog", "show-ref", "name-rev", "for-each-ref", "cherry",
 		"count-objects", "show-branch", "check-ignore", "check-attr", "var", "annotate":
 		return true
@@ -866,7 +866,7 @@ func readOnlyUtility(command string, args []shellWord) bool {
 		_, ok := fileOperandsWithArgs(args, "bCcdfghiMmnRrsuVz", "ktS", []string{
 			"--reverse", "--unique", "--numeric-sort", "--version-sort", "--human-numeric-sort",
 			"--general-numeric-sort", "--ignore-case", "--ignore-leading-blanks", "--ignore-nonprinting", "--dictionary-order",
-			"--month-sort", "--stable", "--zero-terminated", "--check", "--merge",
+			"--month-sort", "--stable", "--zero-terminated", "--check", "--merge", "--debug",
 		}, []string{"--key", "--field-separator", "--parallel", "--buffer-size", "--batch-size", "--sort"})
 		return ok
 	case "uniq":
@@ -977,8 +977,10 @@ var rgLongBool = map[string]bool{
 	"--passthrough": true, "--passthru": true, "--glob-case-insensitive": true, "--include-zero": true,
 	"--byte-offset": true, "--pretty": true, "--max-columns-preview": true,
 	"--no-context-separator": true, "--line-buffered": true, "--block-buffered": true,
-	"--files": true, "--follow": true, "--search-zip": true, "--unrestricted": true,
-	"--no-unicode": true, "--crlf": true, "--mmap": true, "--no-mmap": true,
+	"--files": true, "--follow": true, "--no-follow": true, "--search-zip": true, "--unrestricted": true,
+	"--unicode": true, "--no-unicode": true, "--crlf": true, "--no-crlf": true, "--mmap": true, "--no-mmap": true,
+	"--no-column": true, "--stop-on-nonmatch": true, "--no-stats": true, "--type-list": true,
+	"--no-ignore-messages": true, "--no-ignore-files": true, "--no-ignore-exclude": true,
 }
 
 // rgArgUnconsumed reports whether args[i] cannot have been consumed as the value of args[i-1].
