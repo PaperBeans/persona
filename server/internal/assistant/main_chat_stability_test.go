@@ -305,6 +305,8 @@ func TestRelayPermanentRPCErrorBackoffAndCap(t *testing.T) {
 		{errors.New("codex: no rollout found for thread id 019d (-32600)"), "rollout_missing", true},
 		{errors.New("codex: Invalid Request (-32600)"), "permanent_rpc_error", true},
 		{errors.New("temporary network reset"), "", false},
+		{&rpc.Error{Message: `invalid session id "agy-1a2b3c4d"`}, "session_invalid", true},
+		{&rpc.Error{Code: "bad_request", Message: `invalid session id "agy-1a2b3c4d"`}, "", false},
 	}
 	for _, tc := range cases {
 		code, perm := relayPermanentRPCError(tc.err)
@@ -412,5 +414,82 @@ func TestRelayPermanentRPCErrorBackoffAndCap(t *testing.T) {
 	drainSettled(t, s, target)
 	if got := attempts.Load(); got != 3 {
 		t.Fatalf("expected retries to stop permanently at 3, got %d", got)
+	}
+}
+
+// A node refuses assistant.send for an id it cannot route with the plain, code-less `invalid session id "<id>"` (#33164).
+// The relay backs off and stops at relayPermanentMaxRetries instead of retrying every relayRetryGap forever, and a card
+// answer it carried moves to the main conversation, as for any refusal for good.
+func TestRelayCodelessInvalidSessionIsCappedAndRetired(t *testing.T) {
+	gap := relayRetryGap
+	capRetries := relayPermanentMaxRetries
+	relayRetryGap = time.Hour // no hold timer fires during the test: each try below is one explicit drain
+	relayPermanentMaxRetries = 3
+	t.Cleanup(func() {
+		relayRetryGap = gap
+		relayPermanentMaxRetries = capRetries
+	})
+
+	const id = "agy-1a2b3c4d"
+	s, f := newQuietService(t)
+	f.mu.Lock()
+	f.known[id] = true
+	f.mu.Unlock()
+	main := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
+	target := proto.Session{SessionID: id, MachineID: "server", Assistant: true, Title: "Research", Status: proto.StatusIdle}
+	f.setSessions("server", main, target)
+	t.Cleanup(func() {
+		s.stopping.Store(true)
+		stopRelayTimer(s, id)
+		stopRelayTimer(s, main.SessionID)
+	})
+	tries := relayTries(f, id)
+	refuseSendsTo(f, id, &rpc.Error{Message: `invalid session id "` + id + `"`})
+
+	msg := relayMsg{From: "todo_1", FromTitle: "Todo", Tool: askAnswerTool, Text: "the owner chose A", At: time.Now().UTC(), Owner: true}
+	s.queueRelay(id, msg)
+	msgID := relayMsgID(id, msg)
+	ageFailure := func(age time.Duration) {
+		past := time.Now().Add(-age)
+		s.relays.mu.Lock()
+		s.relays.failedAt[id] = past
+		if per := s.relays.msgFailedAt[id]; per != nil {
+			per[msgID] = past
+		}
+		s.relays.mu.Unlock()
+	}
+	backoff := func() time.Duration {
+		s.relays.mu.Lock()
+		defer s.relays.mu.Unlock()
+		return s.relays.msgBackoff[id][msgID]
+	}
+
+	drainSettled(t, s, target)
+	if n, q, b := len(triesOf(f, tries)), s.queuedFor(id), backoff(); n != 1 || q != 1 || b != time.Hour {
+		t.Fatalf("after try 1: %d tries, %d queued, backoff %s; want 1, 1, 1h", n, q, b)
+	}
+	ageFailure(61 * time.Minute)
+	drainSettled(t, s, target)
+	if n, q, b := len(triesOf(f, tries)), s.queuedFor(id), backoff(); n != 2 || q != 1 || b != 2*time.Hour {
+		t.Fatalf("after try 2: %d tries, %d queued, backoff %s; want 2, 1, 2h", n, q, b)
+	}
+	ageFailure(90 * time.Minute) // past the plain gap, inside the doubled backoff
+	drainSettled(t, s, target)
+	if n := len(triesOf(f, tries)); n != 2 {
+		t.Fatalf("a drain inside the doubled backoff tried again: %d tries, want 2", n)
+	}
+	ageFailure(121 * time.Minute)
+	drainSettled(t, s, target)
+	if n, q := len(triesOf(f, tries)), s.queuedFor(id); n != 3 || q != 0 {
+		t.Fatalf("after try 3 (the cap): %d tries, %d queued; want 3, 0 (retired)", n, q)
+	}
+	waitFor(t, "the card answer in the main conversation", func() bool { return f.sentTo(main.SessionID) == 1 })
+	if got := f.sentTexts(main.SessionID)[0]; !strings.Contains(got, "the owner chose A") {
+		t.Fatalf("main conversation got %q, want the moved card answer", got)
+	}
+	ageFailure(10 * time.Hour)
+	drainSettled(t, s, target)
+	if n := len(triesOf(f, tries)); n != 3 {
+		t.Fatalf("retries went on after the cap: %d tries, want 3", n)
 	}
 }
