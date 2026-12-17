@@ -8,7 +8,8 @@
   envelope. Claude identifies the final message by parent UUID. A suppressed failure alert can still be
   due, so preserve its eligibility separately from the record of what was sent.
   Antigravity supplies both the opening item and the reply line (#34083). Check both. A compaction
-  notice can follow the end and remains the actual tail for the live-session check.
+  notice can follow the end and remains the actual tail for the live-session check. Use the watcher's
+  compaction predicate (#34103) for the whole suffix. A continuation summary can follow the boundary.
 
 - A passive receipt owns its input, not a whole conversation (#34018). Check for active ownership separately
   when routing approvals, selecting an anchor, mirroring a turn and publishing completion markers. A delayed answer
@@ -34,6 +35,13 @@
   declaration, overrides or last-seen data first. Only known built-in names remain identifiable without them.
   Use the launcher view’s name fallback for Cursor, OMP and Pi as well (#34023). An unknown alias cannot
   establish a same-runtime retry.
+
+- A Codex preview can begin with the live snapshot even after a thread has a useful name (#33602).
+  Check `thread.name` through `thread/read` and `thread/list`. A scoped Persona session ID can differ from
+  the native thread ID. Use the creating connection and read the current name before writing, since
+  someone may already have renamed the thread in another client. Recheck session ownership after the read.
+  A task can start in a restricted subfolder with no explicit space. Use `runSpace` on the started session
+  before sharing a task label.
 
 - Supervisor privacy must cover every projection of the same work (#31969). Redacting only
   `space_supervisors` leaves private tasks, sessions or nested Agents visible through legacy direction,
