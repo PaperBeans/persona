@@ -78,7 +78,7 @@ func (n *Node) listAgySwarms(list []proto.Session, panes map[string]string, now 
 // runtime's row, whose workers ended with their agy when neither the companion's nor a terminal's has it open.
 func (n *Node) agySwarmTasks(id, pane string, now time.Time) []proto.BackgroundTask {
 	if pane != "" {
-		return n.agyRoots.swarms.Tasks(n.agyRootKnownFor(pane), pane, now, nil)
+		return n.agyRoots.swarms.Tasks(n.agyRootKnownFor(pane), pane, now, nil, n.agyCandidateDataRoots)
 	}
 	h := n.runtimes.ownerOf(id)
 	conversation, _, _ := n.agyRuntimeConversation(h, id)
@@ -95,7 +95,7 @@ func (n *Node) agySwarmTasks(id, pane string, now time.Time) []proto.BackgroundT
 			lock = agyPresenceLockProbe(filepath.Join(root, "presence", conversation+".lock"))
 		}
 		return lock == agyLockFree || lock == agyLockMissing
-	})
+	}, n.agyCandidateDataRoots)
 }
 
 // agySwarmWorks: a worker of runtime session id's Swarm works. The runtime's own row does not say.
