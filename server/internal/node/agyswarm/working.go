@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agysubagent"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -19,6 +20,8 @@ const (
 	// rosterSettled: a roster written less than this ago may be written again within the same file time.
 	rosterSettled    = time.Second
 	workerNameMaxLen = 200
+	// workerQuiet is how long a worker counts without a sign of life: as long as a native subagent.
+	workerQuiet = agysubagent.StaleRunningAfter
 )
 
 // Working is the Swarm workers in a turn, as background work of their coordinator (#34430). The coordinator ends its
@@ -40,18 +43,32 @@ type workingWorker struct {
 	since              time.Time
 }
 
+// AddWorking adds the working workers of each row's Swarm to the row as background work, up to most tasks a row. tasks
+// are a row's workers. The tasks go into a new slice: a runtime's row shares its own.
+func AddWorking(list []proto.Session, most int, tasks func(proto.Session) []proto.BackgroundTask) {
+	for i := range list {
+		s := &list[i]
+		add := tasks(*s)
+		add = add[:min(len(add), max(most-len(s.Background), 0))]
+		if len(add) > 0 {
+			s.Background = slices.Concat(s.Background, add)
+			s.BackgroundWaiting, s.BackgroundStalledSince = false, 0 // judged on its commands alone
+		}
+	}
+}
+
 // Tasks are the workers of conversation's Swarm that work at now, as tasks in their names' order. agy writes
 // members.json only when a member changes state, so a worker stays listed as working there when its agy was killed or
-// its turn failed. Such a worker counts until it showed no sign of life for quiet: neither the roster that put it to
-// work nor a write to its own conversation. A conversation with no Swarm costs one lstat, an unchanged roster is not
-// read again.
-func (w *Working) Tasks(root, conversation string, now time.Time, quiet time.Duration) []proto.BackgroundTask {
+// its turn failed. Such a worker counts until it showed no sign of life for workerQuiet: neither the roster that put it
+// to work nor a write to its own conversation. ended, when given, says the workers' agy is gone; it is asked only when
+// one counts. A conversation with no Swarm costs one lstat, an unchanged roster is not read again.
+func (w *Working) Tasks(root, conversation string, now time.Time, ended func() bool) []proto.BackgroundTask {
 	if root == "" || !ValidConversationID(conversation) {
 		return nil
 	}
 	var tasks []proto.BackgroundTask
 	for _, worker := range w.roster(root, conversation, now) {
-		if alive := now.Add(-quiet); worker.since.Before(alive) && !wroteSince(root, worker.conversation, alive) {
+		if alive := now.Add(-workerQuiet); worker.since.Before(alive) && !wroteSince(root, worker.conversation, alive) {
 			continue
 		}
 		tasks = append(tasks, proto.BackgroundTask{
@@ -60,6 +77,9 @@ func (w *Working) Tasks(root, conversation string, now time.Time, quiet time.Dur
 			Description: worker.name,
 			StartedAt:   worker.since,
 		})
+	}
+	if ended != nil && len(tasks) > 0 && ended() {
+		return nil
 	}
 	return tasks
 }
