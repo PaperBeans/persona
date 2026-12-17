@@ -157,11 +157,8 @@ func TestCodexGoalSyncLeavesMissingAndUserPausedGoalsAlone(t *testing.T) {
 			reply, err := n.codexGoalSync(context.Background(), assistantwire.GoalSyncParams{
 				SessionID: wireids.SessionID(id), Waiting: tc.waiting, Generation: "g1",
 			})
-			if err != nil || reply.Action != assistantwire.GoalSyncUnchanged || reply.Goal != tc.goal {
-				t.Fatalf("sync = %+v, %v; want unchanged with goal %q", reply, err, tc.goal)
-			}
-			if rpc.setCount() != 0 {
-				t.Fatalf("untouched goal sent %d mutations", rpc.setCount())
+			if err != nil || reply.Action != assistantwire.GoalSyncUnchanged || reply.Goal != tc.goal || rpc.setCount() != 0 {
+				t.Fatalf("sync = %+v, %v after %d mutations; want unchanged with goal %q", reply, err, rpc.setCount(), tc.goal)
 			}
 		})
 	}
