@@ -67,6 +67,7 @@ go server/extensions/office/... office
 go server/extensions/openai-speech openai-speech
 go server/extensions/outbound-style/... outbound-style
 go server/extensions/proposal-brief/... proposal-brief
+go server/extensions/recording/... recording
 go server/extensions/second-opinion second-opinion
 go server/extensions/volc/... volc
 go server/extensions/web-publishing web-publishing
@@ -409,6 +410,7 @@ go server/internal/assistant/managerhost/integration core
 go server/internal/assistant/mcpdedup core
 go server/internal/assistant/mcpdiscovery core
 go server/internal/assistant/mcpwaitreport core
+go server/internal/assistant/meetingbook core
 go server/internal/assistant/meetingtools core
 go server/internal/assistant/memoryapp core
 go server/internal/assistant/memorycontrols core
@@ -768,6 +770,7 @@ go server/internal/hub/machinecards core
 go server/internal/hub/machineid core
 go server/internal/hub/machineremove core
 go server/internal/hub/peercount core
+go server/internal/hub/previeworigin core
 go server/internal/hub/publicshare core
 go server/internal/hub/pushburst core
 go server/internal/hub/reviewshares core
@@ -797,6 +800,7 @@ go server/internal/jsonsubset core
 go server/internal/kb core
 go server/internal/kb/historyconsent core
 go server/internal/kb/historyconsent/historyconsentadapt core
+go server/internal/kb/kbdocadapt core
 go server/internal/kb/kblexicon core
 go server/internal/kb/kbrel core
 go server/internal/kbcli core
@@ -900,6 +904,7 @@ go server/internal/node/runtimeextras core
 go server/internal/node/runtimerelay core
 go server/internal/node/screenport core
 go server/internal/node/sessionsearch core
+go server/internal/node/startreceipt core
 go server/internal/node/steerrest core
 go server/internal/node/subagentlife core
 go server/internal/node/subagentlife/integration core
