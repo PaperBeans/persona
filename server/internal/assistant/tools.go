@@ -2305,19 +2305,20 @@ func (s *Service) machineIDs(ctx context.Context) string {
 // agentCallerSpace uses the calling conversation on its own machine. Calls without
 // a snapshot use only the node-attested launch directory, if available.
 func (s *Service) agentCallerSpace(ctx context.Context, machine, self string) string {
-	space, _ := s.callerSpaceKnown(ctx, machine, self)
+	space, _ := s.callerSpaceKnown(ctx, machine, self, false)
 	return space
 }
 
-// callerSpaceKnown is agentCallerSpace and whether it could be told: a space seat's, its session's or an attested cwd's.
-func (s *Service) callerSpaceKnown(ctx context.Context, machine, self string) (string, bool) {
+// callerSpaceKnown is agentCallerSpace and whether it could be told: a space seat's, its session's or an attested cwd's;
+// with notice, an offline logical placeholder with no space is told by its noted space alone (#35196).
+func (s *Service) callerSpaceKnown(ctx context.Context, machine, self string, notice bool) (string, bool) {
 	if seat, _ := s.activeSupervisor(ctx, self); seat.IsSpace() {
 		return seat.Space, true
 	}
 	if self != "" && machine != "" {
 		if c, ok := s.callerSpaceSession(ctx, machine, self); ok {
-			if runSpace(c) == "" && s.isLogicalOfflineRow(c) {
-				return s.logicalRowSpace(ctx, c) // an offline placeholder: its noted space, unknown without one (#35196)
+			if notice && runSpace(c) == "" && s.isLogicalOfflineRow(c) {
+				return s.logicalRowSpace(ctx, c) // unknown without one
 			}
 			return runSpace(c), true // a space's subdirectories count for the tools' access boundary
 		}
@@ -2338,7 +2339,7 @@ func (s *Service) noticePrivate(ctx context.Context, slug, lead string) bool {
 			return false
 		}
 	}
-	space, known := s.callerSpaceKnown(ctx, machine, id)
+	space, known := s.callerSpaceKnown(ctx, machine, id, true)
 	return !known || s.privateSupervisor(ctx, space)
 }
 
