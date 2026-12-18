@@ -81,6 +81,7 @@ go sdk/go core
 go sdk/go/ext core
 go sdk/go/exttest core
 go sdk/go/history core
+go sdk/go/kbdoc core
 go sdk/go/mailwire core
 go sdk/go/textfmt core
 go sdk/go/wire core
@@ -825,6 +826,10 @@ go server/internal/mcptoolgolden core
 go server/internal/mcpwait core
 go server/internal/mdns core
 go server/internal/meetings core
+go server/internal/meetingsession core
+go server/internal/meetingsession/meetingsessionadapt core
+go server/internal/meetingsession/meetingsessionapp core
+go server/internal/meetingsessionwire core
 go server/internal/meetingwire core
 go server/internal/memguard core
 go server/internal/memtrim core
@@ -1215,6 +1220,8 @@ web web/src/views/session/files core
 web web/src/views/session/terminal core
 web web/src/views/settings core
 web web/src/views/shell core
+web web/src/views/shell/chat core
+web web/src/views/shell/chat/composer-layout core
 web web/src/views/shell/navigation core
 web web/src/views/shell/overlays core
 web web/src/views/settings-v2 core
