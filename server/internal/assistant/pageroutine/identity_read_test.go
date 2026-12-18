@@ -21,7 +21,7 @@ func (s scheduleOn) Store() platform.Store { return s.st }
 
 // A conversation with no recorded origin is looked up in the schedule's delayed waits. With no settings store there are
 // none to recover a start from, which is no routine, not a failed read; a store whose read fails is still an identity
-// failure (#34674).
+// failure, and IsConversation then withholds what a routine is withheld (#34674).
 func TestPageRoutineOfWithoutStoreOrWithAFailedRead(t *testing.T) {
 	ctx := context.Background()
 	failing := &platformtest.MemStore{}
@@ -41,6 +41,11 @@ func TestPageRoutineOfWithoutStoreOrWithAFailedRead(t *testing.T) {
 			var identity *sessionauth.PageRoutineAuthorization
 			if tc.wantErr != errors.As(err, &identity) || ok || routine != "" || page != "" {
 				t.Fatalf("Of = %q, %q, %v, %v; want no routine and identity error %v", routine, page, ok, err, tc.wantErr)
+			}
+			// What a routine's run is withheld (watch_source, inbox_reconcile, notify_user, …) is withheld while its
+			// identity is unreadable.
+			if got := c.IsConversation(ctx, "server", "conv-1"); got != tc.wantErr {
+				t.Fatalf("IsConversation = %v, want %v", got, tc.wantErr)
 			}
 		})
 	}
