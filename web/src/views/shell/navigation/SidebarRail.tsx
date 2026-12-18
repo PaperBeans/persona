@@ -1,35 +1,36 @@
 // ── the rail: the sidebar folded to its icons on a wide screen (#2524) ──
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { t } from "../i18n";
-import { conversationDirections, hasConversationHomes, secretaryDirection, useDirectionTree } from "../lib/direction-tree";
-import { useSidebarConversationTreeEnabled } from "../lib/sidebar-conversation-tree";
-import { sidebarConversations } from "../lib/direction-conversations";
-import { useFolded } from "../lib/use-folded";
-import { useTagGroupFolds } from "../lib/use-tag-group-folds";
-import { useGroupPreview } from "../lib/conversation-groups";
-import { useRecentCount } from "../lib/sidebar-recent";
-import { useShownManager } from "../lib/manager-choice";
-import { personaChatOrder } from "./sidebar-persona-order";
-import { activityOf } from "../lib/format";
-import { href, type Route } from "../lib/router";
-import { pickMainChat } from "../lib/handoff";
-import { useStore } from "../lib/store";
-import { cx, Menu } from "../ui/atoms";
-import { StatusMark } from "../ui/StatusMark";
-import { Icon } from "../ui/icons";
-import { formatChord, jumpHint, useBindings } from "../lib/shortcuts";
-import { takeFocusHandoff, toggleSidebarColumn } from "../lib/layout";
-import { CURRENT_ROW, DOT_CLASS, morePagesLabel, morePagesMenu, pageLabel, type NavPage, pageIconStyle, useActiveKey, useGo, useNavPages } from "./SidebarParts";
-import { AssistantSwitcher } from "./AssistantSwitcher";
-import { NavPageIcon } from "./extensions/NavPageIcon";
-import { arrangePageList, railPageRuns } from "./SidebarPageList";
-import { requestDirectWaiting } from "../lib/direct-waiting";
-import { needsYouAutoOpen } from "../lib/needs-you-auto-open";
-import { mainDirectionCounts, sidebarHomes, useMainWaiting } from "./assistant/use-main-waiting";
-import type { UIColor } from "../lib/extension-ui-v6";
-import { ShellLive } from "../core/ShellSlots";
-import { usePublicUIPlacements } from "../lib/ui-placements-client";
-import { NAV_SEARCH_CHATS, NAV_SIDEBAR_AGENTS_ADD, projectSidebarAgents, projectSidebarConversations, projectSidebarHeader } from "./sidebar-placements";
+import { t } from "../../../i18n";
+import { conversationDirections, hasConversationHomes, secretaryDirection, useDirectionTree } from "../../../lib/direction-tree";
+import { useSidebarConversationTreeEnabled } from "../../../lib/sidebar-conversation-tree";
+import { sidebarConversations } from "../../../lib/direction-conversations";
+import { useFolded } from "../../../lib/use-folded";
+import { useTagGroupFolds } from "../../../lib/use-tag-group-folds";
+import { useGroupPreview } from "../../../lib/conversation-groups";
+import { useRecentCount } from "../../../lib/sidebar-recent";
+import { useSidebarDerivedNav } from "../../../lib/labs";
+import { useShownManager } from "../../../lib/manager-choice";
+import { personaChatOrder } from "../../sidebar-persona-order";
+import { activityOf } from "../../../lib/format";
+import { href, type Route } from "../../../lib/router";
+import { pickMainChat } from "../../../lib/handoff";
+import { useStore } from "../../../lib/store";
+import { cx, Menu } from "../../../ui/atoms";
+import { StatusMark } from "../../../ui/StatusMark";
+import { Icon } from "../../../ui/icons";
+import { formatChord, jumpHint, useBindings } from "../../../lib/shortcuts";
+import { takeFocusHandoff, toggleSidebarColumn } from "../../../lib/layout";
+import { CURRENT_ROW, DOT_CLASS, morePagesLabel, morePagesMenu, pageLabel, type NavPage, pageIconStyle, useActiveKey, useGo, useNavPages } from "../../SidebarParts";
+import { AssistantSwitcher } from "../../AssistantSwitcher";
+import { NavPageIcon } from "../../extensions/NavPageIcon";
+import { arrangePageList, railPageRuns } from "../../SidebarPageList";
+import { requestDirectWaiting } from "../../../lib/direct-waiting";
+import { needsYouAutoOpen } from "../../../lib/needs-you-auto-open";
+import { mainDirectionCounts, sidebarHomes, useMainWaiting } from "../../assistant/use-main-waiting";
+import type { UIColor } from "../../../lib/extension-ui-v6";
+import { ShellLive } from "../../../core/ShellSlots";
+import { usePublicUIPlacements } from "../../../lib/ui-placements-client";
+import { NAV_SEARCH_CHATS, NAV_SIDEBAR_AGENTS_ADD, projectSidebarAgents, projectSidebarConversations, projectSidebarHeader } from "../../sidebar-placements";
 
 export const SIDEBAR_CONTROL = "touch-hit relative z-10 flex shrink-0 items-center justify-center rounded-control text-ink-3 transition-[background-color,color,transform] duration-150 hover:bg-hover hover:text-ink active:scale-[0.94]";
 
@@ -119,12 +120,17 @@ export function SidebarRail({ route, onSearch, onNewAgent, hideCollapse = false,
   }), [assistant, live, manager, preview, mutes, convPlacement, conversations, tree]);
   const { isFolded } = useTagGroupFolds(order.tagGroups, activeKey);
   const [recentFolded] = useFolded("recent-chats", false, { holds: order.plan.recent.some((c) => activeKey === `j:${c.session_id}`) });
+  const derived = useSidebarDerivedNav();
+  const directions = convPlacement.showPinnedSection ? order.directions.filter((d) => !order.orthogonal || !d.conversation) : [];
+  // A saved fold only hides rows when the expanded sidebar draws a Recent heading.
+  const hasSubgroups = directions.length || order.displayedPins.length || order.tagGroups.length ||
+    (!derived && order.plan.waiting.length);
   const visible = new Set([
-    ...(convPlacement.showPinnedSection ? order.directions.filter((d) => !order.orthogonal || !d.conversation).map((d) => d.id) : []),
+    ...directions.map((d) => d.id),
     ...order.displayedPins.map((c) => c.session_id),
     ...order.tagGroups.flatMap((g) => isFolded(g.tag) ? [] : g.items.map((c) => c.session_id)),
     ...order.plan.waiting.map((c) => c.session_id),
-    ...(convPlacement.showRecentSection && !recentFolded ? order.plan.recent.map((c) => c.session_id) : []),
+    ...(convPlacement.showRecentSection && !(hasSubgroups && recentFolded) ? order.plan.recent.map((c) => c.session_id) : []),
   ]);
   const homes = sidebarHomes(tree, conversations, visible, assistant?.background_supervisor);
   const background = mainDirectionCounts(secretaryDirection(unifiedTree, main?.session_id), mainWaiting, homes);

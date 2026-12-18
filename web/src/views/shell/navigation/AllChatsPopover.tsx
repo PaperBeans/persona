@@ -3,28 +3,29 @@
 // the link at the panel's foot, and a ⌘ / Ctrl click on the sidebar row still opens it. Loaded on the first open.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { t } from "../../i18n";
-import { useCloseOnBack } from "../../lib/back-close";
-import { autoOrigin, matchesOrigin, PRIMARY_ORIGIN_FILTERS, primaryOriginLabel, type OriginFilter, type TaskChatFallback } from "../../lib/conversation-origins";
-import { useTaskChatFallback } from "../../lib/task-chat-origins";
-import { conversationPinsOrthogonal, resolveSidebarPinnedConversations } from "../../lib/assistant-conversation-pins";
-import { conversationTitle, groupByDay } from "../../lib/conversations";
-import { sidebarLeaders } from "../sidebar-persona-order";
-import { activityOf, shortTime } from "../../lib/format";
-import { executionMachineId, isSwitchedMachine, machineWithHub } from "../../lib/mesh";
-import { href, navigate, type Route } from "../../lib/router";
-import { composing } from "../../lib/send-history";
-import { useStore } from "../../lib/store";
-import type { Session } from "../../lib/types";
-import { cx, IconButton, useExit } from "../../ui/atoms";
-import { OriginMark } from "../../ui/ChannelMark";
-import { Icon } from "../../ui/icons";
-import { Chip } from "../inbox/InboxParts";
-import { conversationMachineProps, renderConversationRowDecorations, useConversationRowDisplay } from "../ConversationRowDecorations";
-import { useEscapeClose } from "../../ui/overlay";
-import { SEARCH_FOCUS } from "../../ui/SearchField";
-import { StatusMark } from "../../ui/StatusMark";
-import { usePopoverPointerLeave } from "./usePopoverPointerLeave";
+import { t } from "../../../i18n";
+import { useCloseOnBack } from "../../../lib/back-close";
+import { autoOrigin, matchesOrigin, PRIMARY_ORIGIN_FILTERS, primaryOriginLabel, type OriginFilter, type TaskChatFallback } from "../../../lib/conversation-origins";
+import { useTaskChatFallback } from "../../../lib/task-chat-origins";
+import { conversationPinsOrthogonal, resolveSidebarPinnedConversations } from "../../../lib/assistant-conversation-pins";
+import { conversationTitle, groupByDay } from "../../../lib/conversations";
+import { sidebarLeaders } from "../../sidebar-persona-order";
+import { activityOf, shortTime } from "../../../lib/format";
+import { executionMachineId, isSwitchedMachine, machineWithHub } from "../../../lib/mesh";
+import { href, navigate, type Route } from "../../../lib/router";
+import { composing } from "../../../lib/send-history";
+import { useStore } from "../../../lib/store";
+import type { Session } from "../../../lib/types";
+import { cx, IconButton, useExit } from "../../../ui/atoms";
+import { OriginMark } from "../../../ui/ChannelMark";
+import { Icon } from "../../../ui/icons";
+import { Chip } from "../../inbox/InboxParts";
+import { conversationMachineProps, renderConversationRowDecorations, useConversationRowDisplay } from "./ConversationRowDecorations";
+import { useEscapeClose } from "../../../ui/overlay";
+import { SEARCH_FOCUS } from "../../../ui/SearchField";
+import { StatusMark } from "../../../ui/StatusMark";
+import { usePopoverPointerLeave } from "../../assistant/usePopoverPointerLeave";
+import { currentMacTitlebarInset } from "../../../lib/mac-chrome";
 
 const WIDTH = 340;
 const GAP = 6;
@@ -122,8 +123,10 @@ export function AllChatsPopover({ open, onClose, anchor, chats, background, task
     if (!open || !anchor) return;
     const side = anchor.closest("[data-sidebar-root]")?.getBoundingClientRect() ?? anchor.getBoundingClientRect();
     const row = anchor.getBoundingClientRect();
-    const tall = Math.min(560, innerHeight - 16);
-    const top = Math.max(8, Math.min(row.top - 48, innerHeight - tall - 8));
+    // its top stays below the macOS titlebar strip, where clicks would drag the window
+    const lo = currentMacTitlebarInset() + 8;
+    const tall = Math.min(560, innerHeight - lo - 8);
+    const top = Math.max(lo, Math.min(row.top - 48, innerHeight - tall - 8));
     // its left edge, level with the row's middle: where it grows from and goes back to
     const origin = `0 ${Math.round(row.top + row.height / 2 - top)}px`;
     setPlace({ left: Math.min(side.right + GAP, innerWidth - WIDTH - 8), top, maxHeight: innerHeight - top - 8, origin });
