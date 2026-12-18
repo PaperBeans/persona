@@ -103,18 +103,19 @@ func (s *Service) guardRefusal(ctx context.Context, machine, session, tool strin
 
 // guardTools narrows an actual tool list with the same decision as guardRefusal, and lists page only to a conversation
 // that may write dashboards (views/pages_tool.go, whose calls check again). Empty targets (the registry's whole list)
-// are unchanged.
+// are unchanged. When the caller's page-routine identity cannot be read, the error comes back with the list narrowed
+// to the tools that do not depend on it (nil for an attested routine): the caller keeps them but must not cache it.
 func (s *Service) guardTools(ctx context.Context, machine, session string, tools []proto.Tool) ([]proto.Tool, error) {
 	if machine == "" && session == "" {
 		return tools, nil
 	}
-	tools, err := s.viewsComp().PageToolListedChecked(ctx, machine, session, tools)
-	if err != nil {
-		return nil, err
+	tools, identityErr := s.viewsComp().PageToolListedChecked(ctx, machine, session, tools)
+	if tools == nil && identityErr != nil {
+		return nil, identityErr
 	}
 	denied := s.guardDeniedForDiscovery(ctx, machine, session)
 	if len(denied) == 0 {
-		return tools, nil
+		return tools, identityErr
 	}
 	out := make([]proto.Tool, 0, len(tools))
 	for _, tool := range tools {
@@ -122,7 +123,7 @@ func (s *Service) guardTools(ctx context.Context, machine, session string, tools
 			out = append(out, tool)
 		}
 	}
-	return out, nil
+	return out, identityErr
 }
 
 // ToolsFor is the assistant's own tool list for one conversation.
@@ -141,7 +142,7 @@ func (s *Service) ToolsFor(ctx context.Context, machine, session string) []proto
 	tools = append(tools, s.ownerConversationTools(ctx, machine, session)...)
 	tools = append(tools, s.inboxReconcileTools(ctx, machine, session)...)
 	guarded, err := s.guardTools(ctx, machine, session, tools)
-	if err != nil {
+	if err != nil && guarded == nil {
 		return []proto.Tool{}
 	}
 	return visibility.Filter(append(guarded, s.spaceTools(ctx, machine, session)...), compat.MCPToolIdentity)

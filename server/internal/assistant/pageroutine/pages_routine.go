@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/db"
@@ -112,6 +113,11 @@ func (c *Component) pendingBound(machine, session string) (*sessionauth.PageRout
 // recoverPending rebuilds startup identity from the durable dispatch after a manager restart.
 func (c *Component) recoverPending(ctx context.Context, machine, session string) (*sessionauth.PageRoutineStart, bool, error) {
 	doc, err := c.host.Schedule().ReadDelayedWaits(ctx)
+	if errors.Is(err, scheduledrun.ErrStore) {
+		// A service with no settings store keeps no durable dispatch to recover a start from: nothing is recovered
+		// (the in-memory starts still resolve below), which is not a failed read.
+		return nil, false, nil
+	}
 	if err != nil {
 		return nil, false, sessionauth.PageRoutineUnavailable("identity_read", errors.New("page routine startup identity is unavailable"))
 	}
