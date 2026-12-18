@@ -2316,6 +2316,9 @@ func (s *Service) callerSpaceKnown(ctx context.Context, machine, self string) (s
 	}
 	if self != "" && machine != "" {
 		if c, ok := s.callerSpaceSession(ctx, machine, self); ok {
+			if runSpace(c) == "" && s.isLogicalOfflineRow(c) {
+				return s.logicalRowSpace(ctx, c) // an offline placeholder: its noted space, unknown without one (#35196)
+			}
 			return runSpace(c), true // a space's subdirectories count for the tools' access boundary
 		}
 		cwd := s.callerCwd(ctx, machine, self)
@@ -2329,7 +2332,13 @@ func (s *Service) noticePrivate(ctx context.Context, slug, lead string) bool {
 	if slug != "" {
 		return s.privateSupervisor(ctx, slug)
 	}
-	space, known := s.callerSpaceKnown(ctx, s.directionMachineNow(ctx, lead), lead)
+	machine, id := s.directionMachineNow(ctx, lead), lead
+	if d := s.directionOf(lead); d != nil && d.Outside != nil { // no conversation: its outside session's, main with none
+		if machine, id = d.Outside.MachineID, d.Outside.SessionID; id == "" {
+			return false
+		}
+	}
+	space, known := s.callerSpaceKnown(ctx, machine, id)
 	return !known || s.privateSupervisor(ctx, space)
 }
 
