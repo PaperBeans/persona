@@ -212,3 +212,16 @@ func TestSessionsOfTheRound(t *testing.T) {
 		t.Fatal("no agents: sessions are not nil")
 	}
 }
+
+// planKept.same reads every column of a plan row (ID by the map's key): a new task_plans column must join it, or a
+// kept plan would miss a change the manager's decode reads.
+func TestPlanKeptCoversEveryRowColumn(t *testing.T) {
+	var fields []string
+	for f := range reflect.TypeFor[db.TaskPlanRow]().Fields() {
+		fields = append(fields, f.Name)
+	}
+	want := []string{"ID", "Conversation", "Tasks", "State", "CreatedAt", "UpdatedAt"}
+	if !slices.Equal(fields, want) {
+		t.Fatalf("db.TaskPlanRow has fields %v; planKept compares %v: add the new column to planKept and same, and here", fields, want)
+	}
+}
