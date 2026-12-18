@@ -103,8 +103,7 @@ func (s *Service) guardRefusal(ctx context.Context, machine, session, tool strin
 
 // guardTools narrows an actual tool list with the same decision as guardRefusal, and lists page only to a conversation
 // that may write dashboards (views/pages_tool.go, whose calls check again). Empty targets (the registry's whole list)
-// are unchanged. When the caller's page-routine identity cannot be read, the error comes back with the list narrowed
-// to the tools that do not depend on it (nil for an attested routine): the caller keeps them but must not cache it.
+// are unchanged. A page-routine identity failure returns the narrowed list (nil when attested) with its error.
 func (s *Service) guardTools(ctx context.Context, machine, session string, tools []proto.Tool) ([]proto.Tool, error) {
 	if machine == "" && session == "" {
 		return tools, nil
