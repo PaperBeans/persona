@@ -149,6 +149,7 @@ go server/internal/agentexec/termhost/orca core
 go server/internal/agentexec/termhost/orcahost core
 go server/internal/agentexec/termhost/orcahost/orcaisotest core
 go server/internal/agentexec/termhost/orcahost/orcawire core
+go server/internal/agentexec/terminaldetectors core
 go server/internal/agentexec/cursor core
 go server/internal/agentexec/t3code core
 go server/internal/agentexec/t3code/status core
@@ -329,6 +330,7 @@ go server/internal/assistant/fleetview core
 go server/internal/assistant/foldadapt core
 go server/internal/assistant/githubdiag core
 go server/internal/assistant/gitlabhost core
+go server/internal/assistant/idleclose core
 go server/internal/assistant/idleness core
 go server/internal/assistant/handoffstats core
 go server/internal/assistant/healthtell core
@@ -879,6 +881,7 @@ go server/internal/node/opencodeusage core
 go server/internal/node/peerrelaytest core
 go server/internal/node/planstarttest core
 go server/internal/node/readonlyguard core
+go server/internal/node/resident core
 go server/internal/node/runtimeextras core
 go server/internal/node/screenport core
 go server/internal/node/sessionsearch core
