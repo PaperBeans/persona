@@ -1,4 +1,4 @@
-package agentlookup
+package launchhook
 
 import (
 	"context"
@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// counting is a login-shell lookup that answers answer() and counts its calls.
-func counting(answer func() string) (func(context.Context, string) string, *atomic.Int32) {
+// countingLookup is a login-shell lookup that answers answer() and counts its calls.
+func countingLookup(answer func() string) (func(context.Context, string) string, *atomic.Int32) {
 	var calls atomic.Int32
 	return func(context.Context, string) string {
 		calls.Add(1)
@@ -22,8 +22,8 @@ func counting(answer func() string) (func(context.Context, string) string, *atom
 // A CLI the login shell does not find either is not looked for in that shell again on the next ordinary read, until
 // the launcher list is read again (a refresh), the PATH setup is invalidated or the miss's TTL passes (#35407).
 func TestAMissStandsWhileItsListDoes(t *testing.T) {
-	b := New(10*time.Minute, time.Second)
-	lookup, calls := counting(func() string { return "" })
+	b := NewExecutableBook(10*time.Minute, time.Second)
+	lookup, calls := countingLookup(func() string { return "" })
 	at := time.Unix(1_000_000, 0)
 	find := func(listed Listed, now time.Time, want int32, why string) {
 		t.Helper()
@@ -48,10 +48,10 @@ func TestAMissStandsWhileItsListDoes(t *testing.T) {
 // A CLI the login shell finds is answered as before: looked up once, then from the book while it is an executable,
 // and looked up again once it is gone. A hit drops an earlier miss.
 func TestAHitIsKeptWhileItIsAnExecutable(t *testing.T) {
-	b := New(10*time.Minute, time.Second)
+	b := NewExecutableBook(10*time.Minute, time.Second)
 	cli := filepath.Join(t.TempDir(), "codex")
 	var installed atomic.Bool
-	lookup, calls := counting(func() string {
+	lookup, calls := countingLookup(func() string {
 		if installed.Load() {
 			return cli
 		}
@@ -88,12 +88,12 @@ func TestANonExecutableAnswerIsAMiss(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("every file is an executable on Windows")
 	}
-	b := New(10*time.Minute, time.Second)
+	b := NewExecutableBook(10*time.Minute, time.Second)
 	file := filepath.Join(t.TempDir(), "codex")
 	if err := os.WriteFile(file, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	lookup, calls := counting(func() string { return file })
+	lookup, calls := countingLookup(func() string { return file })
 	listed, now := ListedAs(1, 0), time.Unix(1_000_000, 0)
 	for range 2 {
 		if got := b.Find("codex", listed, now, lookup); got != "" {
@@ -107,7 +107,7 @@ func TestANonExecutableAnswerIsAMiss(t *testing.T) {
 
 // Each lookup gets the book's timeout.
 func TestALookupGetsTheTimeout(t *testing.T) {
-	b := New(time.Minute, 5*time.Second)
+	b := NewExecutableBook(time.Minute, 5*time.Second)
 	var left time.Duration
 	b.Find("codex", ListedAs(0, 0), time.Now(), func(ctx context.Context, _ string) string {
 		deadline, ok := ctx.Deadline()
