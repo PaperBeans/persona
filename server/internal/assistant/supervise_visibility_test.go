@@ -234,8 +234,8 @@ func TestSupervisionFinishVisibility(t *testing.T) {
 	failSupervisionIf(t, !s.supervising("conv1"), "silent finish released automatic notifications")
 	res, err = s.toolSupervisionFinish(ctx, "conv1", json.RawMessage(`{"visibility":"user","summary":"A decision is needed."}`))
 	failSupervisionIf(t, err != nil || json.Unmarshal([]byte(res), &body) != nil || body["level"] != supervisionUser, "visible finish: %q, %v", res, err)
-	if res, err := s.toolSupervisionFinish(ctx, "conv1", args); !silentFinishKeptVisible(res, err) {
-		t.Fatalf("a promoted turn was hidden again: %q, %v", res, err)
+	if _, err := s.toolSupervisionFinish(ctx, "conv1", args); err == nil {
+		t.Fatal("a promoted turn was hidden again")
 	}
 	s.holdPushes(ctx, "conv2")
 	s.promoteSupervision("conv2")
@@ -346,10 +346,9 @@ func TestInternalAcceptedReviewDisposition(t *testing.T) {
 			if receipt.Background != tc.wantBackground {
 				t.Fatalf("task_review background=%v, want %v: %s", receipt.Background, tc.wantBackground, res)
 			}
-			// A promoted round answers a silent finish with the downgraded, still visible receipt instead of an error (#35468).
-			finish, err := s.toolSupervisionFinish(ctx, "conv1", json.RawMessage(`{"visibility":"silent","summary":"Handled internally."}`))
-			failSupervisionIf(t, tc.wantBackground && (err != nil || silentFinishKeptVisible(finish, err)), "internal accepted review still promoted the round: %q, %v", finish, err)
-			failSupervisionIf(t, !tc.wantBackground && !silentFinishKeptVisible(finish, err), "a user-visible review could be hidden by a silent finish: %q, %v", finish, err)
+			_, err := s.toolSupervisionFinish(ctx, "conv1", json.RawMessage(`{"visibility":"silent","summary":"Handled internally."}`))
+			failSupervisionIf(t, tc.wantBackground && err != nil, "internal accepted review still promoted the round: %v", err)
+			failSupervisionIf(t, !tc.wantBackground && err == nil, "a user-visible review could be hidden by a silent finish")
 		})
 	}
 }

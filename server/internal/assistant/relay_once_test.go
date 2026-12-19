@@ -265,8 +265,8 @@ func TestLogicalSupervisionFinishAfterUnconfirmedSend(t *testing.T) {
 					if restarted.supervising("conv1") == spoke {
 						t.Fatal("verified supervision push state changed after restart")
 					}
-				} else if promoted := state == "promoted" || state == "owner_spoke_promoted"; promoted && !silentFinishKeptVisible(receipt, err) || !promoted && err == nil {
-					t.Fatalf("%s allowed a silent finish: %q, %v", state, receipt, err)
+				} else if err == nil {
+					t.Fatalf("%s allowed a silent finish: %s", state, receipt)
 				}
 			})
 		}

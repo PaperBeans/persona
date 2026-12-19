@@ -71,13 +71,11 @@ func TestLaterQuestionIsQueuedAndShownInTheChat(t *testing.T) {
 		t.Fatalf("queue: %+v", open)
 	}
 	a := open[0]
-	if a.TodoID != todo.ID || a.MachineID != "box" || a.SessionID != "s1abcdef" || a.Text != "新接口用 snake_case 还是 camelCase？" ||
-		a.AskedAt.Before(before.UTC().Add(-time.Second)) || !strings.HasPrefix(a.ID, "lt_") {
+	if a.TodoID != todo.ID || a.MachineID != "box" || a.SessionID != "s1abcdef" || a.Text != "新接口用 snake_case 还是 camelCase？" || a.AskedAt.Before(before.UTC().Add(-time.Second)) || !strings.HasPrefix(a.ID, "lt_") {
 		t.Fatalf("entry: %+v", a)
 	}
 	items := reportItems(t, s)
-	if len(items) != 1 || !items[0].Later || items[0].Kind != "question" || items[0].Text != a.Text ||
-		len(items[0].Evidence) != 1 {
+	if len(items) != 1 || !items[0].Later || items[0].Kind != "question" || items[0].Text != a.Text || len(items[0].Evidence) != 1 {
 		t.Fatalf("report items: %+v", items)
 	}
 }

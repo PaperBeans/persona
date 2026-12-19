@@ -347,10 +347,8 @@ func TestGoldenReportToSupervisorResults(t *testing.T) {
 	r.run("urgent:false, the queue is full", say(s, "s1", `{"kind":"question","text":"One more","urgent":false}`))
 	briefingOn(s, false)
 	r.run("urgent:false, no briefing lists it", say(s, "s1", `{"kind":"question","text":"Another one","urgent":false}`))
-	r.run("an external wait without until", say(s, "sub-1", `{"kind":"progress","phase":"waiting","text":"Waiting for the build",`+
-		`"wait_state":{"waiting_on":"external","wait_target":{"ref":"the build"},"reason":"The build must finish"}}`))
-	r.run("findings on a task not started with multi_issue_report", say(s, "s1", `{"kind":"done","text":"Found one.","findings":`+
-		`[{"id":"logs","summary":"Missing detailed log","next":"Diagnose the missing log","source":"report#logs"}]}`))
+	r.run("an external wait without until", say(s, "sub-1", `{"kind":"progress","phase":"waiting","text":"Waiting for the build","wait_state":{"waiting_on":"external","wait_target":{"ref":"the build"},"reason":"The build must finish"}}`))
+	r.run("findings on a task not started with multi_issue_report", say(s, "s1", `{"kind":"done","text":"Found one.","findings":[{"id":"logs","summary":"Missing detailed log","next":"Diagnose the missing log","source":"report#logs"}]}`))
 	r.run("a subagent's done while its primary works", say(s, "sub-1", `{"kind":"done","text":"Sub-part finished"}`))
 	rs, _ := reportingWithTask(t)
 	agentTasksOn(t, rs)
