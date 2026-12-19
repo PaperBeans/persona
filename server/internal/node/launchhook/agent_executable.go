@@ -23,65 +23,82 @@ func ListedAs(generation, invalidated uint64) Listed {
 }
 
 // ExecutableBook is where the login shell found each CLI, and when and against which list it found none. A miss
-// stands while the list it was looked up against does, within its TTL, so that an ordinary read (a launchers.list
-// looks for the Codex App's codex on every read) does not start a login shell each time and run past the hub's
-// timeout on a machine with slow rc files; a new list (a refresh reads one at once) or a PATH change looks again.
-// The zero ExecutableBook is not usable; NewExecutableBook makes one.
+// stands while the list it was looked up against does, so that an ordinary read (a launchers.list looks for the Codex
+// App's codex on every read) does not start a login shell each time and run past the hub's timeout on a machine with
+// slow rc files; a new list (a refresh reads one at once) or a PATH change looks again. A miss the shell settled (it
+// ran the lookup to the end) stands missTTL; one it did not (it exited first or timed out) only retryAfter. The zero
+// ExecutableBook is not usable; NewExecutableBook makes one.
 type ExecutableBook struct {
-	mu      sync.Mutex
-	missTTL time.Duration
-	timeout time.Duration
-	found   map[string]string
-	missed  map[string]executableMiss
+	mu         sync.Mutex
+	missTTL    time.Duration
+	retryAfter time.Duration
+	timeout    time.Duration
+	entries    map[string]executableEntry
+	started    uint64 // lookups started so far: each one's number orders their answers
 }
 
-type executableMiss struct {
+// executableEntry is the last answer for one CLI: a path, or a miss looked up at at against listed that stands ttl.
+// seq is the number of the lookup that gave it.
+type executableEntry struct {
+	path   string
 	at     time.Time
+	ttl    time.Duration
 	listed Listed
+	seq    uint64
 }
 
-// NewExecutableBook is an ExecutableBook whose misses stand missTTL at most and whose lookups each get timeout.
-func NewExecutableBook(missTTL, timeout time.Duration) *ExecutableBook {
-	return &ExecutableBook{missTTL: missTTL, timeout: timeout, found: map[string]string{},
-		missed: map[string]executableMiss{}}
+// NewExecutableBook is an ExecutableBook whose settled misses stand missTTL at most, unsettled ones retryAfter, and
+// whose lookups each get timeout.
+func NewExecutableBook(missTTL, retryAfter, timeout time.Duration) *ExecutableBook {
+	return &ExecutableBook{missTTL: missTTL, retryAfter: retryAfter, timeout: timeout,
+		entries: map[string]executableEntry{}}
 }
 
 // Find is where the login shell finds bin, "" where it does not: the path found before while it is still an
-// executable, "" while a miss stands for listed at now, else what lookup answers, remembered either way.
-func (b *ExecutableBook) Find(bin string, listed Listed, now time.Time, lookup func(context.Context, string) string) string {
+// executable, "" while a miss stands for listed at now, else what lookup answers (the path, and whether the shell
+// settled the lookup), remembered either way. An answer is remembered only while no lookup started after it has
+// answered: two reads that look at once never let the older answer replace the newer one.
+func (b *ExecutableBook) Find(bin string, listed Listed, now time.Time,
+	lookup func(context.Context, string) (path string, settled bool)) string {
 	b.mu.Lock()
-	path, hit := b.found[bin]
-	last, missed := b.missed[bin]
+	last, known := b.entries[bin]
 	b.mu.Unlock()
-	if hit && isExecutable(path) {
-		return path
+	if known && last.path != "" && isExecutable(last.path) {
+		return last.path
 	}
-	if !hit && missed && last.listed == listed && now.Sub(last.at) < b.missTTL {
+	if known && last.path == "" && last.listed == listed && now.Sub(last.at) < last.ttl {
 		return ""
 	}
+	b.mu.Lock()
+	b.started++
+	seq := b.started
+	b.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), b.timeout)
 	defer cancel()
-	path = lookup(ctx, bin)
+	path, settled := lookup(ctx, bin)
 	if path != "" && !isExecutable(path) {
 		path = ""
 	}
+	ttl := b.missTTL
+	if !settled {
+		ttl = b.retryAfter
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if path != "" {
-		b.found[bin] = path
-		delete(b.missed, bin)
-	} else {
-		delete(b.found, bin)
-		b.missed[bin] = executableMiss{at: now, listed: listed}
+	if newer, ok := b.entries[bin]; ok && newer.seq > seq {
+		if newer.path != "" {
+			return newer.path
+		}
+		return path
 	}
+	b.entries[bin] = executableEntry{path: path, at: now, ttl: ttl, listed: listed, seq: seq}
 	return path
 }
 
 // Forget drops what the book knows of bin.
 func (b *ExecutableBook) Forget(bin string) {
 	b.mu.Lock()
-	delete(b.found, bin)
-	delete(b.missed, bin)
+	delete(b.entries, bin)
 	b.mu.Unlock()
 }
 
