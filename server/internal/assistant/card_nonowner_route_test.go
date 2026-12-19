@@ -913,11 +913,8 @@ func TestHandNonOwnerCardEscalationPromotesHoldAndBlocksSilentFinish(t *testing.
 	if e.lastShown(ix.ID).Delegating {
 		t.Fatal("escalated card still marked delegating")
 	}
-	if _, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
-		"visibility": "silent",
-		"summary":    "Should not hide an escalated turn.",
-	}); err == nil {
-		t.Fatal("supervision_finish(silent) succeeded after ask_escalate promoted the turn")
+	if raw, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{"visibility": "silent", "summary": "Should not hide an escalated turn."}); err != nil || !strings.Contains(raw, `"downgraded":true`) || !strings.Contains(raw, `"visibility":"user"`) || strings.Contains(raw, `"visibility":"silent"`) {
+		t.Fatalf("supervision_finish(silent) after ask_escalate promoted the turn = %q, %v; want the downgraded visible receipt", raw, err)
 	}
 	raw, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
 		"visibility": "user",
@@ -1229,10 +1226,8 @@ func TestSupervisionHoldInterleavedQueuedDeferPreservesBothPendingWithoutResurre
 	if promB.hold.Visible {
 		t.Fatal("promoteSupervision falsely promoted unrelated future queued relay B")
 	}
-	if _, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{
-		"visibility": "silent", "summary": "Should not hide promoted A.",
-	}); err == nil {
-		t.Fatal("supervision_finish(silent) succeeded on promoted queued relay A")
+	if raw, err := runJSON(t, e.s, "conv1", "supervision_finish", map[string]any{"visibility": "silent", "summary": "Should not hide promoted A."}); err != nil || !strings.Contains(raw, `"downgraded":true`) || !strings.Contains(raw, `"visibility":"user"`) || strings.Contains(raw, `"visibility":"silent"`) {
+		t.Fatalf("supervision_finish(silent) on promoted queued relay A = %q, %v; want the downgraded visible receipt", raw, err)
 	}
 	e.s.endSupervisionTurn(ctx, "conv1", time.Now().UTC().Add(time.Second), false)
 	e.f.setItems(proto.Item{ID: "u_b", Seq: 2, Role: "user", Kind: proto.KindText, Text: landedB})

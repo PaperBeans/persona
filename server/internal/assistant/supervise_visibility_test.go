@@ -346,9 +346,11 @@ func TestInternalAcceptedReviewDisposition(t *testing.T) {
 			if receipt.Background != tc.wantBackground {
 				t.Fatalf("task_review background=%v, want %v: %s", receipt.Background, tc.wantBackground, res)
 			}
-			_, err := s.toolSupervisionFinish(ctx, "conv1", json.RawMessage(`{"visibility":"silent","summary":"Handled internally."}`))
-			failSupervisionIf(t, tc.wantBackground && err != nil, "internal accepted review still promoted the round: %v", err)
-			failSupervisionIf(t, !tc.wantBackground && err == nil, "a user-visible review could be hidden by a silent finish")
+			// A promoted round answers a silent finish with the downgraded, still visible receipt instead of an error (#35468).
+			finish, err := s.toolSupervisionFinish(ctx, "conv1", json.RawMessage(`{"visibility":"silent","summary":"Handled internally."}`))
+			keptVisible := strings.Contains(finish, `"downgraded":true`) && strings.Contains(finish, `"visibility":"user"`) && !strings.Contains(finish, `"visibility":"silent"`)
+			failSupervisionIf(t, tc.wantBackground && (err != nil || keptVisible), "internal accepted review still promoted the round: %q, %v", finish, err)
+			failSupervisionIf(t, !tc.wantBackground && (err != nil || !keptVisible), "a user-visible review could be hidden by a silent finish: %q, %v", finish, err)
 		})
 	}
 }

@@ -315,6 +315,7 @@ func TestGoldenTaskReviewResults(t *testing.T) {
 // ratchet does not admit (docs/server/architecture.md "The assistant root package"). The calls are spread over the
 // task's Agent s1 (7) and its subagent sub-1 (3), so neither comes near reportLimit.
 func TestGoldenReportToSupervisorResults(t *testing.T) {
+	needsBriefingModule(t) // the golden holds the queued answers of urgent:false, which need the module that lists them
 	r := newToolResults(t, "report_to_supervisor")
 	say := func(s *Service, session, args string) func(*testing.T) (string, error) {
 		return func(*testing.T) (string, error) { // what the Agent gets: nobody to receive it is no error (agentTool)
