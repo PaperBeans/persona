@@ -2438,6 +2438,11 @@ func failSupervisionIf(t testing.TB, failed bool, format string, args ...any) {
 	}
 }
 
+// silentFinishKeptVisible reports #35468's answer to a silent finish of a promoted turn: no error, and the downgraded receipt that stays visible.
+func silentFinishKeptVisible(receipt string, err error) bool {
+	return err == nil && strings.Contains(receipt, `"downgraded":true`) && strings.Contains(receipt, `"visibility":"user"`) && !strings.Contains(receipt, `"visibility":"silent"`)
+}
+
 func requireSupervisionOK(t testing.TB, err error) {
 	t.Helper()
 	if err != nil {
