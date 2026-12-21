@@ -120,14 +120,16 @@ func (n *Node) agyProfilesView() (assistantwire.AgyProfiles, error) {
 	seen := map[string]string{}
 	dataDir, _ := n.agyDataRootForEnv(nil)
 	identity, signedIn, _ := agy.ReadTokenFileState(filepath.Join(dataDir, agyProfileToken))
-	isolation := "file"
+	state, isolation := proto.BoolOf(signedIn), "file"
 	if !signedIn {
 		if keychain, ok := strings.CutPrefix(agy.KeychainStampFn(), "keychain:"); ok && keychain != "none" && keychain != "" {
-			identity, signedIn, isolation = keychain, true, "keychain"
+			identity, signedIn, state, isolation = keychain, true, proto.BoolTrue, "keychain"
+		} else if agyDefaultSignInUnknown() {
+			state, isolation = proto.BoolUnset, ""
 		}
 	}
 	out.Profiles = append(out.Profiles, assistantwire.AgyProfileView{
-		Launcher: "agy", Enabled: proto.BoolTrue, SignedIn: proto.BoolOf(signedIn), PoolMode: mode, IsolationMode: isolation,
+		Launcher: "agy", Enabled: proto.BoolTrue, SignedIn: state, PoolMode: mode, IsolationMode: isolation,
 	})
 	if key := agyProfileBinding(identity, signedIn); key != "" {
 		seen[key] = "agy"
@@ -153,6 +155,14 @@ func (n *Node) agyProfilesView() (assistantwire.AgyProfiles, error) {
 		out.Profiles = append(out.Profiles, view)
 	}
 	return out, nil
+}
+
+// agyDefaultSignInUnknown reports whether a default account with no valid token file may still be signed in where the
+// node can't look. On Linux and Windows agy keeps that sign-in in the system keyring (Secret Service, Credential
+// Manager), which the node does not read, so the answer is unknown rather than "not signed in" and the storage is not
+// called file isolation, as in agyNativeNotLoggedIn (#19638). Forced file storage leaves the file as the only place.
+func agyDefaultSignInUnknown() bool {
+	return agyRuntimeGOOS != "darwin" && agy.FileStorageMode(nil) != "force"
 }
 
 func readAgyPoolMode(home string) assistantwire.AgyPoolMode {

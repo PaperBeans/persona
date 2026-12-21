@@ -296,3 +296,73 @@ func TestAgyProfileDisableNotifiesLaunchersChangedOnDrainFailure(t *testing.T) {
 		}
 	}
 }
+
+// On Linux and Windows the default account's agy sign-in usually lives in the system keyring (Secret Service,
+// Credential Manager), which the node does not read: without a valid token file its state is unknown, never "not
+// signed in" with file isolation, and it binds no duplicate (#37938). macOS answers from the login keychain.
+func TestAgyProfilesDefaultAccountSignInOffMacOS(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", agyProfileData(home))
+	t.Setenv(agy.FileSignInEnv, "")
+	if err := os.Unsetenv(agy.FileSignInEnv); err != nil {
+		t.Fatal(err)
+	}
+	prevOS, prevKC := agyRuntimeGOOS, agy.KeychainStampFn
+	t.Cleanup(func() { agyRuntimeGOOS, agy.KeychainStampFn = prevOS, prevKC })
+	n := &Node{home: home}
+	dataDir, _ := n.agyDataRootForEnv(nil)
+	token := filepath.Join(dataDir, agyProfileToken)
+	signIn := `{"id_token_email":"fixture` + "@" + `example.test","refresh_token":"secret-marker"}`
+	if err := AddAgyProfile(home, "work", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	writeAgyProfileFixture(t, filepath.Join(agyProfileData(agyProfileHome(home, "work")), agyProfileToken), signIn)
+
+	for _, tc := range []struct {
+		name, goos, keychain, token, force string
+		signedIn                           proto.OptionalBool
+		isolation, duplicate               string
+	}{
+		{name: "linux keyring, no token file", goos: "linux", signedIn: proto.BoolUnset},
+		{name: "windows credential manager, empty token file", goos: "windows", token: "", signedIn: proto.BoolUnset},
+		{name: "linux valid token file", goos: "linux", token: signIn, signedIn: proto.BoolTrue, isolation: "file", duplicate: "agy"},
+		{name: "windows forced file storage, no token file", goos: "windows", force: "1", signedIn: proto.BoolFalse, isolation: "file"},
+		{name: "macOS keychain signed in", goos: "darwin", keychain: "keychain:fixture-account", signedIn: proto.BoolTrue, isolation: "keychain"},
+		{name: "macOS keychain empty", goos: "darwin", keychain: "keychain:none", signedIn: proto.BoolFalse, isolation: "file"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			agyRuntimeGOOS = tc.goos
+			agy.KeychainStampFn = func() string { return tc.keychain }
+			if tc.force != "" {
+				t.Setenv(agy.FileSignInEnv, tc.force)
+			}
+			if err := os.Remove(token); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			if tc.token != "" || strings.HasPrefix(tc.name, "windows credential") {
+				writeAgyProfileFixture(t, token, tc.token)
+			}
+			view, err := n.agyProfilesView()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(view.Profiles) != 2 {
+				t.Fatalf("profiles = %+v, want the default and work", view.Profiles)
+			}
+			def, work := view.Profiles[0], view.Profiles[1]
+			if def.Launcher != "agy" || def.SignedIn != tc.signedIn || def.IsolationMode != tc.isolation {
+				t.Fatalf("default account = %+v, want signed_in %v, isolation %q", def, tc.signedIn, tc.isolation)
+			}
+			if work.SignedIn != proto.BoolTrue || work.IsolationMode != "file" || work.DuplicateOf != tc.duplicate {
+				t.Fatalf("named profile = %+v, want signed in, file isolation, duplicate of %q", work, tc.duplicate)
+			}
+			wire, err := json.Marshal(def)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.signedIn == proto.BoolUnset && (strings.Contains(string(wire), "signed_in") || strings.Contains(string(wire), "isolation_mode")) {
+				t.Fatalf("unknown default account still sends a state: %s", wire)
+			}
+		})
+	}
+}
