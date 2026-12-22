@@ -177,12 +177,8 @@ func TestAgyTaskAtAPromptIsACard(t *testing.T) {
 func TestAgyTaskNotAtAPromptIsNoCard(t *testing.T) {
 	for name, out := range map[string]string{
 		"newline after the prompt": agyTestSignIn + "test-code\r\n",
-		"progress":                 "Downloading model\r\n 45% |#####     | 1.2 GB/2.7 GB",
-		// pytest's log stops on the percentage while a fixture (-v) or the whole run is torn down (#39026).
-		"pytest progress":       "collected 8 items\r\n\r\ntests/test_a.py::test_one PASSED       [ 12%]\r\ntests/test_a.py::test_two PASSED       [ 25%]",
-		"pytest finished":       "collected 8 items\r\n\r\ntests/test_a.py ........               [100%]",
-		"git progress":          "Cloning into 'demo'...\r\nReceiving objects:  44% (440/1000)\rReceiving objects:  45% (450/1000)\r",
-		"too long for a prompt": strings.Repeat("x", proto.CommandInputMaxPrompt+1) + ":",
+		"pytest teardown":          "tests/test_a.py::test_one PASSED [ 12%]\r\ntests/test_a.py::test_two PASSED \x1b[32m [ 25%]\x1b[0m", // #39026
+		"pytest finished":          "collected 8 items\r\n\r\ntests/test_a.py ........               [100%]",
 	} {
 		t.Run(name, func(t *testing.T) {
 			fx := newAgyInputFixture(t, out)

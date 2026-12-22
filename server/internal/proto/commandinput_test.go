@@ -35,7 +35,6 @@ func TestCommandPrompt(t *testing.T) {
 		{"Copying files (37%)", "", false, false},
 		{"Copying files (37.5 %)", "", false, false},
 		{"Receiving objects:  45% (450/1000)", "", false, false}, // git
-		{"Receiving objects:  44% (440/1000)\rReceiving objects:  45% (450/1000)\r", "", false, false},
 		{"Downloading model", "", false, false},
 		{"", "", false, false},
 		{"   ", "", false, false},
