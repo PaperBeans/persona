@@ -24,14 +24,13 @@ func TestCustomRulesPriorityAndSecurityRedlines(t *testing.T) {
 	const dynamicConnectorAttack = `mycli ok; "$CMD" im +messages-send --chat-id example --text hi`
 	const dynamicLoopCmd = "TOOL_BIN=\"node /opt/tools/mycli.js\"\nfor item in a b; do\n  $TOOL_BIN inspect \"$item\"\ndone"
 
+	yes := true
+	answerYes := func(proto.Interaction) proto.Resolution { return proto.Resolution{Allow: &yes} }
+
 	t.Run("static_allow_rule_whitelists_static_calls_and_fails_closed_on_dynamic_commands", func(t *testing.T) {
 		policy := proto.CommandGatePolicy{
 			Rules: []proto.CommandGateRule{
-				{
-					Name:   "allow-mycli-re",
-					Regex:  `mycli(\.js)?\b`,
-					Action: proto.CommandGateActionAllow,
-				},
+				{Name: "allow-mycli-re", Regex: `mycli(\.js)?\b`, Action: proto.CommandGateActionAllow},
 			},
 		}
 
@@ -116,18 +115,8 @@ func TestCustomRulesPriorityAndSecurityRedlines(t *testing.T) {
 		// and destructive tool denylists (Full access).
 		toolListPolicy := proto.CommandGatePolicy{
 			Rules: []proto.CommandGateRule{
-				{
-					Name:        "deny-destructive-tools",
-					Executables: []string{"/bin/rm", "dd", "mkfs", "shred"},
-					Action:      proto.CommandGateActionDeny,
-					Reason:      "Destructive tool blocked.",
-				},
-				{
-					Name:        "allow-dev-tools",
-					Executables: []string{"git", "go", "rg"},
-					Modes:       []string{proto.ModeDefault},
-					Action:      proto.CommandGateActionAllow,
-				},
+				{Name: "deny-destructive-tools", Executables: []string{"/bin/rm", "dd", "mkfs", "shred"}, Action: proto.CommandGateActionDeny, Reason: "Destructive tool blocked."},
+				{Name: "allow-dev-tools", Executables: []string{"git", "go", "rg"}, Modes: []string{proto.ModeDefault}, Action: proto.CommandGateActionAllow},
 			},
 		}
 		nDefTools, fhDefTools, _, workDefTools := newBypassScriptPolicyTestNode(t, toolListPolicy, proto.ModeDefault, false)
@@ -254,10 +243,7 @@ func TestCustomRulesPriorityAndSecurityRedlines(t *testing.T) {
 			},
 		}
 		nConf, fhConf, _, workConf := newBypassScriptPolicyTestNode(t, policyConfirm, proto.ModeBypass, false)
-		fhConf.answer = func(proto.Interaction) proto.Resolution {
-			yes := true
-			return proto.Resolution{Allow: &yes}
-		}
+		fhConf.answer = answerYes
 		res = autoApproveCheck(t, nConf, workConf, `mycli ok && lark-cli im +chat-messages-list --chat-id oc_1`)
 		if res.decision != "allow" || len(fhConf.interactions()) != 1 {
 			t.Fatalf("ineligible allow shadowed confirm: decision=%q cards=%d, want allow after 1 card", res.decision, len(fhConf.interactions()))
@@ -271,39 +257,14 @@ func TestCustomRulesPriorityAndSecurityRedlines(t *testing.T) {
 		}
 		policy := proto.CommandGatePolicy{
 			Rules: []proto.CommandGateRule{
-				{
-					Name:   "block-force-push",
-					Prefix: []string{"git", "push", "--force"},
-					Action: proto.CommandGateActionDeny,
-					Reason: "Force push is blocked by policy.",
-				},
-				{
-					Name:       "block-rm",
-					Executable: "/bin/rm",
-					Regex:      `(^|\s)-[a-zA-Z]*f`,
-					Action:     proto.CommandGateActionDeny,
-					Reason:     "Forced rm is blocked by policy.",
-				},
-				{
-					Name:     "protect-prod",
-					PathGlob: filepath.ToSlash(prodDir) + "/**",
-					Action:   proto.CommandGateActionDeny,
-					Reason:   "Prod writes are blocked.",
-				},
-				{
-					Name:       "confirm-kube-apply",
-					Executable: "kubectl",
-					Regex:      `\b(apply|delete|patch)\b`,
-					Action:     proto.CommandGateActionConfirm,
-					Reason:     "Cluster change needs confirmation.",
-				},
+				{Name: "block-force-push", Prefix: []string{"git", "push", "--force"}, Action: proto.CommandGateActionDeny, Reason: "Force push is blocked by policy."},
+				{Name: "block-rm", Executable: "/bin/rm", Regex: `(^|\s)-[a-zA-Z]*f`, Action: proto.CommandGateActionDeny, Reason: "Forced rm is blocked by policy."},
+				{Name: "protect-prod", PathGlob: filepath.ToSlash(prodDir) + "/**", Action: proto.CommandGateActionDeny, Reason: "Prod writes are blocked."},
+				{Name: "confirm-kube-apply", Executable: "kubectl", Regex: `\b(apply|delete|patch)\b`, Action: proto.CommandGateActionConfirm, Reason: "Cluster change needs confirmation."},
 			},
 		}
 		n, fh, _, work := newBypassScriptPolicyTestNode(t, policy, proto.ModeBypass, false)
-		fh.answer = func(proto.Interaction) proto.Resolution {
-			yes := true
-			return proto.Resolution{Allow: &yes}
-		}
+		fh.answer = answerYes
 
 		// 1. Direct & const-var force push and bare/path-qualified rm -f denied with 0 cards even in Full access.
 		for _, cmd := range []string{
@@ -382,10 +343,7 @@ func TestCustomRulesPriorityAndSecurityRedlines(t *testing.T) {
 		nGitExec, fhGitExec, _, workGitExec := newBypassScriptPolicyTestNode(t, proto.CommandGatePolicy{
 			Rules: []proto.CommandGateRule{{Name: "deny-git", Executable: "git", Action: proto.CommandGateActionDeny}},
 		}, proto.ModeBypass, false)
-		fhGitExec.answer = func(proto.Interaction) proto.Resolution {
-			yes := true
-			return proto.Resolution{Allow: &yes}
-		}
+		fhGitExec.answer = answerYes
 		resDynExec := autoApproveCheck(t, nGitExec, workGitExec, `"$GIT" push --force origin main`)
 		if resDynExec.decision != "allow" || len(fhGitExec.interactions()) != 1 {
 			t.Fatalf("single-executable dynamic command under full access: decision=%q cards=%d, want 1 card",
@@ -396,19 +354,11 @@ func TestCustomRulesPriorityAndSecurityRedlines(t *testing.T) {
 	t.Run("custom_confirm_on_proxied_gated_call_mints_proxy_grant_on_approval", func(t *testing.T) {
 		policy := proto.CommandGatePolicy{
 			Rules: []proto.CommandGateRule{
-				{
-					Name:       "confirm-all-ol",
-					Executable: "ol",
-					Action:     proto.CommandGateActionConfirm,
-					Reason:     "Confirm every ol call.",
-				},
+				{Name: "confirm-all-ol", Executable: "ol", Action: proto.CommandGateActionConfirm, Reason: "Confirm every ol call."},
 			},
 		}
 		n, fh, _, work := newBypassScriptPolicyTestNode(t, policy, proto.ModeBypass, true)
-		fh.answer = func(proto.Interaction) proto.Resolution {
-			yes := true
-			return proto.Resolution{Allow: &yes}
-		}
+		fh.answer = answerYes
 		res := autoApproveCheck(t, n, work, `ol POST /conversations/c1/messages '{"text":"hi"}'`)
 		if res.decision != "allow" || len(fh.interactions()) != 1 {
 			t.Fatalf("proxied confirm: decision=%q cards=%d, want allow after 1 card", res.decision, len(fh.interactions()))
