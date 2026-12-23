@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -428,16 +429,24 @@ func TestConversationModesRespectPendingApproval(t *testing.T) {
 	testkit.CheckConversationModesRespectPendingApproval(t, conversationControls(t, f, id, p))
 }
 
-func TestConversationModesCodexActiveTurn(t *testing.T) {
+// codexModesFixture is a Codex conversation whose turn "active" runs. No settle timer looks at it.
+func codexModesFixture(t *testing.T) (*Node, *assistantProc, *codexConn, *fakeAppServer) {
+	t.Helper()
 	n := codexTestNode(t)
 	withFakeHub(t, n)
 	p, c, f := newFakeCodex(t, n, t.TempDir())
 	p.id, c.threadID, c.turnID = testThread, testThread, "active"
-	c.asks["waiting"] = func() { t.Error("answered approval") }
+	p.born, p.settleArmed = time.Now().Add(-time.Hour), true
 	p.model = modelExecution{Model: "selected", UseEffort: true, Effort: "low"}
 	c.models = map[string]codexModelEfforts{"selected": {levels: []string{"low", "high"}}}
 	n.state.put(testThread, sessionState{Launcher: "codex", Cwd: p.cwd, OriginKnown: true, AppMode: proto.ModeDefault})
 	n.processes.Register(testThread, "", p)
+	return n, p, c, f
+}
+
+func TestConversationModesCodexActiveTurn(t *testing.T) {
+	n, p, c, f := codexModesFixture(t)
+	c.asks["waiting"] = func() { t.Error("answered approval") }
 	queueConversationEdit(t, n, testThread, proto.ModeBypass, "")
 	queueConversationEdit(t, n, testThread, "", "high")
 	if got := n.codexPermissionMode(testThread); got != proto.ModeDefault || len(f.sent("thread/settings/update")) != 0 {
@@ -461,6 +470,128 @@ func TestConversationModesCodexActiveTurn(t *testing.T) {
 	}
 	if len(turns) != 1 || json.Unmarshal(turns[0].Params, &turn) != nil || turn.ThreadID != testThread || turn.ApprovalPolicy != "never" || turn.SandboxPolicy.Type != "dangerFullAccess" || turn.Model != "selected" || turn.Effort != "high" {
 		t.Fatalf("turn: %+v", turn)
+	}
+}
+
+// codexTerminalFixture is codexModesFixture with native thread settings and one background terminal that never ends.
+func codexTerminalFixture(t *testing.T) (*Node, *assistantProc, *codexConn, *fakeAppServer) {
+	t.Helper()
+	n, p, c, f := codexModesFixture(t)
+	sandbox := codexSandboxPolicy("auto", t.TempDir())
+	sandbox["excludeSlashTmp"], sandbox["excludeTmpdirEnvVar"] = true, true
+	f.results["thread/resume"] = map[string]any{"thread": map[string]any{"id": testThread}, "model": "selected", "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": sandbox}
+	f.results["thread/backgroundTerminals/list"] = map[string]any{"data": []any{map[string]any{"command": "find /tmp/stalled"}}}
+	assistantPermissionUpdates(t, f, map[string]any{"approvalPolicy": "on-request", "sandboxPolicy": sandbox})
+	if err := c.start(t.Context(), testThread, p.cwd, true); err != nil || !c.permissions.Supported() || !c.syncTasks(t.Context()) || len(p.tasks) != 1 {
+		t.Fatalf("no native settings or terminal: %v, tasks %q", err, p.tasks)
+	}
+	t.Cleanup(func() { // ends the settle look's timers
+		p.mu.Lock()
+		p.tasks = nil
+		p.mu.Unlock()
+	})
+	return n, p, c, f
+}
+
+// A background terminal that never ends does not keep an edit pending once the turn is over (#39558), and neither the
+// edit nor the next message ends the terminal.
+func TestConversationModesCodexOnlyTerminalLeft(t *testing.T) {
+	for name, edit := range map[string]struct{ mode, effort, approval, wantEffort string }{"permission": {proto.ModeBypass, "", "never", "low"}, "effort": {"", "high", "untrusted", "high"}} {
+		t.Run(name, func(t *testing.T) {
+			n, p, c, f := codexTerminalFixture(t)
+			queueConversationEdit(t, n, testThread, edit.mode, edit.effort)
+			probes := len(f.sent("thread/settings/update"))
+			c.notification("turn/completed", json.RawMessage(`{"threadId":"`+testThread+`","turn":{"id":"active","status":"completed"}}`))
+			c.syncTasks(t.Context()) // the one the end of the turn asks for
+			p.lastOut.Store(0)       // quiet since the fixture's birth
+			n.roundSettled(p)
+			if mode, effort, failed := n.assistantExec().PendingModes(testThread); mode+effort != "" || failed || len(f.sent("thread/settings/update")) != probes+1 {
+				t.Fatalf("still pending after the turn settled: %q %q failed=%t", mode, effort, failed)
+			}
+			if _, err := n.assistantSend(t.Context(), testThread, p.cwd, "codex", "next", nil, "", "", p.model); err != nil {
+				t.Fatal(err)
+			}
+			var turn struct{ ApprovalPolicy, Effort string }
+			if turns := f.sent("turn/start"); len(turns) != 1 || json.Unmarshal(turns[0].Params, &turn) != nil || turn.ApprovalPolicy != edit.approval || turn.Effort != edit.wantEffort {
+				t.Fatalf("next turn: %d %+v", len(turns), turn)
+			}
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if len(p.tasks) != 1 || !p.alive() || p.stopped.Load() || n.processes.Session(testThread) != p || len(f.sent("thread/backgroundTerminals/clean")) != 0 {
+				t.Fatalf("lost the terminal or its process: tasks %q", p.tasks)
+			}
+		})
+	}
+}
+
+// Whatever else holds the conversation still defers the edit while the terminal is listed.
+func TestConversationModesCodexTerminalAndWork(t *testing.T) {
+	raise := func(flag *bool) func() { *flag = true; return func() { *flag = false } }
+	for name, hold := range map[string]func(*Node, *assistantProc) (release func()){
+		"turn":       func(_ *Node, p *assistantProc) func() { p.cx.turnID = "active"; return func() { p.cx.turnID = "" } },
+		"question":   func(_ *Node, p *assistantProc) func() { p.cx.asks["q"] = func() {}; return func() { clear(p.cx.asks) } },
+		"busy":       func(_ *Node, p *assistantProc) func() { return raise(&p.busy) },
+		"compaction": func(_ *Node, p *assistantProc) func() { return raise(&p.compacting) },
+		"manual":     func(_ *Node, p *assistantProc) func() { return raise(&p.manual) },
+		"release":    func(_ *Node, p *assistantProc) func() { return raise(&p.releaseCompaction) },
+		"held message": func(_ *Node, p *assistantProc) func() {
+			p.written = []assistantInput{{queued: true}}
+			return func() { p.written = nil }
+		},
+		"control": func(_ *Node, p *assistantProc) func() {
+			p.controls = map[string]chan assistantControlResponse{"c": nil}
+			return func() { p.controls = nil }
+		},
+		"card": func(n *Node, _ *assistantProc) func() {
+			n.pendingIxSessions = map[string]bool{testThread: true}
+			return func() { n.pendingIxSessions = nil }
+		},
+		"hook": func(n *Node, _ *assistantProc) func() { return n.hookFlights.enter(testThread) },
+		"recovery": func(n *Node, _ *assistantProc) func() {
+			n.recoveryReg().Replace(map[string]*assistantTurnRecovery{testThread: {}})
+			return func() { n.recoveryReg().Replace(nil) }
+		},
+		"new process": func(_ *Node, p *assistantProc) func() { // to leave a routine's read-only tools: it would end the terminal
+			p.codexRoutine = "job"
+			return func() { p.tasks, p.codexRoutine = nil, "" }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n, p, c, f := codexTerminalFixture(t)
+			locked := func(change func()) {
+				for _, mu := range []*sync.Mutex{&n.agyIdleMu, &n.mu, &p.mu, &c.mu} {
+					mu.Lock()
+					defer mu.Unlock()
+				}
+				change()
+			}
+			var release func()
+			locked(func() { c.turnID = ""; release = hold(n, p) })
+			probes := len(f.sent("thread/settings/update"))
+			queueConversationEdit(t, n, testThread, proto.ModeBypass, "high")
+			n.settleConversationEdit(p)
+			if mode, effort, _ := n.assistantExec().PendingModes(testThread); mode != proto.ModeBypass || effort != "high" || len(f.sent("thread/settings/update")) != probes {
+				t.Fatalf("applied under a hold: pending %q %q", mode, effort)
+			}
+			locked(release)
+			n.roundSettled(p)
+			if mode, effort, failed := n.assistantExec().PendingModes(testThread); mode+effort != "" || failed || len(f.sent("thread/settings/update")) != probes+1 {
+				t.Fatalf("still pending once released: %q %q failed=%t", mode, effort, failed)
+			}
+		})
+	}
+}
+
+// Claude Code's background tasks do wake it, and an edit may replace its process: they still defer the edit.
+func TestConversationModesClaudeBackgroundTask(t *testing.T) {
+	f, id, p := liveSwitchStart(t)
+	p.mu.Lock()
+	p.tasks = []string{"a background command"}
+	p.mu.Unlock()
+	queueConversationEdit(t, f.n, id, proto.ModeBypass, "high")
+	f.n.settleConversationEdit(p)
+	if mode, effort, _ := f.n.assistantExec().PendingModes(id); mode != proto.ModeBypass || effort != "high" || f.proc(id) != p || !p.alive() || f.starts() != 1 {
+		t.Fatalf("applied over a background task: pending %q %q, starts %d", mode, effort, f.starts())
 	}
 }
 
