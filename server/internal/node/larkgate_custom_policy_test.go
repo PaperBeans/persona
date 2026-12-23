@@ -4,9 +4,12 @@ package node
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -824,4 +827,50 @@ func TestCustomRulesThreeEngines(t *testing.T) {
 			t.Fatalf("codex default dynamic attack: res=%v cards=%d, want decline and 2nd card", resAtkDef, len(fh.interactions()))
 		}
 	})
+}
+
+// One rule this node cannot validate leaves the others in force under Full access (#39325).
+func TestCustomRulesSurviveAnInvalidRule(t *testing.T) {
+	needsLarkGate(t)
+
+	valid := []proto.CommandGateRule{
+		{Name: "deny-terraform", Executable: "terraform", Action: proto.CommandGateActionDeny, Reason: "terraform denied by rule"},
+		{Name: "confirm-push", Prefix: []string{"git", "push"}, Action: proto.CommandGateActionConfirm},
+	}
+	for name, invalid := range map[string]proto.CommandGateRule{
+		"513_byte_regex": {Name: "survive-regex", Executable: "othertool", Regex: strings.Repeat("a", 513), Action: proto.CommandGateActionConfirm},
+		"unknown_mode":   {Name: "survive-mode", Executable: "othertool", Modes: []string{"newer"}, Action: proto.CommandGateActionDeny},
+	} {
+		t.Run(name, func(t *testing.T) {
+			invalid.Name += rand.Text() // a rule set of its own: each set is logged once per process
+			policy := proto.CommandGatePolicy{Rules: append(slices.Clone(valid), invalid)}
+			n, fh, _, work := newBypassScriptPolicyTestNode(t, policy, proto.ModeBypass, false)
+			var logged strings.Builder
+			n.logger = log.New(&logged, "", 0)
+			cards := 0
+			for _, tc := range []struct{ command, want string }{
+				{"terraform apply", "refused"},
+				{"git push origin main", "card"},
+				{"othertool run", "card"},
+				{"ls -la", "runs"},
+			} {
+				res := autoApproveCheck(t, n, work, tc.command)
+				raised := len(fh.interactions()) - cards
+				cards += raised
+				got := "runs" // the gate has no objection
+				switch {
+				case raised > 0 && res.decision != "allow":
+					got = "card"
+				case res.decision == "deny":
+					got = "refused"
+				}
+				if got != tc.want {
+					t.Errorf("%q: got %s (decision=%q cards=%d), want %s", tc.command, got, res.decision, raised, tc.want)
+				}
+			}
+			if got := strings.Count(logged.String(), "assistant.command_gate.rules: rules[2] (\""+invalid.Name+"\")"); got != 1 {
+				t.Errorf("the invalid rule was logged %d times, want once: %q", got, logged.String())
+			}
+		})
+	}
 }
