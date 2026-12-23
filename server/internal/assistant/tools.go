@@ -683,6 +683,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			a.Text = message
 		}
 		a.Task = givenTask(a.RawTask)
+		markUnchanged := s.todos.marks.Unchanged(strings.TrimSpace(a.ResumeTodoID))
 		var review resumeReview
 		if a.Resume && self != "" && s.ensureTodosLoaded(ctx) == nil {
 			review = beginResumeReview(self)
@@ -758,7 +759,6 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			}
 		}
 		resume := ""
-		// A same-session resume onto the agent's own still-open to-do (#13192): non-empty only while the link is
 		var resumeUndo, pendingReopenTodo, needsReopen = resumeTodoUndo{}, Todo{}, false
 		rollbackResume := func() {
 			if resumeUndo.todoID != "" {
@@ -1153,6 +1153,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				}
 				rollbackResume()
 				return result, err
+			}
+			if resumeUndo.todoID != "" {
+				s.takeUpResumed(ctx, resumeUndo, markUnchanged)
 			}
 			if resumeUndo.reopened != nil {
 				result = "Reopened " + resumeUndo.todoID + ". " + result
