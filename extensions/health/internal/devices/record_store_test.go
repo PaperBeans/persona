@@ -21,12 +21,12 @@ import (
 type devicesRecordHub struct {
 	mu      sync.Mutex
 	seq     map[string]int64
-	records map[string]map[string]wire.Record
+	records map[string]map[string]wire.StorageRecord
 }
 
 func newDevicesRecordStore(t *testing.T) *RecordStore {
 	t.Helper()
-	hub := &devicesRecordHub{seq: map[string]int64{}, records: map[string]map[string]wire.Record{}}
+	hub := &devicesRecordHub{seq: map[string]int64{}, records: map[string]map[string]wire.StorageRecord{}}
 	var sdkHub *ext.Hub
 	program := ext.Program{
 		ID: "devices-record-test", Version: "1.0.0",
@@ -84,7 +84,7 @@ func (h *devicesRecordHub) scan(raw json.RawMessage) (any, error) {
 		key    string
 		seq    int64
 		sort   string
-		record wire.Record
+		record wire.StorageRecord
 	}
 	items := make([]item, 0)
 	after, _ := strconv.ParseInt(p.AfterSeq, 10, 64)
@@ -148,7 +148,7 @@ func (h *devicesRecordHub) commit(raw json.RawMessage) (any, error) {
 	}
 	for _, op := range p.Ops {
 		if h.records[op.Collection] == nil {
-			h.records[op.Collection] = map[string]wire.Record{}
+			h.records[op.Collection] = map[string]wire.StorageRecord{}
 		}
 		h.seq[op.Collection]++
 		seq := h.seq[op.Collection]
@@ -161,7 +161,7 @@ func (h *devicesRecordHub) commit(raw json.RawMessage) (any, error) {
 			if op.DataB64 != nil {
 				data = *op.DataB64
 			}
-			h.records[op.Collection][op.Key] = wire.Record{
+			h.records[op.Collection][op.Key] = wire.StorageRecord{
 				Key: op.Key, Revision: ext.RecordSequence(seq), Seq: ext.RecordSequence(seq),
 				SortKeyB64: sortKey, DataB64: data,
 			}
