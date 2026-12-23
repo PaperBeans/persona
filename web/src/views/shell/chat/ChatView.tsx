@@ -117,11 +117,11 @@ import { CollapsedComposerModel } from "../../chat/CollapsedComposerModel";
 import { agentCommands, canClearTerminalSession, canRequestTerminalClear } from "../../../lib/composer-commands";
 import { compactResendKind } from "../../../lib/api-errors";
 import { canStartFreshSession, ASSISTANT_SEGMENTS_FEATURE, COMPACT_FEATURE } from "../../../lib/compaction";
-import { canResendFailedTurn, compactResendSupport, failedTurnToResend, resolveFailedTurnPayload, type OutgoingPayload } from "../../../lib/compact-resend";
+import { canResendFailedTurn, compactResendSupport, failedTurnHasCompletedWork, failedTurnToResend, resolveFailedTurnPayload, type OutgoingPayload } from "../../../lib/compact-resend";
 import { CLEAR_MAIN_FEATURE, clearMainContext, isClearCommand, mainCommands } from "../../../lib/main-clear";
 import { splitTurnAsks } from "../../../lib/turn-asks";
 import { focusedCardKey, focusedFirst } from "../../../lib/card-focus";
-import { COMPOSER_INPUT, lostWith } from "../../../lib/dock-focus";
+import { COMPOSER_INPUT, focusComposerInput, isComposerTypingKey, lostWith } from "../../../lib/dock-focus";
 import { showsFailureNote } from "../../chat/failure-note-state";
 import { LazyCloseoutCard } from "../../chat/closeout-chunks";
 import { shownCloseout } from "../../../lib/closeout";
@@ -1306,7 +1306,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const workspaceCheckpointFork = assistantInfo?.workspace_checkpoint_rewind === true;
   const composerLayout = useMemo(() => resolveComposerLayout(publicPlacements, phoneViewport ? "compact" : "regular", isAssistantChat ? "assistant" : "agent"),
     [publicPlacements, phoneViewport, isAssistantChat]);
-  const bottomActionSlot = useState<HTMLElement | null>(null);
+  // One value per element, so the composer's memo holds across pushes (#25590): useState's pair is a new array every render.
+  const [bottomActionEl, setBottomActionEl] = useState<HTMLElement | null>(null);
+  const bottomActionSlot = useMemo<[HTMLElement | null, (el: HTMLElement | null) => void]>(() => [bottomActionEl, setBottomActionEl], [bottomActionEl]);
   // the replies' shell code blocks offer Put in terminal on a hub that opens My terminals, never to a read-only link;
   // the button checks the rest (docs/web/web.md "Put in terminal")
   const homeTerminals = useStore((s) => s.features.includes(HOME_FEATURE)) && !readOnlySession;
@@ -2473,7 +2475,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       const t = e.target instanceof Element ? e.target : null;
       // Keys inside the message editor, composer or any editable node belong to that editor (Home/ArrowUp move the
       // caret); they must never page the transcript (#25188).
-      if (t?.closest("input, textarea, [contenteditable=true]")) return;
+      if (t?.closest(`input, textarea, [contenteditable=true], ${COMPOSER_INPUT}`)) return;
       if (!["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key) || e.defaultPrevented) return;
       // Every SplitStage pane mounts a ChatView with its own window keydown listener. Ignore a navigation key that
       // targets another pane, or a body-focused key while this pane is not the focused one, so one PageUp pages only
@@ -3255,24 +3257,15 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         }
       }
       // Type-anywhere auto-focus into composer (inspired by Moshi-Web)
-      if (
-        !e.defaultPrevented &&
-        view !== "term" &&
-        !offlineLine &&
-        canCompose &&
-        !e.metaKey &&
-        !e.ctrlKey &&
-        !e.altKey &&
-        e.key.length === 1 &&
-        e.key !== " " &&
-        !document.querySelector("[role=dialog],[role=menu]")
-      ) {
+      if (view !== "term" && !offlineLine && canCompose && isComposerTypingKey(e)) {
         const target = e.target instanceof HTMLElement ? e.target : null;
-        if (target && (target.closest("input, textarea, select, [contenteditable='true']") || target.isContentEditable)) return;
-        const sel = window.getSelection();
-        if (sel && !sel.isCollapsed) return;
-        const field = composerBox.current?.querySelector<HTMLElement>(COMPOSER_INPUT);
-        if (field && !field.matches(":disabled,[aria-disabled=true]")) field.focus();
+        if (target && (target.closest(`input, textarea, select, [contenteditable='true'], ${COMPOSER_INPUT}`) || target.isContentEditable)) return;
+        const box = composerBox.current;
+        if (!box || !keyTargetsThisPane(box, target)) return;
+        const field = box.querySelector<HTMLElement>(COMPOSER_INPUT);
+        if (field && !field.matches(":disabled,[aria-disabled=true]") && !field.closest("[hidden],[inert],[aria-hidden=true]")) {
+          focusComposerInput(field);
+        }
       }
     };
     addEventListener("keydown", key);
@@ -4605,14 +4598,14 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // the banner's buttons go with it: the keyboard goes back to the composer, not on a touch screen alone (that would raise
   // the keyboard). Called on a press, by when the composer's box (declared below) is there.
   const backToComposer = () => {
-    if (fine) composerBox.current?.querySelector<HTMLElement>(COMPOSER_INPUT)?.focus({ preventScroll: true });
+    if (fine) focusComposerInput(composerBox.current?.querySelector<HTMLElement>(COMPOSER_INPUT), { preventScroll: true });
   };
   // gone at once; a retry that did not go brings it back, as nothing else on the page could retry then
-  const retryError = () => {
+  const retryError = (send = retry) => {
     const key = tailKey;
     if (key) setErrorRetried(key);
     backToComposer();
-    return retry().then((went) => {
+    return send().then((went) => {
       if (!went && key) setErrorRetried((k) => (k === key ? undefined : k));
       return went;
     });
@@ -4699,7 +4692,12 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     if (!dockFocus.current || !lostWith(dockFocus.current, document.activeElement, document.body)) return;
     dockFocus.current = null;
     setCardField(false);
-    if (fine) composerBox.current?.querySelector<HTMLElement>(COMPOSER_INPUT)?.focus({ preventScroll: true });
+    if (!fine) return;
+    const field = composerBox.current?.querySelector<HTMLElement>(COMPOSER_INPUT);
+    // A preview switches to its editor synchronously. Leave the effect first and respect any intervening focus.
+    if (field) queueMicrotask(() => {
+      if (field.isConnected && document.activeElement === document.body) focusComposerInput(field, { preventScroll: true });
+    });
   });
   // the run's time counts from the turn's start, as its "Working…" does (not from the session's last state change)
   const stateSince = session?.state_since;
@@ -5253,19 +5251,28 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     stopped: Boolean(stoppedLine),
   });
   const isBannerCompactResend = bannerCompactKind !== null;
+  // the owner's message a safeguards refusal stopped (#38992), sent again only on their press and only while the turn had
+  // done nothing yet: work already done must not be done twice
+  const resendsRefused = Boolean(turnFix?.resend && bannerError?.info.code === "safeguards" && canRetry && !failedTurnHasCompletedWork(lines, bannerError.id, session));
   const failedTurnCandidate = useMemo(
     () =>
-      isBannerCompactResend && bannerError
+      (isBannerCompactResend || resendsRefused) && bannerError
         ? failedTurnToResend(lines, bannerError.id, {
             internalCompactIds: internalCompactIds.current,
             captured: deliveredPayloads.current,
           })
         : null,
-    [isBannerCompactResend, bannerError, lines],
+    [isBannerCompactResend, resendsRefused, bannerError, lines],
   );
   const canOfferCompactResend = Boolean(
     isBannerCompactResend && compactResend.supported && (compactResend.mode === "assistant-fresh-segment" || canResendFailedTurn(failedTurnCandidate)),
   );
+  const canResendRefused = resendsRefused && canResendFailedTurn(failedTurnCandidate);
+  const resendRefused = async () => {
+    const resolved = await resolveFailedTurnPayload(failedTurnCandidate, mid, sid);
+    if (chatNow.current !== `${mid}/${sid}`) return true;
+    return resolved.ok && deliver(resolved.payload, uuid());
+  };
   const bannerKeyNow = useRef("");
   bannerKeyNow.current = bannerError ? tailKey : "";
   const compactAndResend = useCallback(async () => {
@@ -5927,7 +5934,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
             exhausted={exhausted}
             fix={turnFix}
             turnErrorCode={session?.turn_error_code}
-            onRetry={canRetry ? () => void retryError() : undefined}
+            onRetry={turnFix?.resend ? (canResendRefused ? () => void retryError(resendRefused) : undefined) : canRetry ? () => void retryError() : undefined}
             onEditLastMessage={onEditLastMessage}
             onCompactAndResend={canOfferCompactResend ? () => void compactAndResend() : undefined}
             compactingToResend={compactingToResend || (isAssistant && compacting)}
@@ -6020,6 +6027,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           {({ autoFocus, top, collapsed }) => (
             <Composer
               draftKey={draftKey}
+              draftPreview={isAssistantChat && !session?.space}
               commentImagesRef={commentImagesRef}
               placeholder={composerPlaceholder}
               machineId={mid}
