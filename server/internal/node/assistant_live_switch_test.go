@@ -5,13 +5,16 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
+	"pgregory.net/rapid"
 )
 
 // liveSwitchStart is a conversation idle on fakeCLI, started on model m1 at process fingerprint proc.
@@ -524,60 +527,108 @@ func TestConversationModesCodexOnlyTerminalLeft(t *testing.T) {
 	}
 }
 
+// conversationHolds turns on and off what codexapptest.EditWaits names, as often as asked.
+func conversationHolds(n *Node, p *assistantProc) map[string]func(on bool) {
+	live, exited, model := p.exited, make(chan struct{}), p.model
+	close(exited)
+	holds := map[string]func(bool){
+		"terminal":     func(on bool) { p.tasks = map[bool][]string{true: {"find /tmp/stalled"}}[on] },
+		"dead":         func(on bool) { p.exited = map[bool]chan struct{}{true: exited, false: live}[on] },
+		"replaced":     func(on bool) { n.processes.Register(testThread, "", map[bool]*assistantProc{true: {}, false: p}[on]) },
+		"busy":         func(on bool) { p.busy = on },
+		"compaction":   func(on bool) { p.compacting = on },
+		"manual":       func(on bool) { p.manual = on },
+		"release":      func(on bool) { p.releaseCompaction = on },
+		"held message": func(on bool) { p.written = map[bool][]assistantInput{true: {{queued: true}}}[on] },
+		"control":      func(on bool) { p.controls = map[bool]map[string]chan assistantControlResponse{true: {"c": nil}}[on] },
+		"card":         func(on bool) { n.pendingIxSessions = map[string]bool{testThread: on} },
+		"recovery": func(on bool) {
+			n.recoveryReg().Replace(map[bool]map[string]*assistantTurnRecovery{true: {testThread: {}}}[on])
+		},
+		"hook": codexapptest.Lasting(func() func() { return n.hookFlights.enter(testThread) }),
+		"live question": codexapptest.Lasting(func() func() {
+			_, leave := n.activeAskTable().Enter(context.Background(), proto.Interaction{SessionID: testThread})
+			return func() { leave() }
+		}),
+	}
+	if p.cx != nil {
+		holds["turn"] = func(on bool) { p.cx.turnID = map[bool]string{true: "active"}[on] }
+		holds["question"] = func(on bool) {
+			p.cx.asks = map[bool]map[string]context.CancelFunc{true: {"q": func() {}}, false: {}}[on]
+		}
+		holds["new process"] = func(on bool) { // started with a routine's read-only tools
+			p.codexRoutine, p.model = map[bool]string{true: "job"}[on], model
+			if on {
+				p.model.Strict, p.model.Source.Role, p.model.Source.Routine = true, "routine", "job"
+			}
+		}
+	}
+	return holds
+}
+
 // Whatever else holds the conversation still defers the edit while the terminal is listed.
 func TestConversationModesCodexTerminalAndWork(t *testing.T) {
-	raise := func(flag *bool) func() { *flag = true; return func() { *flag = false } }
-	for name, hold := range map[string]func(*Node, *assistantProc) (release func()){
-		"turn":       func(_ *Node, p *assistantProc) func() { p.cx.turnID = "active"; return func() { p.cx.turnID = "" } },
-		"question":   func(_ *Node, p *assistantProc) func() { p.cx.asks["q"] = func() {}; return func() { clear(p.cx.asks) } },
-		"busy":       func(_ *Node, p *assistantProc) func() { return raise(&p.busy) },
-		"compaction": func(_ *Node, p *assistantProc) func() { return raise(&p.compacting) },
-		"manual":     func(_ *Node, p *assistantProc) func() { return raise(&p.manual) },
-		"release":    func(_ *Node, p *assistantProc) func() { return raise(&p.releaseCompaction) },
-		"held message": func(_ *Node, p *assistantProc) func() {
-			p.written = []assistantInput{{queued: true}}
-			return func() { p.written = nil }
-		},
-		"control": func(_ *Node, p *assistantProc) func() {
-			p.controls = map[string]chan assistantControlResponse{"c": nil}
-			return func() { p.controls = nil }
-		},
-		"card": func(n *Node, _ *assistantProc) func() {
-			n.pendingIxSessions = map[string]bool{testThread: true}
-			return func() { n.pendingIxSessions = nil }
-		},
-		"hook": func(n *Node, _ *assistantProc) func() { return n.hookFlights.enter(testThread) },
-		"recovery": func(n *Node, _ *assistantProc) func() {
-			n.recoveryReg().Replace(map[string]*assistantTurnRecovery{testThread: {}})
-			return func() { n.recoveryReg().Replace(nil) }
-		},
-		"new process": func(_ *Node, p *assistantProc) func() { // to leave a routine's read-only tools: it would end the terminal
-			p.codexRoutine = "job"
-			return func() { p.tasks, p.codexRoutine = nil, "" }
-		},
-	} {
+	for _, name := range append(codexapptest.EditHolds(), "new process") {
 		t.Run(name, func(t *testing.T) {
 			n, p, c, f := codexTerminalFixture(t)
-			locked := func(change func()) {
+			holds := conversationHolds(n, p)
+			hold := func(name string, on bool) {
 				for _, mu := range []*sync.Mutex{&n.agyIdleMu, &n.mu, &p.mu, &c.mu} {
 					mu.Lock()
 					defer mu.Unlock()
 				}
-				change()
+				holds[name](on)
 			}
-			var release func()
-			locked(func() { c.turnID = ""; release = hold(n, p) })
+			hold("turn", false)
+			hold(name, true)
 			probes := len(f.sent("thread/settings/update"))
 			queueConversationEdit(t, n, testThread, proto.ModeBypass, "high")
 			n.settleConversationEdit(p)
 			if mode, effort, _ := n.assistantExec().PendingModes(testThread); mode != proto.ModeBypass || effort != "high" || len(f.sent("thread/settings/update")) != probes {
 				t.Fatalf("applied under a hold: pending %q %q", mode, effort)
 			}
-			locked(release)
+			if name == "new process" {
+				hold("terminal", false) // which the new process would have ended
+			} else {
+				hold(name, false)
+			}
 			n.roundSettled(p)
 			if mode, effort, failed := n.assistantExec().PendingModes(testThread); mode+effort != "" || failed || len(f.sent("thread/settings/update")) != probes+1 {
 				t.Fatalf("still pending once released: %q %q failed=%t", mode, effort, failed)
 			}
+		})
+	}
+}
+
+// checkEditWaits has a conversation take steps and compares it with the model after each.
+func checkEditWaits(t rapid.TB, w codexapptest.EditWaits, steps []string) {
+	n := &Node{}
+	p := &assistantProc{agent: "claude", born: time.Now(), exited: make(chan struct{})}
+	if w.Codex {
+		p.agent, p.cx = "codex", &codexConn{n: n, p: p}
+	}
+	holds := conversationHolds(n, p)
+	for i, step := range append([]string{"mode:"}, steps...) {
+		w.Step(step)
+		for name, hold := range holds {
+			hold(w.On(name))
+		}
+		got := [3]bool{conversationRuntime{updateDeps{n}, p, w.Mode}.EditBlocked(testThread), n.conversationEditBlocked(testThread, p), n.conversationEditBlocked(testThread, nil)}
+		if want := [3]bool{w.Deferred(), w.Working(true), w.Working(false)}; got != want {
+			t.Fatalf("after %q: edit deferred, working, working without its process = %v, want %v", steps[:i], got, want)
+		}
+	}
+}
+
+// In any order of work, terminals, exits and modes, an edit waits exactly when the rule says so (#39558).
+func TestConversationEditWaitsProperty(t *testing.T) {
+	for name, w := range map[string]codexapptest.EditWaits{"codex": {Codex: true}, "claude": {}} {
+		t.Run(name, func(t *testing.T) {
+			for _, steps := range w.Examples() {
+				checkEditWaits(t, w, steps)
+			}
+			steps := rapid.SliceOfN(rapid.SliceOf(rapid.SampledFrom(w.Steps())), 20, 40) // some 150 steps, in parts that shrink away
+			rapid.Check(t, func(t *rapid.T) { checkEditWaits(t, w, slices.Concat(steps.Draw(t, "steps")...)) })
 		})
 	}
 }
