@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/extensions/recording/docwriter"
 	"github.com/nwverse/persona/server/extensions/recording/livealgo"
+	"github.com/nwverse/persona/server/extensions/recording/materialalgo"
 	"github.com/nwverse/persona/server/extensions/recording/meetingprompts"
 	"github.com/nwverse/persona/server/extensions/recording/meetingroom"
 	"github.com/nwverse/persona/server/extensions/recording/sessionport"
@@ -266,12 +267,9 @@ func (a *recordingAPI) askStart(ctx context.Context, id string, state *docwriter
 	if err != nil {
 		return docwriter.LiveAsk{}, nil, err
 	}
-	// Settle pending asks left by a previous process as interrupted.
-	if a.settleStaleAsks(ctx, id, &live) {
-		if l, lerr := a.app.setAsks(ctx, id, live.Asks); lerr == nil {
-			live = l
-		}
-	}
+	// Settle pending asks left by a previous process as interrupted,
+	// updating only the stale rows under CAS so a concurrent answer stays.
+	a.settleStaleAsks(ctx, id, &live)
 
 	a.app.askMu.Lock()
 	if a.app.askRunning == nil {
@@ -354,7 +352,11 @@ func (a *recordingAPI) askStart(ctx context.Context, id string, state *docwriter
 	a.app.askRunning[key] = ch
 	a.app.askMu.Unlock()
 	a.app.publishLiveEvent(id, []string{"asks"}, map[string]int64{"asks": live.AsksRev})
-	go a.answerAsk(id, ask, state, ch)
+	// Acquire the continuation admission while this request still holds its
+	// own admission so the active count never reaches zero before the answer
+	// worker is tracked by drain.
+	release := a.app.gate.admitFollowUp()
+	go a.answerAsk(id, ask, state, ch, release)
 	return ask, ch, nil
 }
 
@@ -367,13 +369,19 @@ func sameOptionalFloat(a, b *float64) bool {
 
 func oneLineText(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// settleStaleAsks marks pending asks not owned by this process as interrupted.
+// settleStaleAsks marks pending asks not owned by this process as
+// interrupted. Each stale ask is updated under CAS in the live document; an
+// ask answered or retried concurrently is left untouched, and the caller's
+// snapshot is refreshed from the durable document afterwards.
 func (a *recordingAPI) settleStaleAsks(ctx context.Context, id string, live *docwriter.Live) bool {
-	changed := false
+	type candidate struct {
+		id      string
+		askedAt time.Time
+	}
+	var stale []candidate
 	a.app.askMu.Lock()
-	defer a.app.askMu.Unlock()
 	for i := range live.Asks {
-		ask := &live.Asks[i]
+		ask := live.Asks[i]
 		if ask.State != "pending" {
 			continue
 		}
@@ -385,10 +393,36 @@ func (a *recordingAPI) settleStaleAsks(ctx context.Context, id string, live *doc
 				continue
 			}
 		}
-		ask.State, ask.Error, ask.Answer = "failed", "interrupted", ""
-		ask.Sources = []docwriter.AskSource{}
-		ask.AnsweredAt = nil
-		changed = true
+		stale = append(stale, candidate{id: ask.ID, askedAt: ask.AskedAt})
+	}
+	a.app.askMu.Unlock()
+	changed := false
+	refresh := false
+	for _, c := range stale {
+		_, err := a.app.updateAsk(ctx, id, c.id, func(cur *docwriter.LiveAsk) error {
+			if !cur.AskedAt.Equal(c.askedAt) {
+				return docwriter.ErrLiveStale
+			}
+			cur.State, cur.Error, cur.Answer = "failed", "interrupted", ""
+			cur.Sources = []docwriter.AskSource{}
+			cur.AnsweredAt = nil
+			return nil
+		})
+		switch {
+		case err == nil:
+			changed = true
+			refresh = true
+		case errors.Is(err, docwriter.ErrLiveStale):
+			// Another settlement, answer or retry won the CAS: the caller's
+			// snapshot must be refreshed so an existing failed ask can retry
+			// instead of reading as pending.
+			refresh = true
+		}
+	}
+	if refresh {
+		if fresh, err := a.app.readLiveDoc(ctx, id); err == nil {
+			*live = fresh
+		}
 	}
 	return changed
 }
@@ -403,7 +437,8 @@ func (a *recordingAPI) finishAskRun(id, askID string, ch chan struct{}) {
 	close(ch)
 }
 
-func (a *recordingAPI) answerAsk(id string, ask docwriter.LiveAsk, state *docwriter.RecordingState, done chan struct{}) {
+func (a *recordingAPI) answerAsk(id string, ask docwriter.LiveAsk, state *docwriter.RecordingState, done chan struct{}, release func()) {
+	defer release()
 	defer a.finishAskRun(id, ask.ID, done)
 	ctx, cancel := context.WithTimeout(context.Background(), a.app.askTimeoutOr())
 	defer cancel()
@@ -495,19 +530,38 @@ func (a *recordingAPI) answerOneAsk(ctx context.Context, id string, ask docwrite
 			}
 			text = strings.Join(parts, " ")
 		}
-		msgID := fmt.Sprintf("ask-%s-1", ask.ID)
+		nextK := 1
+		for _, attempt := range ask.Attempts {
+			if attempt.K >= nextK {
+				nextK = attempt.K + 1
+			}
+		}
+		msgID := fmt.Sprintf("ask-%s-%d", ask.ID, nextK)
+		attempt := docwriter.AskAttempt{K: nextK, MsgID: msgID, SentAt: time.Now().UTC()}
 		ask.Via = "room"
 		ask.Heard = heard
 		if text != "" {
 			ask.Question = oneLineText(text)
 		}
-		_, _ = a.app.updateAsk(ctx, id, ask.ID, func(cur *docwriter.LiveAsk) error {
+		ask.Attempts = append(append([]docwriter.AskAttempt(nil), ask.Attempts...), attempt)
+		if _, err := a.app.updateAsk(ctx, id, ask.ID, func(cur *docwriter.LiveAsk) error {
 			cur.Via = ask.Via
 			cur.Heard = ask.Heard
 			cur.Question = ask.Question
-			cur.Attempts = append(cur.Attempts, docwriter.AskAttempt{K: 1, MsgID: msgID, SentAt: time.Now().UTC()})
+			replaced := false
+			for i := range cur.Attempts {
+				if cur.Attempts[i].K == attempt.K {
+					cur.Attempts[i] = attempt
+					replaced = true
+				}
+			}
+			if !replaced {
+				cur.Attempts = append(cur.Attempts, attempt)
+			}
 			return nil
-		})
+		}); err != nil {
+			return failedAsk(ask, meetingroom.AskErrorModelError)
+		}
 		res, err := a.app.sessions.SendBound(ctx, sessionport.SendBoundRequest{
 			DomainRef:       sessionport.DomainRef{RecordingID: id},
 			Target:          sessionport.SessionRef{MachineID: state.Room.MachineID, SessionID: state.Room.SessionID},
@@ -518,9 +572,9 @@ func (a *recordingAPI) answerOneAsk(ctx context.Context, id string, ask docwrite
 		if err != nil || res.State != sessionport.BoundDeliverySent {
 			return failedAsk(ask, meetingroom.AskErrorModelError)
 		}
-		// The room conversation answers asynchronously; keep the ask pending
-		// until its turn settles it or a restart marks it interrupted.
-		return ask
+		// Wait for the room turn to settle, then read its real reply through
+		// the narrow result port and write it back to the live log.
+		return a.waitRoomTurn(ctx, id, ask, state, msgID)
 	}
 	out := a.answerAskFromMaterial(ctx, id, ask, state)
 	if state.RoomMeeting && out.Via == "" {
@@ -528,6 +582,88 @@ func (a *recordingAPI) answerOneAsk(ctx context.Context, id string, ask docwrite
 	}
 	return out
 }
+
+// waitRoomTurn follows the room conversation's turn until it settles and then
+// writes the final answer into the live log. The session port exposes only the
+// turn-running state, so the meeting material answer is used once the room
+// turn has finished (or after the start grace when the turn never runs).
+func (a *recordingAPI) waitRoomTurn(ctx context.Context, id string, ask docwriter.LiveAsk, state *docwriter.RecordingState, msgID string) docwriter.LiveAsk {
+	if state == nil || state.Room == nil || a.app.sessions == nil {
+		return failedAsk(ask, meetingroom.AskErrorModelError)
+	}
+	machine, session := state.Room.MachineID, state.Room.SessionID
+	poll := a.app.askLivePollOr()
+	if poll <= 0 {
+		poll = 250 * time.Millisecond
+	}
+	startGrace := 2 * poll
+	if startGrace > 500*time.Millisecond {
+		startGrace = 500 * time.Millisecond
+	}
+	started := time.Now()
+	sawRunning := false
+	for {
+		running, err := a.app.sessions.SessionTurnRunning(ctx, machine, session)
+		if err == nil && running {
+			sawRunning = true
+		}
+		settled := err != nil && time.Since(started) >= startGrace ||
+			err == nil && !running && (sawRunning || time.Since(started) >= startGrace)
+		if settled {
+			return a.finishRoomAsk(ctx, id, ask, state, msgID)
+		}
+		if ctx.Err() != nil {
+			return failedAsk(ask, meetingroom.AskErrorModelTimeout)
+		}
+		t := time.NewTimer(poll)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return failedAsk(ask, meetingroom.AskErrorModelTimeout)
+		case <-t.C:
+		}
+	}
+}
+
+// finishRoomAsk reads the room turn's final reply through the narrow result
+// port and settles the ask. The Core narrow port that exposes the room turn
+// reply text, turn_error and sources belongs to Wave C5d; until the host
+// exposes it this fails closed with no_answer and never fabricates a room
+// answer from meeting material or claims via: "room" for a material answer.
+func (a *recordingAPI) finishRoomAsk(ctx context.Context, id string, ask docwriter.LiveAsk, state *docwriter.RecordingState, msgID string) docwriter.LiveAsk {
+	if state == nil || state.Room == nil || a.app.sessions == nil {
+		return failedAsk(ask, meetingroom.AskErrorNoAnswer)
+	}
+	res, err := a.app.sessions.ReadRoomTurn(ctx, sessionport.RoomTurnRequest{
+		DomainRef:       sessionport.DomainRef{RecordingID: id},
+		Target:          sessionport.SessionRef{MachineID: state.Room.MachineID, SessionID: state.Room.SessionID},
+		ClientMessageID: msgID,
+	})
+	if err != nil {
+		// Fail closed while the host has no room turn result port.
+		return failedAsk(ask, meetingroom.AskErrorNoAnswer)
+	}
+	if strings.TrimSpace(res.TurnError) != "" {
+		return failedAsk(ask, meetingroom.AskErrorModelError)
+	}
+	answer := livealgo.PlainAnswer(livealgo.StripMarkdown(res.Text))
+	if answer == "" || ask.Captions && strings.Trim(strings.TrimSpace(answer), " .。") == roomNoAnswer {
+		return failedAsk(ask, meetingroom.AskErrorNoAnswer)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	ask.State, ask.Answer, ask.Error = "answered", answer, ""
+	ask.Sources = make([]docwriter.AskSource, 0, len(res.Sources))
+	for _, src := range res.Sources {
+		ask.Sources = append(ask.Sources, docwriter.AskSource{Kind: src.Kind, ID: src.ID, Name: src.Name, When: src.When})
+	}
+	ask.AnsweredAt = &now
+	if ask.Via == "" {
+		ask.Via = "room"
+	}
+	return ask
+}
+
+const roomNoAnswer = "NO_ANSWER"
 
 func (a *recordingAPI) answerAskFromMaterial(ctx context.Context, id string, ask docwriter.LiveAsk, state *docwriter.RecordingState) docwriter.LiveAsk {
 	failed := func(why string) docwriter.LiveAsk {
@@ -569,8 +705,12 @@ func (a *recordingAPI) answerAskFromMaterial(ctx context.Context, id string, ask
 			}
 		}
 	}
-	for _, sg := range live.Segments {
+	latestLines := livealgo.LatestLines(liveSegmentsOf(live), materialLiveRunes)
+	for _, sg := range latestLines {
 		in.Lines = append(in.Lines, meetingprompts.Line{At: livealgo.MeetingClock(sg.Start), Text: oneLineText(sg.Text)})
+	}
+	if photos, err := a.app.meetingPhotos(ctx, id); err == nil {
+		in.Photos = askMaterialPhotos(photos)
 	}
 	for _, q := range live.Asks {
 		if q.State == "answered" && !strings.EqualFold(q.ID, ask.ID) {
@@ -697,6 +837,81 @@ func timeInMeeting(meta *docwriter.Meta, now time.Time) string {
 }
 
 func toMeetingImages(imgs []meetingroom.Image) []meetingroom.Image { return imgs }
+
+// recordTranscriptLines renders the recording's transcript of record (device
+// segments merged with hub_segments.json in hub mode) as [m:ss] lines without
+// Persona's echo.
+func recordTranscriptLines(segs []docwriter.Segment) []string {
+	var lines []string
+	for _, sg := range segs {
+		if sg.Text != "" && !sg.Echo {
+			lines = append(lines, "["+livealgo.MeetingClock(sg.Start)+"] "+oneLineText(sg.Text))
+		}
+	}
+	return lines
+}
+
+// askMaterialPhotos budgets the listed photos for the answer prompt the legacy
+// way: the latest photos with words, at most 8000 runes of caption, OCR text
+// and room note all together, oldest first.
+func askMaterialPhotos(photos []materialalgo.Photo) []meetingprompts.Photo {
+	algo := make([]livealgo.Photo, len(photos))
+	for i, p := range photos {
+		algo[i] = livealgo.Photo{N: p.N, At: p.At, Caption: p.Caption, Text: p.Text, Note: p.Note}
+	}
+	latest := livealgo.LatestPhotos(algo, materialPhotoRunes)
+	out := make([]meetingprompts.Photo, 0, len(latest))
+	for _, p := range latest {
+		out = append(out, meetingprompts.Photo{
+			N: p.N, At: livealgo.MeetingClock(p.At),
+			Caption: oneLineText(p.Caption), Text: oneLineText(p.Text), Note: oneLineText(p.Note),
+		})
+	}
+	return out
+}
+
+// followupPhotosText renders the listed photos' caption, recognized text and
+// room note for the follow-up seed within the legacy 20000-rune text budget.
+func followupPhotosText(photos []materialalgo.Photo) string {
+	const budgetMost = 20000
+	var b strings.Builder
+	budget := budgetMost
+	for _, p := range photos {
+		if budget <= 0 {
+			break
+		}
+		caption := oneLineText(p.Caption)
+		text := oneLineText(p.Text)
+		note := oneLineText(p.Note)
+		if caption == "" && text == "" && note == "" {
+			continue
+		}
+		if n := utf8.RuneCountInString(text); n > budget {
+			text = cutRunesText(text, budget)
+			budget = 0
+		} else {
+			budget -= n
+		}
+		var parts []string
+		if caption != "" {
+			parts = append(parts, "caption: "+caption)
+		}
+		if text != "" {
+			parts = append(parts, "text: "+text)
+		}
+		if note != "" {
+			parts = append(parts, "note: "+note)
+		}
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		fmt.Fprintf(&b, "photo %d at %s: %s", p.N, livealgo.MeetingClock(p.At), strings.Join(parts, " · "))
+	}
+	return b.String()
+}
+
+const materialPhotoRunes = 8000
+const materialLiveRunes = 12000
 
 func writeSendError(w http.ResponseWriter, err error) {
 	if err == nil {
@@ -825,7 +1040,10 @@ func (a *recordingAPI) handleFollowup(w http.ResponseWriter, r *http.Request) {
 			minutesText = strings.TrimSpace(doc.Markdown)
 		}
 	}
-	if (state.Meta.Chars == 0 || state.Meta.Trimmed()) && !hasMinutes {
+	segments, _ := a.app.transcriptOfRecord(r.Context(), id)
+	lines := recordTranscriptLines(segments)
+	hasRecordText := !state.Meta.Trimmed() && (len(lines) > 0 || state.Meta.Chars > 0)
+	if !hasRecordText && !hasMinutes {
 		writeAPIError(w, http.StatusConflict, "no_material", "this recording has no material for a follow-up")
 		return
 	}
@@ -857,14 +1075,9 @@ func (a *recordingAPI) handleFollowup(w http.ResponseWriter, r *http.Request) {
 			fin.AnsweredQA = append(fin.AnsweredQA, oneLineText(q)+" — "+oneLineText(ask.Answer))
 		}
 	}
-	if segs, err := a.app.readSegments(r.Context(), id); err == nil {
-		var lines []string
-		for _, sg := range segs {
-			if sg.Text != "" && !sg.Echo {
-				lines = append(lines, "["+livealgo.MeetingClock(sg.Start)+"] "+oneLineText(sg.Text))
-			}
-		}
-		fin.Transcript = strings.Join(lines, "\n")
+	fin.Transcript = strings.Join(lines, "\n")
+	if photos, err := a.app.meetingPhotos(r.Context(), id); err == nil {
+		fin.PhotosText = followupPhotosText(photos)
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Minute)
 	defer cancel()
@@ -955,7 +1168,10 @@ func (a *recordingAPI) handleHandoff(w http.ResponseWriter, r *http.Request) {
 			minutesText = strings.TrimSpace(doc.Markdown)
 		}
 	}
-	transcript := in.Transcript && state.Meta.Chars > 0 && !state.Meta.Trimmed()
+	segments, _ := a.app.transcriptOfRecord(r.Context(), id)
+	lines := recordTranscriptLines(segments)
+	hasRecordText := !state.Meta.Trimmed() && (len(lines) > 0 || state.Meta.Chars > 0)
+	transcript := in.Transcript && hasRecordText
 	if !hasMinutes && !transcript {
 		writeAPIError(w, http.StatusConflict, "no_material", "this recording has no material to hand off")
 		return
@@ -966,13 +1182,6 @@ func (a *recordingAPI) handleHandoff(w http.ResponseWriter, r *http.Request) {
 		Text:    parsed.Text, Calendar: oneLineText(meetingCalendarTitle(state.Meta)), Minutes: minutesText,
 	}
 	if transcript {
-		segs, _ := a.app.readSegments(r.Context(), id)
-		var lines []string
-		for _, sg := range segs {
-			if sg.Text != "" && !sg.Echo {
-				lines = append(lines, "["+livealgo.MeetingClock(sg.Start)+"] "+oneLineText(sg.Text))
-			}
-		}
 		textView.Transcript, textView.Cut = livealgo.CutMiddle(strings.Join(lines, "\n"), 40000)
 	}
 	message := meetingroom.BuildHandoffText(textView)
@@ -1072,7 +1281,8 @@ func (a *recordingAPI) handleKeep(w http.ResponseWriter, r *http.Request) {
 	meta := state.Meta
 	if a.app.rooms != nil && meta != nil && !meta.Complete && meta.EndedAt.IsZero() && !meta.Stopped() && !meta.Trimmed() &&
 		state.AttendanceRole != "off" {
-		kept = a.app.rooms.KeepGuard(id, body.Reason, time.Now(), a.app.guardKeepOr(), 0)
+		in := a.app.guardInput(r.Context(), id, state)
+		kept = a.app.rooms.KeepGuard(id, body.Reason, time.Now(), a.app.guardKeepOr(), in.EdgeSeconds)
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Kept bool `json:"kept"`
@@ -1129,17 +1339,7 @@ func (a *recordingAPI) handleStop(w http.ResponseWriter, r *http.Request) {
 // scheduleStopGrace ends a recording whose recorder was told to stop once the
 // grace window expires, then wakes minutes and the final pass.
 func (a *recordingAPI) scheduleStopGrace(id string) {
-	release, err := a.app.gate.admit()
-	if err != nil {
-		// Draining: still let an in-flight stop finish when admission reopens.
-		go func() {
-			t := time.NewTimer(a.app.stopGraceOr())
-			defer t.Stop()
-			<-t.C
-			a.endAfterGrace(id)
-		}()
-		return
-	}
+	release := a.app.gate.admitFollowUp()
 	go func() {
 		defer release()
 		t := time.NewTimer(a.app.stopGraceOr())
