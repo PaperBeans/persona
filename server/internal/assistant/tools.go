@@ -655,7 +655,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			return "", err
 		}
 		a.Task = givenTask(a.RawTask)
-		markUnchanged := s.todos.marks.Unchanged(strings.TrimSpace(a.ResumeTodoID))
+		markUnchanged := s.todos.marks.Unchanged(strings.TrimSpace(string(a.ResumeTodoID)))
 		var review resumeReview
 		if a.Resume && self != "" && s.ensureTodosLoaded(ctx) == nil {
 			review = beginResumeReview(self)
