@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
+	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/boardview"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
@@ -112,7 +113,7 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 				f.Supervision.Parked.TargetTodo = &target
 			}
 		}
-		if target, ok := superseded[f.ID]; ok {
+		if target, ok := superseded[f.ID]; ok && !f.HasPriorAgentRound() {
 			f.Superseded = true
 			f.SupersededBy, f.SupersededByTitle = target[0], target[1]
 		}
@@ -213,9 +214,7 @@ func (s *Service) populateTodoStartWaits(ctx context.Context, rows []listedTodo,
 }
 
 func (s *Service) readTodoDisplays(ctx context.Context, list []listedTodo, now time.Time) (map[string]assistantwire.TodoDisplayState, error) {
-	st, ok := s.store().(interface {
-		ListTodoStates(context.Context, []string) (map[string]db.TodoStateRow, error)
-	})
+	st, ok := s.store().(records.TodoStateReader)
 	if !ok || len(list) == 0 {
 		return nil, nil
 	}
@@ -223,7 +222,7 @@ func (s *Service) readTodoDisplays(ctx context.Context, list []listedTodo, now t
 	for i := range list {
 		ids[i] = list[i].ID
 	}
-	states, err := st.ListTodoStates(ctx, ids)
+	states, err := records.States(ctx, &s.todos.mu, &s.todos.history, st, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -966,16 +965,8 @@ func projectionFacts(t listedTodo, sessions map[[2]string]proto.Session, loc *ti
 		}
 	}
 	f.RestoredAt, f.SomedayUntil = t.RestoredAt, t.SomedayUntil // the owner's marks on the hub (todo_marks.go)
-	if t.Agents != nil {
-		f.Agents = make([]projection.Agent, len(t.Agents))
-	}
-	for i, a := range t.Agents {
-		f.Agents[i] = projection.Agent{MachineID: a.MachineID, SessionID: a.SessionID, LinkedAt: &a.LinkedAt, ReleasedAt: a.ReleasedAt,
-			Title: a.Title, StartError: a.StartError, DismissedAt: a.DismissedAt}
-		if c, ok := sessions[[2]string{a.MachineID, a.SessionID}]; ok && (a.ReleasedAt == nil || linked) && a.DismissedAt == nil {
-			f.Sessions = append(f.Sessions, c)
-		}
-	}
+	f.Agents = projectionAgents(t.Agents)
+	f.WithSessions(linked, func(m, id string) (proto.Session, bool) { c, ok := sessions[[2]string{m, id}]; return c, ok })
 	if v := t.Supervision; v != nil {
 		f.Supervision = &projection.Supervision{State: v.State, Supervisor: v.Supervisor, PendingSince: v.PendingSince,
 			FollowedUpAt: v.FollowedUpAt, UpdatedAt: v.UpdatedAt}
