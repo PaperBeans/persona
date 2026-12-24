@@ -232,6 +232,7 @@ func TestRetriedCommentIsStoredOnce(t *testing.T) {
 	if retried := saved(post(first, clientID, "note"), http.StatusOK); retried != original {
 		t.Fatalf("retry after the lock answered %s, want %s", retried, original)
 	}
+	requireDenial(t, post(first, clientID, "other words"), http.StatusConflict, "client_id_reused")
 	requireDenial(t, post(first, "0000000000000000", "late"), http.StatusLocked, "locked")
 	requireDenial(t, post(first, "", "late"), http.StatusLocked, "locked")
 	comments, err := store.ReviewComments(t.Context(), id, "")

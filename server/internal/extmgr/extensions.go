@@ -1910,6 +1910,11 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 			}
 			return ps.h.extensionHostCLICall(ctx, id, p.Manifest.HostIntegrations[0], params)
 		}
+		if rest, ok := strings.CutPrefix(method, hostCallNamespace+"."); ok {
+			// Generic, domain-neutral host-action namespace. The extension manager only authenticates the exact active
+			// claimed runtime and forwards the method; each domain keeps its own method names and policy on the assistant.
+			return ps.hostCall(ctx, p, rest, params)
+		}
 		if rest, ok := strings.CutPrefix(method, serve.Namespace+"."); ok {
 			c := byID[contributionOf(params)]
 			if c == nil && len(byID) == 1 {

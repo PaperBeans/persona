@@ -5,11 +5,10 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
-	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
-	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -17,7 +16,7 @@ import (
 //
 // The bounded recovery (#3204) once moved a Codex conversation from a 1M-context model to the next entry of the
 // launcher's list, a 131k one, while the conversation's fixed part (instructions, tool declarations, the message) was
-// 166–194k tokens: Codex compacted before every step and the turn never ended. The list Codex's model/list gives
+// 166-194k tokens: Codex compacted before every step and the turn never ended. The list Codex's model/list gives
 // carries no window; `codex debug models` renders the same catalog with each model's. Claude Code's lists declare
 // none, so their order stays the list's.
 //
@@ -36,12 +35,11 @@ type assistantFit struct {
 // model's window (configured, else the launcher default it stands for, else the model that failed; else the window
 // the transcript recorded), and the launcher's declared windows.
 func (n *Node) assistantFallbackFit(ctx context.Context, id, launcher string, list proto.LauncherModels, configured, current string) assistantFit {
-	fit := assistantFit{windows: assistantRecoveryWindows(ctx, n, launcher, list)}
+	windows := assistantRecoveryWindows(ctx, n, launcher, list)
 	tokens, recorded := assistantRecoveryContext(n, id)
-	fit.need = assistantrecovery.WindowNeed(tokens)
-	fit.prefer = assistantrecovery.PreferWindow(fit.windows, recorded,
-		configured, resolvedAssistantDefault(list, configured), current)
-	return fit
+	need, prefer := nodeassistant.W122WindowFitValues(windows, tokens, recorded, configured,
+		resolvedAssistantDefault(list, configured), current)
+	return assistantFit{need: need, prefer: prefer, windows: windows}
 }
 
 // assistantRecoveryContext is conversation id's last request in input tokens (the transcript's ContextTokens: a Codex
@@ -66,36 +64,17 @@ var assistantRecoveryWindows = func(ctx context.Context, n *Node, launcher strin
 // is not asked on every step.
 const codexWindowsTTL = 10 * time.Minute
 
-var codexWindows = struct {
-	sync.Mutex
-	at  map[string]time.Time
-	got map[string]map[string]int
-}{at: map[string]time.Time{}, got: map[string]map[string]int{}}
+var codexWindows = nodeassistant.W122NewWindowCatalog()
 
 // codexModelWindows is launcher's models' windows, read from its codex's `debug models` and kept for codexWindowsTTL.
 func (n *Node) codexModelWindows(ctx context.Context, launcher string) map[string]int {
 	key := n.home + "\x00" + launcher
-	codexWindows.Lock()
-	if at, ok := codexWindows.at[key]; ok && time.Since(at) < codexWindowsTTL {
-		w := codexWindows.got[key]
-		codexWindows.Unlock()
-		return w
-	}
-	codexWindows.Unlock()
-	var windows map[string]int
-	out, err := codexDebugModels(ctx, n, launcher)
-	if err == nil {
-		windows, err = assistantrecovery.CodexWindows(out)
-	}
+	windows, err := codexWindows.Windows(key, time.Now(), codexWindowsTTL, func() ([]byte, error) {
+		return codexDebugModels(ctx, n, launcher)
+	})
 	if err != nil {
 		n.logger.Printf("assistant recovery: %s's model windows: %v", launcher, err)
 	}
-	codexWindows.Lock()
-	if len(codexWindows.at) > 64 {
-		codexWindows.at, codexWindows.got = map[string]time.Time{}, map[string]map[string]int{}
-	}
-	codexWindows.at[key], codexWindows.got[key] = time.Now(), windows
-	codexWindows.Unlock()
 	return windows
 }
 

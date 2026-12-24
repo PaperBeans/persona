@@ -41,7 +41,14 @@ production code. Every gate fails closed.
 
 Gate 2 replays every TLC probe witness over the parsed graph. It never trusts TLC's verdict alone:
 an empty witness, a replay that cannot cross legal edges, a replay that misses the target, or a
-witness whose length differs from the BFS minimum all fail closed.
+witness whose length differs from the BFS minimum all fail closed. The graph parser accepts both
+multi-variable `/\ var = value` state lines and TLC's bare single-variable leading assignment
+(`state = "idle"`), while ignoring non-assignment and continuation lines. Initial states are
+recognized only from the node's `style` attribute tokens (for example `style=filled`,
+`style="filled"`, or `style="filled,rounded"`), never from `label` or `tooltip` text. Nested
+collections compare recursively with booleans and integers kept distinct at every depth; TLA sets
+use the immutable `TlaSet` container so `{TRUE, 1}` keeps both elements, and quoted commas split
+only at the top level.
 
 Gate 4 verifies the exact single-line diff before running TLC: the `old` anchor has no newline and
 occurs exactly once, `old` and `new` differ, the mutated source has the same line count, exactly
@@ -92,8 +99,8 @@ Rules:
 
 | Tamper class | Mutation |
 | --- | --- |
-| illegal initial action | Valid modeled action that has no edge from any initial node |
-| skipped transition | Clears the action delta of a state-changing checkpoint |
+| illegal initial action | Valid modeled action that has no edge from any initial node; fails closed when every modeled action is enabled from an initial state |
+| skipped transition | Clears the action delta of a checkpoint whose observed state changed and cannot match any node reached by staying in the previous state; fails closed when no such checkpoint exists |
 | forged state | Replaces a state field with a value absent from the graph |
 | unknown action | Uses an action name absent from the graph |
 | seq gap | Sets the last `seq` past the contiguous `0..N-1` run |
@@ -102,7 +109,9 @@ Rules:
 | tampered second append segment | Appends a second stream with an unknown initial action |
 
 The self-test also proves that genuine single traces, same-scenario repeated appends, and
-multi-scenario appends are accepted.
+multi-scenario appends are accepted. `tlc.run_tlc` resolves `--jar` and the optional CDS archive
+against the caller's current directory before running Java under the module working directory, so a
+relative `--jar` path works when `--module` lives in another directory.
 
 ## Shell helper API (`common.sh`)
 

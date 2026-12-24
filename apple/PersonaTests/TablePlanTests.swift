@@ -1,4 +1,5 @@
 import Foundation
+import PersonaKit
 import MarkdownUI
 import SwiftUI
 import Testing
@@ -140,6 +141,13 @@ struct TablePlanTests {
         #expect(broken.natural[0] == max(first.natural[0], second.natural[0]))
         #expect(broken.natural[0] < whole.natural[0])
         #expect(MarkdownTableText.rows("| a<br/>b | c<BR> |")[0] == ["a\nb", "c\n"])
+    }
+
+    /// A file's icon stays with its name (#40074): the narrowest column has room for both.
+    @Test func anIconsRoomCountsWithItsName() {
+        func least(_ cell: String) -> CGFloat { MarkdownTableText.measure("| t |\n| --- |\n| 看 \(cell) |", fontSize: 15).minimum[0] }
+        let name = least("[notes.md](persona-path:/w/notes.md)"), withIcon = least("[\(PathMarkdown.mark)notes.md](persona-path:/w/notes.md)")
+        #expect(withIcon > name + 12)
     }
 
     @Test func rowsOfMarkdown() {

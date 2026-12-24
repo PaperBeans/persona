@@ -609,4 +609,56 @@ class ConversationProjectTest {
             ConversationNotesDraftStore.clear()
         }
     }
+
+    @Test fun dialogBlocksBlindNotesSaveOnTransientLoadFailureAndRecoversOnRetry() {
+        ConversationNotesDraftStore.clear()
+        try {
+            ConversationNotesDraftStore.put(sideKey.sessionId, "Cached local draft")
+            var failLoad = true
+            val management = FakeManagement(
+                getHandler = { ConversationProject(conversationId = it.sessionId, project = "") },
+                notesGetHandler = { id ->
+                    if (failLoad) throw HubFailure(HubError.Server, "temporary outage", status = 500)
+                    persona.core.contracts.api.DirectionLeader(
+                        id = id,
+                        notes = "Authoritative notes",
+                        notesAt = "2026-12-25T04:00:00Z",
+                    )
+                },
+            )
+            val savedNotices = mutableListOf<String>()
+
+            rule.setContent {
+                PersonaTheme(reduceMotion = true) {
+                    ConversationProjectDialog(
+                        session = sideKey,
+                        management = management,
+                        knowledge = null,
+                        onDismiss = {},
+                        onSaved = { _, _ -> },
+                        onNotesSaved = { savedNotices += it },
+                    )
+                }
+            }
+            rule.waitUntil(5_000) { rule.onAllNodesWithTag("conversation-notes-retry").fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithText("Cached local draft").assertExists()
+            rule.onNodeWithTag("conversation-notes-save").assertIsNotEnabled()
+            rule.onNodeWithTag("conversation-notes-error").assertExists()
+            assertTrue(management.notePuts.isEmpty())
+
+            // Retry after hub recovers: keeps cached draft, enables Save, and submits with authoritative notes_at.
+            failLoad = false
+            rule.onNodeWithTag("conversation-notes-retry").performClick()
+            rule.waitUntil(5_000) { rule.onAllNodesWithTag("conversation-notes-retry").fetchSemanticsNodes().isEmpty() }
+            rule.onNodeWithText("Cached local draft").assertExists()
+            rule.onNodeWithTag("conversation-notes-save").assertIsEnabled().performClick()
+            rule.waitUntil(5_000) { savedNotices.isNotEmpty() }
+            assertEquals(
+                listOf(Triple(sideKey.sessionId, "Cached local draft", "2026-12-25T04:00:00Z")),
+                management.notePuts,
+            )
+        } finally {
+            ConversationNotesDraftStore.clear()
+        }
+    }
 }

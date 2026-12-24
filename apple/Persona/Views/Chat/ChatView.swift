@@ -193,7 +193,7 @@ struct ChatView: View {
     #if os(iOS)
     @State private var checkedStar: UUID?
     #endif
-    /// The line being landed on, measured while landing (only that one row watches its frame).
+    /// The line being landed on, measured while landing and while its place is kept (`landingFrame`).
     @State private var landing: String?
 
     private var readKey: String { ChatReadingCheckpoint.storageKey(shownKey) }
@@ -2335,7 +2335,9 @@ struct ChatView: View {
             landUnderInput(lines[i].id)
             return
         }
-        land {
+        scratch.landingSpan = nil
+        pin.touched = false
+        land(on: id) {
             // Flipped: anchoring at the scroll view's bottom is the top of the screen — the line starts the page.
             #if DEBUG || PERF_SIGNPOST
             ChatBaseline.count("entryWrite")
@@ -2348,6 +2350,7 @@ struct ChatView: View {
             position.scrollTo(id: id, anchor: .bottomLeading)
             try await Task.sleep(for: .milliseconds(100))
             landed()
+            try await keepLandingForFiles(\.lowerBound)
             try await mendBlankLanding(on: id)
         }
     }
@@ -2730,22 +2733,49 @@ struct ChatView: View {
     /// header folds to its slim bar at once (you came to read; it would fold a moment later anyway and uncover more of
     /// your message), so the page is laid out against the slim bar.
     private func landUnderInput(_ input: String) {
-        scratch.landingMaxY = nil
+        scratch.landingSpan = nil
+        pin.touched = false
         land(on: input) {
             position.scrollTo(id: input, anchor: .bottomLeading)
             for n in 0..<8 {
                 try await Task.sleep(for: .milliseconds(60))
                 if n == 1 { hideChrome() } // once the header has measured itself
-                guard let bottom = scratch.landingMaxY, scratch.listFrame.height > 0 else { continue }
+                guard let bottom = scratch.landingSpan?.upperBound, scratch.listFrame.height > 0 else { continue }
                 let want = scratch.listFrame.minY + (style == .dev ? (sideBars ? sideHeaderHeight : chrome.settledHeight) : AssistantTopBar.room(railEdge) + topExtra) + Self.inputTail
                 let off = want - bottom // > 0: too high; the flipped list scrolls toward older to lower it
                 if abs(off) < 1 { break }
                 scrollList(to: chrome.offset + off)
             }
-            landing = nil
             landed()
+            try await keepLandingForFiles(\.upperBound)
             try await mendBlankLanding(on: input)
         }
+    }
+
+    /// The landing's last step. Files named on the first screen turn into their names as the computer answers, usually within a
+    /// moment: they wait until the list is where it lands (`FilePresence.settled`), and are put in from here on, the `edge` of
+    /// the line landed on put back in the same pass as each is laid out (`ChatScratch.landingSpan`), so that nothing moves
+    /// (#40074). An answer that takes longer, or comes after a finger touched the list, waits for the newest end.
+    private func keepLandingForFiles(_ edge: KeyPath<ClosedRange<CGFloat>, CGFloat>) async throws {
+        defer {
+            scratch.landingKeeps = nil
+            if !Task.isCancelled { // else what took the list has its own landing, or none
+                landing = nil
+                mendMisplacedStartSoon()
+                mendMissingRowSoon()
+            }
+        }
+        let files = FileScope(machine: key.machineRef, cwd: session?.cwd ?? "")
+        // At the newest end the list keeps its place by itself.
+        guard !pin.touched, pin.readsHistory, let at = scratch.landingSpan?[keyPath: edge],
+              pin.waits || model.filePresence.asking(in: files) else { return }
+        // From here on only this moves the list: holding the row's id, SwiftUI put it back too, a frame later, and the page stood
+        // twice as far off.
+        position = ScrollPosition(idType: String.self)
+        scratch.landingKeeps = (edge, at, pin)
+        pin.runWaiting()
+        for _ in 0..<25 where !pin.touched && model.filePresence.asking(in: files) { try await Task.sleep(for: .milliseconds(60)) }
+        try await Task.sleep(for: .milliseconds(100)) // laid out
     }
 
     private func savedReadPosition() -> String? {
@@ -2822,6 +2852,7 @@ struct ChatView: View {
     /// The newest message is at offset 0 of the flipped list: an exact jump, no estimate involved.
     private func scrollToEnd(animated: Bool = false) {
         guard scratch.presentationActive else { return }
+        scratch.landingKeeps = nil // the line landed on is left: kept, it would pull the list back
         #if DEBUG
         scratch.endJumps += 1
         #endif
@@ -2960,6 +2991,7 @@ struct ChatView: View {
             guard let pin, follow.wrappedValue.anchored else { return }
             Self.setFollow(follow, pin: pin) { $0.follow() }
         }
+        pin.keepsPlace = { [weak scratch] in scratch?.landingKeeps != nil }
         #if DEBUG && (os(iOS) || os(visionOS))
         // The page measurements move the list's scroll view themselves (`PagePerf`): tell the chat a finger is on
         // it, as a drag does (`onScrollPhaseChange`), or it keeps following the newest end and puts its stored
@@ -5186,7 +5218,23 @@ struct ChatView: View {
         } onCancel: {
             warm.cancel()
         }
-        if !Task.isCancelled { scratch.finishPrewarm(pass, in: chat) }
+        guard !Task.isCancelled else { return }
+        scratch.finishPrewarm(pass, in: chat)
+        askAhead(items, scope: scope)
+    }
+
+    /// Asks about the files of messages just read in, before their rows are drawn: a row drawn with the answer never changes
+    /// its height for it (#40074). Once the first screen is up and its own rows have asked, so that opening the chat does not
+    /// wait for it; not part of the pass, which the next message in cancels.
+    private func askAhead(_ items: [Item], scope: String) {
+        guard let session else { return }
+        let files = FileScope(machine: key.machineRef, cwd: session.cwd ?? ""), group = key.group
+        Task { [scratch, model, key] in
+            let asked = await Task.detached(priority: .utility) { RowMemo.asked(items, scope: scope, limit: FilePresence.aheadMost) }.value
+            try? await Task.sleep(for: .seconds(1))
+            guard scratch.presentationActive, RowMemo.scope(key) == scope else { return }
+            model.filePresence.askAhead(asked, in: files, api: model.api(group))
+        }
     }
 
     /// The flipped list's offset grows toward older messages. Like Safari's toolbar, the chrome follows the finger:
@@ -10401,8 +10449,8 @@ struct WorkStepView: View, Equatable {
             self?.handlers.openFileAt(ref.path, ref.line)
             return .handled
         }
-        if let path = PathLinkURL.localPath(url) { // an explicit Markdown link to a machine file, absolute or cwd-relative
-            self?.handlers.openFileAt(path, nil)
+        if let file = PathLinkURL.local(url) { // an explicit Markdown link to a machine file, absolute or cwd-relative
+            self?.handlers.openFileAt(file.path, file.line)
             return .handled
         }
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let self else {
@@ -11618,8 +11666,19 @@ final class ChatScratch {
     var listFrame: CGRect = .zero
     /// Where the list itself ends on the window (`listFrame` is the part of it over the footer).
     var listEdge: CGFloat = 0
-    /// The bottom on screen of the line being landed on (`ChatView.landing`).
-    var landingMaxY: CGFloat?
+    /// Where the line being landed on is on screen, its top and bottom (`ChatView.landing`).
+    var landingSpan: ClosedRange<CGFloat>? {
+        didSet {
+            // Under a resting finger too: a name put in just before it came down is not laid out yet; none is after.
+            guard let (edge, at, pin) = landingKeeps, let list = pin.list, !list.isDragging, !list.isDecelerating,
+                  let now = landingSpan?[keyPath: edge], abs(at - now) >= 0.5 else { return }
+            // Flipped: toward older lowers it. Never past an end of the list.
+            let target = min(max(list.contentOffset.y + at - now, ChatJumpRun.newest(list)), ChatJumpRun.oldest(list))
+            if abs(target - list.contentOffset.y) >= 0.5 { list.contentOffset.y = target }
+        }
+    }
+    /// Where the line landed under stays while the files of the first screen are answered, and the pin of the list moved for it.
+    var landingKeeps: (edge: KeyPath<ClosedRange<CGFloat>, CGFloat>, at: CGFloat, pin: ChatPin)?
     /// The list's horizontal offset at rest (-16: the side margins are content margins). Vertical jumps keep it:
     /// `scrollTo(y:)` set it to 0 and the page lost its margins.
     var offsetX: CGFloat = 0
@@ -11649,13 +11708,14 @@ extension View {
 }
 
 extension View {
-    /// Reports this line's bottom on screen while the chat lands on it (`ChatView.landUnderInput`).
-    @ViewBuilder func landingFrame(_ on: Bool, _ scratch: ChatScratch) -> some View {
-        if on {
-            onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).maxY }) { scratch.landingMaxY = $0 }
-        } else {
-            self
-        }
+    /// Reports where this line is on screen while the chat lands on it (`ChatView.landEntry`). On every line, to say nothing on
+    /// the others: put on and taken off, it would make the line anew.
+    func landingFrame(_ on: Bool, _ scratch: ChatScratch) -> some View {
+        onGeometryChange(for: ClosedRange<CGFloat>?.self, of: { geometry in
+            guard on else { return nil }
+            let frame = geometry.frame(in: .global)
+            return frame.minY...frame.maxY
+        }) { if let span = $0 { scratch.landingSpan = span } }
     }
 }
 

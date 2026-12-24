@@ -480,7 +480,7 @@ func (s *Service) sweepPendingPlacement(ctx context.Context) time.Duration {
 		p, i, pt := e.plan, e.idx, e.pt
 		q := pt.Queue
 		todo, ok := s.todoNow(pt.TodoID)
-		if !ok || todo.DoneAt != nil || todo.Cancelled() {
+		if !ok || todo.DoneAt != nil || todo.Cancelled() || db.TodoPutOff(todo.SomedayUntil) {
 			if err := s.patchPlanTask(cctx, p.ID, i, func(t *PlanTask) {
 				if t.Queue != nil && t.Queue.Key == pendingPlacementQueueKey {
 					t.Queue = nil

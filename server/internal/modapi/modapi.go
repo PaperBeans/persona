@@ -157,6 +157,9 @@ type Host interface {
 	Prompts() PromptPort
 	// OwnerUtterances is the queue of the owner's own words and its triage (owner_utterances.go): built-in modules only.
 	OwnerUtterances() OwnerUtterancePort
+	// Schedules serves the declared built-in schedules slot for this module:
+	// live consumer registration and manager/owner-scoped owned tasks.
+	Schedules() SchedulePort
 	// Records is the module's isolated structured-record store. It is always safe to call; every collection must
 	// be declared in Info.RecordCollections, and calls fail with ErrRecordCollectionDenied when none are declared.
 	Records() RecordsPort

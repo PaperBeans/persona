@@ -19,6 +19,7 @@ const PAGES = [
   "./AccountLanguageRow.tsx",
   "./TranslationSettings.tsx",
   "./AgentOpenSetting.tsx",
+  "./AgentDefaultViewSetting.tsx",
   "./TerminalModeSetting.tsx",
   "./SidebarPages.tsx",
   "./AssistantSettings.tsx",

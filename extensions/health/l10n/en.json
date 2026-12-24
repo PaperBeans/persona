@@ -5,12 +5,47 @@
     "home": "Health"
   },
   "shortcuts": {
-    "water_today": {"title": "Today's water", "description": "A safe summary of today's water progress."},
-    "water_drink": {"title": "Log a glass of water", "description": "Log the cup amount currently set in Health."},
-    "water_amount": {"title": "Log water amount", "description": "Log an explicit amount from 1 to 3000 millilitres."},
-    "health_tell": {"title": "Tell Health", "description": "Send a sentence to your Health inbox and receive a received receipt."},
-    "reminder_drink": {"title": "Drink a glass"},
-    "reminder_log": {"title": "Log water"},
-    "reminder_snooze": {"title": "Remind me later"}
+    "water_today": {
+      "title": "Today's water",
+      "description": "A safe summary of today's water progress."
+    },
+    "water_drink": {
+      "title": "Log a glass of water",
+      "description": "Log the cup amount currently set in Health."
+    },
+    "water_amount": {
+      "title": "Log water amount",
+      "description": "Log an explicit amount from 1 to 3000 millilitres."
+    },
+    "health_tell": {
+      "title": "Tell Health",
+      "description": "Send a sentence to your Health inbox and receive a received receipt."
+    },
+    "reminder_drink": {
+      "title": "Drink a glass"
+    },
+    "reminder_log": {
+      "title": "Log water"
+    },
+    "reminder_snooze": {
+      "title": "Remind me later"
+    }
+  },
+  "mcp_tools": {
+    "health_devices_query": {
+      "description": "Read one explicitly selected Health phone's availability, summaries, records, changes or workouts."
+    },
+    "health_tell_list": {
+      "description": "List received, delivered and executed Health told entries."
+    },
+    "health_tell_receive": {
+      "description": "Receive the owner's Health sentence into the inbox; delivery still follows the normal conversation approval path."
+    },
+    "health_workout_receipt": {
+      "description": "Look up one workout receipt or list retained receipts."
+    },
+    "health_workout_report": {
+      "description": "Submit an aggregate workout report with deterministic idempotent receipt handling."
+    }
   }
 }

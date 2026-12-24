@@ -499,6 +499,7 @@ func (d *DB) compareTaskQueue(ctx context.Context, id string, index int, todoID 
 
 const unstartedQueueTodo = `SELECT 1 FROM todos WHERE id = $1 AND plan_id = $2 AND origin <> ''
 	AND done_at IS NULL AND done_by <> 'cancelled' AND start_error = ''
+	AND (someday_until IS NULL OR someday_until <= now())
 	AND (reopened_at IS NULL OR reopened_at <= $3)`
 
 // UnstartedQueuedTodo reads durable eligibility immediately before dispatch.

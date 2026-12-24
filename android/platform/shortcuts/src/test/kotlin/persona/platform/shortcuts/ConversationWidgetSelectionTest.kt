@@ -393,7 +393,7 @@ class ConversationWidgetSelectionTest {
     }
 
     @Test
-    fun pickerListsNoPinnedSideChat() {
+    fun pickerListsNoSideChatWhicheverListNamesIt() {
         val chat = Session(machineId = "m1", sessionId = "chat-1", title = "Travel Plan", assistant = true)
         val aside = Session(machineId = "m1", sessionId = "aside-1", title = "Side question", assistant = true, origin = "aside")
         // The conversation list and the live sessions can disagree for a moment; either one naming the origin is enough.
@@ -402,15 +402,19 @@ class ConversationWidgetSelectionTest {
             aside.copy(origin = null) to aside,
             aside to aside.copy(origin = null),
         )
-        for ((listed, live) in lists) {
+        for ((listed, live) in lists) for (pinned in listOf(true, false)) {
             val sections = ConversationWidgetPickerModel.build(
                 assistant = AssistantSnapshot(
                     mainSession = SessionKey("m1", "main"),
                     conversations = listOf(chat, listed),
-                    conversationPins = listOf(
-                        persona.core.contracts.api.ConversationPin("aside-1", "m1"),
-                        persona.core.contracts.api.ConversationPin("chat-1", "m1"),
-                    ),
+                    conversationPins = if (pinned) {
+                        listOf(
+                            persona.core.contracts.api.ConversationPin("aside-1", "m1"),
+                            persona.core.contracts.api.ConversationPin("chat-1", "m1"),
+                        )
+                    } else {
+                        emptyList()
+                    },
                     conversationPinsSupported = true,
                 ),
                 sessions = listOf(chat, live),
@@ -419,7 +423,9 @@ class ConversationWidgetSelectionTest {
                 mainChatSubtitle = "Primary conversation",
                 directionFallbackTitle = "Untitled",
             )
-            assertEquals(listOf("Travel Plan"), sections.pinned.map { it.title })
+            val chats = listOf("Travel Plan")
+            assertEquals(if (pinned) chats else emptyList(), sections.pinned.map { it.title })
+            assertEquals(if (pinned) emptyList() else chats, sections.others.map { it.title })
         }
     }
 

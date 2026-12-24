@@ -217,3 +217,50 @@ func TestSummarizeKeepsTheSummaryThatCrossesTheBudget(t *testing.T) {
 		t.Fatalf("the summary was not charged: %+v → %+v, %v", before, spent, err)
 	}
 }
+
+// What the owner writes while the roundtable runs reaches the chair. Words from before it started, and words another
+// run belongs to, do not.
+func TestSummarizeReadsTheOwnersWordsDuringTheRoundtable(t *testing.T) {
+	ctx := context.Background()
+	eng := NewEngine(NewMemoryStore())
+	tr := newFakeTransport()
+	tr.answers["ann"], tr.answers["bob"], tr.answers["host"] = "earlier answer", "monthly", "Monthly, with the QA week."
+	x := startExecutor(t, eng, tr)
+	group := newRoundtableGroup(t, eng)
+	say := func(text string) {
+		t.Helper()
+		if _, err := eng.PostMessage(ctx, collabwire.PostMessageRequest{GroupID: group, SenderID: "owner", Text: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	say("lunch at noon")
+	say("@ann an earlier question")
+	x.Wait()
+	run, err := eng.StartRoundtable(ctx, collabwire.StartRoundtableRequest{GroupID: group, Topic: "Cadence", AutoConfirm: true,
+		InitiatedByID: "owner", Policy: collabwire.RunPolicy{Mode: collabwire.RunPolicyModeRoundtable, ChairID: "host",
+			ParticipantOrder: []collabwire.ParticipantID{"bob"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.Wait()
+	say("keep the QA week in mind")
+	say("@ann this one wakes nobody during a roundtable")
+	x.Wait()
+	if got := tr.dispatched(); len(got) != 2 {
+		t.Fatalf("the owner's words gave someone a turn: %v", got)
+	}
+	if err := summaryRun(t, x, group, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	prompt := tr.prompts["host"]
+	for _, want := range []string{"Bob: monthly", "Owner: keep the QA week in mind", "Owner: @ann this one wakes nobody"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("the chair never saw %q:\n%s", want, prompt)
+		}
+	}
+	for _, not := range []string{"lunch at noon", "an earlier question", "earlier answer"} {
+		if strings.Contains(prompt, not) {
+			t.Errorf("the chair saw %q from outside the roundtable", not)
+		}
+	}
+}

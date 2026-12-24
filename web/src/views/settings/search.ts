@@ -110,6 +110,7 @@ const SHARED_INDEX: SearchGroup[] = [
   // their group, always there
   { tab: "general", group: t("settings.agent_preferences"), hint: words(t("terminal-full.mode_group"), t("settings.sidebar_terminals"), t("settings.sidebar_shell"), t("settings.sidebar_shell_hint"), t("settings.put_in_terminal"), t("settings.put_in_terminal_hint")), anchor: "agent-preferences" },
   { tab: "general", group: t("settings-agentopen.label"), hint: words(t("settings-agentopen.panel"), t("settings-agentopen.page")), anchor: "agent-open" },
+  { tab: "general", group: t("settings-agentview.label"), hint: words(t("settings-agentview.chat"), t("settings-agentview.term")), anchor: "agent-default-view" },
   { tab: "general", group: t("context.details"), anchor: "agent-details" },
   // Legacy General bookmarks for linked hubs and browser settings resolve to Hub and Devices.
   { tab: "general", group: t("hubs.group_title"), hint: t("hubs.add_hub"), anchor: "hubs" },

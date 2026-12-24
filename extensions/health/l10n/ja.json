@@ -5,12 +5,47 @@
     "home": "ヘルス"
   },
   "shortcuts": {
-    "water_today": {"title": "今日の水分", "description": "今日の水分の進捗だけを安全に表示します。"},
-    "water_drink": {"title": "水を一杯記録", "description": "ヘルスに現在設定されているコップの量を記録します。"},
-    "water_amount": {"title": "水分量を記録", "description": "1〜3000 mL の量を指定して記録します。"},
-    "health_tell": {"title": "ヘルスに伝える", "description": "一文をヘルスの受信トレイに送り、受領レシートを受け取ります。"},
-    "reminder_drink": {"title": "水を一杯飲む"},
-    "reminder_log": {"title": "水分を記録"},
-    "reminder_snooze": {"title": "あとで通知"}
+    "water_today": {
+      "title": "今日の水分",
+      "description": "今日の水分の進捗だけを安全に表示します。"
+    },
+    "water_drink": {
+      "title": "水を一杯記録",
+      "description": "ヘルスに現在設定されているコップの量を記録します。"
+    },
+    "water_amount": {
+      "title": "水分量を記録",
+      "description": "1〜3000 mL の量を指定して記録します。"
+    },
+    "health_tell": {
+      "title": "ヘルスに伝える",
+      "description": "一文をヘルスの受信トレイに送り、受領レシートを受け取ります。"
+    },
+    "reminder_drink": {
+      "title": "水を一杯飲む"
+    },
+    "reminder_log": {
+      "title": "水分を記録"
+    },
+    "reminder_snooze": {
+      "title": "あとで通知"
+    }
+  },
+  "mcp_tools": {
+    "health_devices_query": {
+      "description": "選択されたHealthスマートフォンの利用状況、サマリー、記録、変更、ワークアウトを読み取ります。"
+    },
+    "health_tell_list": {
+      "description": "受信・配信・実行済みのHealth伝言を一覧表示します。"
+    },
+    "health_tell_receive": {
+      "description": "所有者のHealthの言葉を受信箱に保存します。送信は通常の会話承認フローに従います。"
+    },
+    "health_workout_receipt": {
+      "description": "ワークアウトレシートを1件検索するか、保存されたレシートを一覧表示します。"
+    },
+    "health_workout_report": {
+      "description": "集約ワークアウトレポートを、決定論的で冪等なレシート処理で送信します。"
+    }
   }
 }

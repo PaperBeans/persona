@@ -80,8 +80,10 @@ Options:
   --changed            Select lanes from paths changed vs BASE_REF (default
                        origin/main) plus staged, unstaged and untracked working
                        tree changes; explicit lane options are also run. Fails
-                       closed (exit 1) when BASE_REF cannot be resolved instead
-                       of degrading to working-tree files only. Mirrors all
+                       closed (exit 1) when BASE_REF cannot be resolved or any
+                       git path-collection query fails (for example a base with
+                       no merge base against HEAD), instead of degrading to
+                       working-tree files only. Mirrors all
                        .github/workflows/upgrade-formal.yml path triggers to
                        formal-existing and selects formal-permconfirm for
                        spec/formal/permconfirm/** and
@@ -92,7 +94,9 @@ Environment:
   BASE_REF    base ref for --changed (default origin/main); a ref that does not
               resolve fails --changed
   TLA_JAR / TLA2TOOLS_JAR   tla2tools.jar for the AGY turnfsm TLC runs and
-              --formal-permconfirm
+              --formal-permconfirm; the permconfirm lane forwards TLA_JAR as
+              TLA2TOOLS_JAR when TLA2TOOLS_JAR is unset, and an explicit
+              TLA2TOOLS_JAR takes precedence
   SKIP_MUTANTS=1   skip the ~1-minute mutant matrix in --formal-permconfirm
   TLA2TOOLS   tla2tools 1.7.4 jar used by apple/verify/composer-hold/run.sh
 
@@ -107,7 +111,8 @@ Examples:
 
 Exit codes: 0 every selected lane passed and the tree stayed stable; 1 a lane
 failed, the worktree was dirty for target exact-pr-head, BASE_REF could not be
-resolved for --changed, or the tree changed during the run; 2 invalid arguments.
+resolved or changed-path collection failed for --changed, the tree digest could
+not be computed, or the tree changed during the run; 2 invalid arguments.
 EOF
 }
 
@@ -179,14 +184,43 @@ require_clean_exact_pr_head() {
 # Identical trees yield the same digest even when dirty, and an edit to an
 # already-dirty or untracked file changes it.
 tree_digest() {
-  local head_sha="$1" f h
-  {
+  local head_sha="$1" f h tmp_dir digest
+  if ! tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/verify-dual-track-digest.XXXXXX")"; then
+    echo "verify_dual_track: could not create a temporary directory for the tree digest" >&2
+    return 1
+  fi
+  if ! status_porcelain_z >"$tmp_dir/status"; then
+    rm -rf "$tmp_dir"
+    echo "verify_dual_track: git status failed while computing the tree digest" >&2
+    return 1
+  fi
+  if ! git -C "$ROOT" --no-pager diff --no-color --no-ext-diff --binary --cached HEAD -- >"$tmp_dir/cached"; then
+    rm -rf "$tmp_dir"
+    echo "verify_dual_track: git diff --cached failed while computing the tree digest" >&2
+    return 1
+  fi
+  if ! git -C "$ROOT" --no-pager diff --no-color --no-ext-diff --binary HEAD -- >"$tmp_dir/head"; then
+    rm -rf "$tmp_dir"
+    echo "verify_dual_track: git diff HEAD failed while computing the tree digest" >&2
+    return 1
+  fi
+  if ! git -C "$ROOT" --no-pager diff --no-color --no-ext-diff --binary -- >"$tmp_dir/worktree"; then
+    rm -rf "$tmp_dir"
+    echo "verify_dual_track: git diff failed while computing the tree digest" >&2
+    return 1
+  fi
+  if ! git -C "$ROOT" -c core.quotePath=false ls-files -z --others --exclude-standard >"$tmp_dir/untracked"; then
+    rm -rf "$tmp_dir"
+    echo "verify_dual_track: git ls-files failed while computing the tree digest" >&2
+    return 1
+  fi
+  if ! digest="$({
     printf 'head=%s\n' "$head_sha"
-    status_porcelain_z
-    git -C "$ROOT" --no-pager diff --no-color --no-ext-diff --binary --cached HEAD --
-    git -C "$ROOT" --no-pager diff --no-color --no-ext-diff --binary HEAD --
-    git -C "$ROOT" --no-pager diff --no-color --no-ext-diff --binary --
-    git -C "$ROOT" -c core.quotePath=false ls-files -z --others --exclude-standard | while IFS= read -r -d '' f; do
+    cat "$tmp_dir/status"
+    cat "$tmp_dir/cached"
+    cat "$tmp_dir/head"
+    cat "$tmp_dir/worktree"
+    while IFS= read -r -d '' f; do
       [ -n "$f" ] || continue
       if [ -L "$ROOT/$f" ]; then
         printf 'untracked-symlink %s -> %s\n' "$f" "$(readlink "$ROOT/$f" 2>/dev/null || true)"
@@ -196,8 +230,14 @@ tree_digest() {
       else
         printf 'untracked-special %s\n' "$f"
       fi
-    done
-  } | sha256_stdin
+    done < "$tmp_dir/untracked"
+  } | sha256_stdin)"; then
+    rm -rf "$tmp_dir"
+    echo "verify_dual_track: hashing the tree digest failed" >&2
+    return 1
+  fi
+  rm -rf "$tmp_dir"
+  printf '%s\n' "$digest"
 }
 
 add_lane() {
@@ -335,7 +375,11 @@ lane_formal_existing() {
 
 lane_formal_permconfirm() {
   echo "== permconfirm U1 TLA+ and Go trace refinement (scripts/ci/verify_formal_permconfirm.sh)"
-  bash scripts/ci/verify_formal_permconfirm.sh || return 1
+  if [ -z "${TLA2TOOLS_JAR:-}" ] && [ -n "${TLA_JAR:-}" ]; then
+    TLA2TOOLS_JAR="$TLA_JAR" bash scripts/ci/verify_formal_permconfirm.sh || return 1
+  else
+    bash scripts/ci/verify_formal_permconfirm.sh || return 1
+  fi
 }
 
 select_changed_path() {
@@ -378,25 +422,53 @@ select_changed_path() {
   esac
 }
 
+collect_changed_paths() {
+  local out_file="$1" label="$2"
+  shift 2
+  if ! git -C "$ROOT" -c core.quotePath=false "$@" >"$out_file"; then
+    echo "verify_dual_track: git $label failed while collecting changed paths for --changed." >&2
+    echo "verify_dual_track: refusing to select lanes from an incomplete path set because a failed git query must not be treated as no changes." >&2
+    return 1
+  fi
+}
+
 select_changed_lanes() {
-  local base="${BASE_REF:-origin/main}" p
+  local base="${BASE_REF:-origin/main}" p paths_dir
   if ! git -C "$ROOT" rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
     echo "verify_dual_track: cannot resolve BASE_REF '$base' for --changed." >&2
     echo "verify_dual_track: set BASE_REF=<ref> to a resolvable commit or ref (for example BASE_REF=origin/main after fetching, or BASE_REF=<base-sha>) and retry; refusing to degrade to uncommitted working-tree files only." >&2
     return 1
   fi
+  if ! paths_dir="$(mktemp -d "${TMPDIR:-/tmp}/verify-dual-track-paths.XXXXXX")"; then
+    echo "verify_dual_track: could not create a temporary directory to collect changed paths for --changed." >&2
+    return 1
+  fi
+  register_temp_dir "$paths_dir"
+  if ! collect_changed_paths "$paths_dir/committed" "diff --name-only -z '$base...HEAD'" diff --name-only -z "$base"...HEAD; then
+    echo "verify_dual_track: set BASE_REF to a commit that shares a merge base with HEAD (for example origin/main after fetching) and retry." >&2
+    return 1
+  fi
+  if ! collect_changed_paths "$paths_dir/staged" "diff --cached --name-only -z" diff --cached --name-only -z; then
+    return 1
+  fi
+  if ! collect_changed_paths "$paths_dir/unstaged" "diff --name-only -z" diff --name-only -z; then
+    return 1
+  fi
+  if ! collect_changed_paths "$paths_dir/untracked" "ls-files -z --others --exclude-standard" ls-files -z --others --exclude-standard; then
+    return 1
+  fi
   while IFS= read -r -d '' p; do
     select_changed_path "$p"
-  done < <(git -C "$ROOT" -c core.quotePath=false diff --name-only -z "$base"...HEAD)
+  done < "$paths_dir/committed"
   while IFS= read -r -d '' p; do
     select_changed_path "$p"
-  done < <(git -C "$ROOT" -c core.quotePath=false diff --cached --name-only -z)
+  done < "$paths_dir/staged"
   while IFS= read -r -d '' p; do
     select_changed_path "$p"
-  done < <(git -C "$ROOT" -c core.quotePath=false diff --name-only -z)
+  done < "$paths_dir/unstaged"
   while IFS= read -r -d '' p; do
     select_changed_path "$p"
-  done < <(git -C "$ROOT" -c core.quotePath=false ls-files -z --others --exclude-standard)
+  done < "$paths_dir/untracked"
 }
 
 run_lane() {
@@ -484,7 +556,9 @@ if [ "$TARGET" = "exact-pr-head" ]; then
 fi
 
 if [ "$select_changed" -eq 1 ]; then
-  select_changed_lanes
+  if ! select_changed_lanes; then
+    exit 1
+  fi
 fi
 
 if [ "${#LANES[@]}" -eq 0 ]; then
@@ -496,6 +570,10 @@ exact_head="$(git -C "$ROOT" rev-parse HEAD)"
 branch="$(git -C "$ROOT" branch --show-current || true)"
 [ -n "$branch" ] || branch="detached"
 before_digest="$(tree_digest "$exact_head")"
+if [ -z "$before_digest" ]; then
+  echo "verify_dual_track: could not compute the initial tree digest" >&2
+  exit 1
+fi
 if [ "$TARGET" = "exact-pr-head" ]; then
   if ! require_clean_exact_pr_head "after digest snapshot"; then
     exit 1
@@ -518,6 +596,10 @@ for lane in "${LANES[@]}"; do
 done
 
 after_digest="$(tree_digest "$exact_head")"
+if [ -z "$after_digest" ]; then
+  echo "verify_dual_track: could not compute the final tree digest" >&2
+  exit 1
+fi
 tree_status=PASS
 if [ "$TARGET" = "exact-pr-head" ]; then
   if ! require_clean_exact_pr_head "after lanes"; then

@@ -1858,7 +1858,7 @@ func parkBudgetPausedTask(s *Service, ctx context.Context, planID, conv string, 
 
 func wakeBudgetPausedTask(s *Service, ctx context.Context, p *TaskPlan, i int, pt PlanTask, force bool) {
 	todo, ok := s.todoNow(pt.TodoID)
-	if !ok || todo.DoneAt != nil || todo.Cancelled() || (pt.RequestGate != "" && todo.ReopenedAt != nil && todo.ReopenedAt.After(pt.Queue.QueuedAt)) {
+	if !ok || todo.DoneAt != nil || todo.Cancelled() || db.TodoPutOff(todo.SomedayUntil) || (pt.RequestGate != "" && todo.ReopenedAt != nil && todo.ReopenedAt.After(pt.Queue.QueuedAt)) {
 		_ = s.patchPlanTask(ctx, p.ID, i, func(t *PlanTask) { t.Queue = nil })
 		return
 	}

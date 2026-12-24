@@ -41,7 +41,8 @@ func (s *Service) modulePorts() modapi.Ports {
 		Todos:           briefTodoPort{s: s},
 		Prompts:         briefPromptPort{},
 		OwnerUtterances: ownerwords.NewPort(ownerWordsHost{s, s}, ownerWordsHost{s, s}), // with its triage, which the Task Workspace runs
-		Records:         kernel.NewRecordBackend(s.managerIdentity(), s.currentStore),
+		Records:         schedule.NewOwnedRecordBackend(schedule.NewOwnedServices(s.schedule, &s.moduleRuntime, workspaceConfigPort{s: s}), kernel.NewRecordBackend(s.managerIdentity(), s.currentStore)),
+		Schedules:       schedule.NewOwnedScheduleBackend(schedule.NewOwnedServices(s.schedule, &s.moduleRuntime, workspaceConfigPort{s: s})),
 	}
 }
 func (s *Service) newBriefing(resolve briefingadapt.Resolve) *briefingadapt.Runner {

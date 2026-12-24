@@ -234,12 +234,13 @@ def _select_traces(traces: dict) -> tuple[list[dict] | None, list[dict] | None, 
     return primary, secondary, False
 
 
-def _illegal_initial_action(graph: av.StateGraph) -> str:
+def _illegal_initial_action(graph: av.StateGraph) -> str | None:
+    """Return a modeled action with no edge from any initial node, else None."""
     start_actions = graph.start_actions()
     for action in sorted(graph.actions()):
         if action not in start_actions:
             return action
-    return "__IllegalInitialAction__"
+    return None
 
 
 def _unknown_action(graph: av.StateGraph) -> str:
@@ -280,34 +281,106 @@ def _tamper_illegal_initial_action(primary, secondary, graph) -> tuple[bool, str
     if not primary:
         return False, "no non-empty trace loaded"
     action = _illegal_initial_action(graph)
+    if action is None:
+        if not graph.actions():
+            return False, (
+                "graph models no actions; cannot construct an illegal-initial-action "
+                "fixture (fail closed)"
+            )
+        return False, (
+            "every modeled action has an edge from an initial state; cannot construct "
+            "an illegal-initial-action fixture (fail closed)"
+        )
     mutated = _clone(primary)
     mutated[0]["actions"] = [action]
     passed, detail = _expect_rejected(mutated, graph)
     return passed, f"action={action}; {detail}"
 
 
+def _skipped_transition_candidate(
+    records: list[dict], graph: av.StateGraph
+) -> tuple[int | None, str]:
+    """Find a checkpoint whose actions carry a real observed state change.
+
+    A candidate needs a non-empty action list, a different observed state from
+    the previous checkpoint, and no node in the frontier before its actions
+    that already matches its observed state. That last condition ensures
+    clearing the actions skips an observed transition instead of accepting a
+    pseudo-change caused only by an omitted or null field.
+    """
+    offset = 0
+    for segment in split_segments(records):
+        frontier = set(graph.starts)
+        previous_observed: dict | None = None
+        for local_index, row in enumerate(segment):
+            index = offset + local_index
+            if not isinstance(row, dict):
+                return None, f"checkpoint {index} is not a JSON object (fail closed)"
+            actions = row.get("actions", [])
+            if actions is None:
+                actions = []
+            state = row.get("state", {})
+            if state is None:
+                state = {}
+            if not isinstance(actions, list) or any(
+                not isinstance(action, str) for action in actions
+            ):
+                return None, f"checkpoint {index}: actions must be a list of strings (fail closed)"
+            if not isinstance(state, dict):
+                return None, f"checkpoint {index}: state must be an object (fail closed)"
+            observed = observed_fields(state)
+            if (
+                local_index > 0
+                and actions
+                and previous_observed is not None
+                and not av._values_equal(previous_observed, observed)
+                and frontier
+                and not any(
+                    av.state_matches(graph.states[node], observed) for node in frontier
+                )
+            ):
+                return index, f"observed state changes at checkpoint {index}"
+            if not frontier:
+                return None, f"prefix before checkpoint {index} matches no graph node (fail closed)"
+            next_frontier = advance(frontier, actions, graph)
+            if not next_frontier:
+                return None, (
+                    f"checkpoint {index}: action sequence {actions!r} has no legal edge "
+                    "from the current frontier (fail closed)"
+                )
+            next_frontier = {
+                node for node in next_frontier if av.state_matches(graph.states[node], observed)
+            }
+            if not next_frontier:
+                return None, (
+                    f"checkpoint {index}: observed state {observed} matches no reached "
+                    "graph node (fail closed)"
+                )
+            frontier = next_frontier
+            previous_observed = observed
+        offset += len(segment)
+    return None, (
+        "no trace with an observed-state-changing transition that cannot stay put "
+        "to skip (fail closed)"
+    )
+
+
 def _tamper_skipped_transition(primary, secondary, graph) -> tuple[bool, str]:
-    base = None
-    index = None
+    reasons: list[str] = []
     for candidate in (primary, secondary):
         if not candidate:
             continue
-        for i in range(1, len(candidate)):
-            actions = candidate[i].get("actions") or []
-            if isinstance(actions, list) and actions:
-                previous = candidate[i - 1].get("state") or {}
-                current = candidate[i].get("state") or {}
-                if previous != current:
-                    base, index = candidate, i
-                    break
-        if base is not None:
-            break
-    if base is None or index is None:
-        return False, "no trace with a state-changing transition to skip (fail closed)"
-    mutated = _clone(base)
-    mutated[index]["actions"] = []
-    passed, detail = _expect_rejected(mutated, graph)
-    return passed, f"cleared actions at checkpoint {index}; {detail}"
+        index, detail = _skipped_transition_candidate(candidate, graph)
+        if index is None:
+            reasons.append(detail)
+            continue
+        mutated = _clone(candidate)
+        mutated[index]["actions"] = []
+        passed, rejection = _expect_rejected(mutated, graph)
+        return passed, f"cleared actions at checkpoint {index} ({detail}); {rejection}"
+    if not reasons:
+        return False, "no non-empty trace loaded (fail closed)"
+    return False, reasons[-1]
 
 
 def _tamper_forged_state(primary, secondary, graph) -> tuple[bool, str]:

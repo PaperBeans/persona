@@ -55,7 +55,8 @@
     "GET /api/v1/modules/task-workspace/triage/window",
     "POST /api/v1/modules/task-workspace/triage/corrections"
   ],
-  "background_jobs": ["owner-words-triage", "owner-words-progress"],
+  "background_jobs": ["owner-words-triage", "owner-words-progress", "okr-collection-reconcile"],
+  "schedules": ["okr-collection"],
   "mcp_tools": [
     "workspace_directions",
     "workspace_profiles",

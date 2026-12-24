@@ -289,9 +289,10 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 			tools = roundTools(tools)
 		}
 		callerSpace, spaceKnown, binding := s.extensionSpaceCall(ctx, machine, session)
-		tools = exttools.FilterSpaceTools(tools, s.ext, assistant, callerSpace, spaceKnown, binding)
+		visitorID := s.visitor(ctx, machine, session)
+		tools = exttools.FilterSpaceTools(ctx, tools, s.ext, exttools.NewSpaceCall(assistant, callerSpace, spaceKnown, session, false, visitorID != ""), binding)
 		tools = foldadapt.FilterBaselineForToolSet(toolSetOf(ctx), s.ToolFoldingOn(ctx), tools, s.toolFoldingScene(ctx, machine, session, assistant, false, tools), s.ToolFoldingSensitiveMode(ctx), s.ext, visibility.Allowlist)
-		return larkxdm.VisitorTools(s.origins.publishing.WithNative(ctx, tools, visibility), assistant, s.visitor(ctx, machine, session) != ""), resultErr // a visitor's has only its own (outward_reader.go)
+		return larkxdm.VisitorTools(s.origins.publishing.WithNative(ctx, tools, visibility), assistant, visitorID != ""), resultErr // a visitor's has only its own (outward_reader.go)
 	}
 	// A plain guest's persisted allowlist names connector tools as they were when the guest was created. Intersect
 	// the listed tools with the connectors that currently offer each name, so a connector removed or a name rebound
@@ -443,8 +444,8 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 	if callerGuest || visitor != "" {
 		spaceKnown = false // guests and visitors never take the owner's main-space or binding path
 	}
-	ctx = connector.WithSpaceToolCallScope(ctx, callerSpace, spaceKnown, callerGuest, connector.SpaceBinding(binding))
-	extTool, extResult, extRefused := exttools.BeforeSpaceCall(s.ext, assistant, name, callerSpace, spaceKnown, binding)
+	ctx = connector.WithSpaceToolCallScope(ctx, assistant, callerSpace, spaceKnown, callerGuest, session, connector.SpaceBinding(binding))
+	extTool, extResult, extRefused := exttools.BeforeSpaceCall(ctx, s.ext, exttools.NewSpaceCall(assistant, callerSpace, spaceKnown, session, callerGuest, visitor != ""), name, binding)
 	if extRefused {
 		tooltelemetry.RecognizeTool(ctx, name)
 		return extResult // NotOfferedResult is already an error result with the exact sentence

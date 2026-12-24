@@ -23,7 +23,7 @@ const method = (call: Parameters<typeof fetch>) => call[1]?.method ?? "GET";
 /** The `client_id` of each comment sent, in order. */
 const clientIds = (calls: Parameters<typeof fetch>[]) => calls
   .filter((call) => String(call[0]).endsWith("/comments"))
-  .map((call) => (JSON.parse(String(call[1]?.body)) as { client_id: string }).client_id);
+  .map((call) => (JSON.parse(String(call[1]?.body)) as { client_id?: string }).client_id);
 
 /** A controller on an open review, with what the hub answers next. */
 async function open(named: boolean, ...next: (Response | Error)[]) {
@@ -79,6 +79,30 @@ describe("a comment that fails to send on the shared review page", () => {
     expect(new Set(ids.slice(0, 4)).size).toBe(1);
     expect(ids[4]).not.toBe(ids[0]);
     expect(ctrl.state.comments.map((c) => c.id)).toEqual(["c0", "c1", "c2"]);
+  });
+
+  it("sends the comment without its ID to a hub that does not know the field yet", async () => {
+    const { ctrl, fetchMock } = await open(true, jsonResponse(400, { code: "invalid_request" }), posted("c1", null));
+    expect(await ctrl.submitComment("sec-1", "Looks good", null)).toBe(true);
+    expect(ctrl.state.errorCode).toBe("");
+    expect(ctrl.state.comments.map((c) => c.id)).toEqual(["c0", "c1"]);
+    const [withId, without] = fetchMock.mock.calls.slice(1).map((call) => JSON.parse(String(call[1]?.body)) as Record<string, unknown>);
+    const { client_id, ...rest } = withId;
+    expect(client_id).toMatch(/^[0-9a-f]{32}$/);
+    expect(without).toEqual(rest);
+  });
+
+  it("sends a comment refused for another reason only once", async () => {
+    const { ctrl, fetchMock } = await open(true, jsonResponse(400, { code: "invalid_comment" }), jsonResponse(409, { code: "client_id_reused" }));
+    for (let i = 0; i < 2; i++) expect(await ctrl.submitComment("sec-1", "Looks good", null)).toBe(false);
+    expect(fetchMock.mock.calls.map(method)).toEqual(["GET", "POST", "POST"]);
+  });
+
+  it("tries a refused request without its ID once, then says it failed", async () => {
+    const { ctrl, fetchMock } = await open(true, jsonResponse(400, { code: "invalid_request" }), jsonResponse(400, { code: "invalid_request" }));
+    expect(await ctrl.submitComment("sec-1", "Looks good", null)).toBe(false);
+    expect(sendErrorText(ctrl.state.errorCode, "comment")).toBe("comment_failed");
+    expect(fetchMock.mock.calls.map(method)).toEqual(["GET", "POST", "POST"]);
   });
 
   it("does not take the same words sent from another tab for the comment that got lost", async () => {

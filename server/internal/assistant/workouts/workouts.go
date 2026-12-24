@@ -283,3 +283,42 @@ func (c *Component) RoutesOn(r platform.Routes) {
 		_, _ = w.Write([]byte(`{"accepted":true}`))
 	})
 }
+
+// EnsureClaimedTask is the WorkoutTaskPort implementation for the claimed plugin: it creates or returns the
+// deterministic workout-<id> schedule task in the Health space. The plugin owns its durable business receipt and
+// commits it only after this call succeeds; the Manager never replays history and never routes the task to main chat.
+func (c *Component) EnsureClaimedTask(ctx context.Context, taskID, workoutID, title, activity string) (string, bool, error) {
+	if taskID == "" || workoutID == "" {
+		return "", false, errors.New("workout task identity is required")
+	}
+	if gate, ok := c.host.(interface{ HealthWorkoutsBlocked(context.Context) bool }); ok && gate.HealthWorkoutsBlocked(ctx) {
+		return "", false, errors.New("Health workout writes are unavailable")
+	}
+	sc, err := c.host.LockedSchedule(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	defer sc.Mu.Unlock()
+	if i := sc.IndexLocked(taskID); i >= 0 {
+		t := sc.Tasks[i]
+		if t.Space != identity.SpaceHealth || t.WorkoutID != workoutID {
+			return "", false, errors.New("workout task identity belongs to another space")
+		}
+		return taskID, false, nil
+	}
+	now := time.Now().UTC()
+	task := schedule.Task{
+		ID: taskID, WorkoutID: workoutID, Title: title,
+		Prompt:    prompts.RenderWorkoutReport(prompts.WorkoutReport{Data: ""}),
+		Repeat:    schedule.RepeatOnce,
+		At:        now,
+		Enabled:   true,
+		Space:     identity.SpaceHealth,
+		CreatedBy: "device",
+		CreatedAt: now,
+	}
+	if err := c.host.SaveLocked(sc, append(slices.Clone(sc.Tasks), task)); err != nil {
+		return "", false, err
+	}
+	return taskID, true, nil
+}

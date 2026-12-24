@@ -62,10 +62,10 @@ func ClaudeProbe(ctx context.Context, run func(context.Context) ([]byte, error),
 
 // ManagedUser returns the launcher name a node RPC method runs or probes that may need managed provider secrets.
 func ManagedUser(method, launcher, name string) string {
-	switch method {
-	case "session.start", devicewire.MethodStartWorkSession, "assistant.send", "assistant.warm", "session.send", proto.MethodSessionSendUnseen:
+	switch devicewire.LauncherParam(method) {
+	case "launcher":
 		return launcher
-	case "session.start.options", "launchers.check", "claude.auth_status", "launchers.models", "launchers.http", "launchers.probe", "launchers.model.check":
+	case "name":
 		return name
 	}
 	return ""

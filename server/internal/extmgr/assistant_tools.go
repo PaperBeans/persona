@@ -319,6 +319,7 @@ type mcpCallScope struct {
 	main    bool
 	space   string
 	known   bool
+	session string
 	binding connector.SpaceBinding
 	guest   bool
 	marked  bool
@@ -327,7 +328,8 @@ type mcpCallScope struct {
 func mcpCallScopeOf(ctx context.Context) mcpCallScope {
 	main, _, _ := connector.ToolCallScopeOf(ctx)
 	space, known, binding, guest, marked := connector.ToolCallSpaceOf(ctx)
-	return mcpCallScope{main: main, space: space, known: known, binding: binding, guest: guest, marked: marked}
+	session, _ := connector.ToolCallSessionOf(ctx)
+	return mcpCallScope{main: main, space: space, known: known, session: session, binding: binding, guest: guest, marked: marked}
 }
 
 func (scope mcpCallScope) allows(t offeredTool, assistant bool) bool {
@@ -353,12 +355,46 @@ func (scope mcpCallScope) allows(t offeredTool, assistant bool) bool {
 	return spaceOfferAllows(t, exttools.SpaceBinding(scope.binding))
 }
 
+// scopeAllows additionally admits host-managed builtin-space tools through the composition's neutral policy. The
+// policy only supplements the declarative track-kind rule; it can never widen an ordinary tool's space access.
+func (h *Manager) scopeAllows(ctx context.Context, scope mcpCallScope, t offeredTool, assistant bool) bool {
+	if !scope.marked {
+		return true
+	}
+	if scope.guest {
+		return false
+	}
+	manifestBound := t.ext != nil && len(t.ext.Manifest.TrackKinds()) > 0
+	hostBound := h.hostSpaceTool(t)
+	bound := manifestBound || hostBound
+	if !assistant {
+		return !bound
+	}
+	if !scope.known {
+		return false
+	}
+	if scope.main {
+		return !bound
+	}
+	if scope.binding.Space() != "" && scope.binding.Space() != scope.space {
+		return false
+	}
+	if manifestBound && spaceOfferAllows(t, exttools.SpaceBinding(scope.binding)) {
+		return true
+	}
+	if !hostBound {
+		return false
+	}
+	call := exttools.NewSpaceCall(true, scope.space, scope.known, scope.session, scope.guest, false)
+	return h.hostSpaceAllows(ctx, t, call, exttools.SpaceBinding(scope.binding))
+}
+
 // mcpToolCallAllowed is the atomic dispatch-side half of exttools.SpaceCallAllowed. t is the exact offer resolved for
 // this call, so a registry/rebind race between discovery and execution cannot substitute another installation. A
 // space-kind tool is never a main or coding-Agent tool; in a non-main assistant space the pinned generation, grant,
 // kind and current offer must all match.
 func (h *Manager) mcpToolCallAllowed(ctx context.Context, assistant bool, t offeredTool) bool {
-	return mcpCallScopeOf(ctx).allows(t, assistant)
+	return h.scopeAllows(ctx, mcpCallScopeOf(ctx), t, assistant)
 }
 
 // assistantToolsKey is the identity of the offered set the assistant lists: each tool's extension id and version,

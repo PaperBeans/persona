@@ -243,7 +243,7 @@ func (s *okrStore) recordObservation(ctx context.Context, in okrwire.Observation
 			return result, nil
 		}
 
-		permissions, _, err := s.controls(ctx, direction, tenure)
+		permissions, controlsRev, err := s.controls(ctx, direction, tenure)
 		if err != nil {
 			return okrwire.ObservationWriteResult{}, err
 		}
@@ -251,7 +251,7 @@ func (s *okrStore) recordObservation(ctx context.Context, in okrwire.Observation
 			return okrwire.ObservationWriteResult{}, fmt.Errorf("%w: collection authorization is required before recording observations", errOKRForbidden)
 		}
 
-		snapshot, _, err := s.cycle(ctx, direction, tenure, cycleID)
+		snapshot, cycleRecord, err := s.cycle(ctx, direction, tenure, cycleID)
 		if err != nil {
 			return okrwire.ObservationWriteResult{}, err
 		}
@@ -308,6 +308,10 @@ func (s *okrStore) recordObservation(ctx context.Context, in okrwire.Observation
 			return okrwire.ObservationWriteResult{}, okrConflictf("observation %q already exists; reuse its idempotency key for a replay", observation.ID)
 		}
 
+		rollupRecord, err := s.get(ctx, okrRollupCollection, okrRollupKey(direction, tenure, cycleID, string(series.ID)))
+		if err != nil {
+			return okrwire.ObservationWriteResult{}, err
+		}
 		observations, err := s.loadObservations(ctx, direction, tenure, cycleID)
 		if err != nil {
 			return okrwire.ObservationWriteResult{}, err
@@ -344,15 +348,15 @@ func (s *okrStore) recordObservation(ctx context.Context, in okrwire.Observation
 		if err != nil {
 			return okrwire.ObservationWriteResult{}, err
 		}
-		rollupRecord, err := s.get(ctx, okrRollupCollection, okrRollupKey(direction, tenure, cycleID, string(series.ID)))
-		if err != nil {
-			return okrwire.ObservationWriteResult{}, err
-		}
 		rollupOp, err := okrPut(okrRollupCollection, okrRollupKey(direction, tenure, cycleID, string(series.ID)), revisionOf(rollupRecord), okrRollupSortKey(direction, tenure, cycleID, string(series.ID)), state)
 		if err != nil {
 			return okrwire.ObservationWriteResult{}, err
 		}
-		if err := s.commit(ctx, []modapi.RecordOperation{observationOp, receiptOp, rollupOp}); err != nil {
+		if err := s.commit(ctx, []modapi.RecordOperation{
+			okrStateCheck(okrControlsKey(direction, tenure), controlsRev),
+			okrStateCheck(okrCycleKey(direction, tenure, cycleID), revisionOf(cycleRecord)),
+			observationOp, receiptOp, rollupOp,
+		}); err != nil {
 			if errors.Is(err, errOKRConflict) {
 				continue
 			}
@@ -424,7 +428,11 @@ func (s *okrStore) recordEvidence(ctx context.Context, direction, tenure, cycleI
 
 func (s *okrStore) refreshRollups(ctx context.Context, direction, tenure, cycleID string) error {
 	for attempt := 0; attempt < 3; attempt++ {
-		snapshot, _, err := s.cycle(ctx, direction, tenure, cycleID)
+		snapshot, cycleRecord, err := s.cycle(ctx, direction, tenure, cycleID)
+		if err != nil {
+			return err
+		}
+		revisions, err := s.rollupRevisions(ctx, direction, tenure, cycleID)
 		if err != nil {
 			return err
 		}
@@ -440,11 +448,11 @@ func (s *okrStore) refreshRollups(ctx context.Context, direction, tenure, cycleI
 		if err != nil {
 			return err
 		}
-		revisions, err := s.rollupRevisions(ctx, direction, tenure, cycleID)
-		if err != nil {
-			return err
+		if len(states) == 0 {
+			return nil
 		}
-		ops := make([]modapi.RecordOperation, 0, len(states))
+		ops := make([]modapi.RecordOperation, 0, len(states)+1)
+		ops = append(ops, okrStateCheck(okrCycleKey(direction, tenure, cycleID), revisionOf(cycleRecord)))
 		for _, state := range states {
 			op, err := okrPut(okrRollupCollection, okrRollupKey(direction, tenure, cycleID, string(state.Series.ID)), revisions[state.Series.ID], okrRollupSortKey(direction, tenure, cycleID, string(state.Series.ID)), state)
 			if err != nil {

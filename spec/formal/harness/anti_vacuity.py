@@ -37,7 +37,8 @@ import tlc  # noqa: E402
 
 NODE_START_RE = re.compile(r"^(-?\d+)\s+\[label=\"")
 EDGE_START_RE = re.compile(r"^(-?\d+) -> (-?\d+) \[label=\"")
-FIELD_RE = re.compile(r"^/\\\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
+FIELD_RE = re.compile(r"^/\\\s+([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*(.*)$")
+BARE_FIELD_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*(.*)$")
 STATE_LINE_RE = re.compile(r"^State (\d+): <(.*)>\s*$")
 MUTANT_ID_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
@@ -122,17 +123,105 @@ def base_action(action: str) -> str:
 
 
 def _values_equal(node_value: object, observed_value: object) -> bool:
+    """Strict recursive equality; booleans never coerce to integers at any depth."""
     if isinstance(node_value, bool) or isinstance(observed_value, bool):
-        return isinstance(node_value, bool) and isinstance(observed_value, bool) and node_value == observed_value
-    if isinstance(node_value, frozenset):
-        if isinstance(observed_value, (list, tuple, set, frozenset)):
-            return set(observed_value) == set(node_value)
-        return False
-    if isinstance(node_value, tuple):
-        if isinstance(observed_value, (list, tuple)):
-            return list(observed_value) == list(node_value)
-        return False
+        return (
+            isinstance(node_value, bool)
+            and isinstance(observed_value, bool)
+            and node_value == observed_value
+        )
+    if node_value is None or observed_value is None:
+        return node_value is None and observed_value is None
+    if isinstance(node_value, (int, float)) and isinstance(observed_value, (int, float)):
+        return node_value == observed_value
+    if isinstance(node_value, str) or isinstance(observed_value, str):
+        return (
+            isinstance(node_value, str)
+            and isinstance(observed_value, str)
+            and node_value == observed_value
+        )
+    if isinstance(node_value, (frozenset, set, TlaSet)):
+        if not isinstance(observed_value, (list, tuple, set, frozenset, TlaSet)):
+            return False
+        node_items = list(node_value)
+        observed_items = list(observed_value)
+        if len(node_items) != len(observed_items):
+            return False
+        used = [False] * len(observed_items)
+        for item in node_items:
+            for index, candidate in enumerate(observed_items):
+                if not used[index] and _values_equal(item, candidate):
+                    used[index] = True
+                    break
+            else:
+                return False
+        return True
+    if isinstance(node_value, (tuple, list)):
+        if not isinstance(observed_value, (tuple, list)):
+            return False
+        if len(node_value) != len(observed_value):
+            return False
+        return all(
+            _values_equal(left, right)
+            for left, right in zip(node_value, observed_value)
+        )
+    if isinstance(node_value, dict):
+        if not isinstance(observed_value, dict):
+            return False
+        node_items = list(node_value.items())
+        observed_items = list(observed_value.items())
+        if len(node_items) != len(observed_items):
+            return False
+        used = [False] * len(observed_items)
+        for key, value in node_items:
+            for index, (observed_key, observed_entry) in enumerate(observed_items):
+                if (
+                    not used[index]
+                    and _values_equal(key, observed_key)
+                    and _values_equal(value, observed_entry)
+                ):
+                    used[index] = True
+                    break
+            else:
+                return False
+        return True
     return node_value == observed_value
+
+
+class TlaSet:
+    """Immutable TLA+ set that keeps bool and int elements distinct.
+
+    Python's frozenset collapses ``True`` with ``1`` and ``False`` with ``0``
+    because they hash and compare equal. TLA+ values keep them distinct, so
+    the graph parser stores sets in this container and deduplicates with the
+    strict recursive comparator.
+    """
+
+    __slots__ = ("_items",)
+
+    def __init__(self, items: object = ()) -> None:
+        unique: list[object] = []
+        for item in items:  # type: ignore[union-attr]
+            if not any(_values_equal(item, existing) for existing in unique):
+                unique.append(item)
+        self._items = tuple(unique)
+
+    def __iter__(self):
+        return iter(self._items)
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def __contains__(self, item: object) -> bool:
+        return any(_values_equal(item, existing) for existing in self._items)
+
+    def __repr__(self) -> str:
+        return "TlaSet(" + ", ".join(repr(item) for item in self._items) + ")"
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, TlaSet):
+            return _values_equal(self, other)
+        return NotImplemented
 
 
 def state_matches(node_fields: dict, observed: dict) -> bool:
@@ -166,6 +255,56 @@ def read_quoted(line: str, start: int) -> tuple[str, int]:
         out.append(ch)
         i += 1
     return "".join(out), i
+
+
+_DOT_TOKEN_STOP = set(" \t\r\n,;[]=")
+
+
+def _read_dot_token(text: str, start: int) -> tuple[str, int]:
+    if start >= len(text):
+        return "", start
+    if text[start] == '"':
+        return read_quoted(text, start)
+    i = start
+    while i < len(text) and text[i] not in _DOT_TOKEN_STOP:
+        i += 1
+    return text[start:i], i
+
+
+def parse_dot_attributes(text: str) -> dict[str, str]:
+    """Parse a DOT attribute list with quoted and unquoted values."""
+    attrs: dict[str, str] = {}
+    i = 0
+    n = len(text)
+    while i < n:
+        while i < n and text[i] in " \t\r\n,;[":
+            i += 1
+        if i >= n or text[i] == "]":
+            break
+        key, next_i = _read_dot_token(text, i)
+        if not key:
+            i = max(next_i, i + 1)
+            continue
+        i = next_i
+        j = i
+        while j < n and text[j] in " \t\r\n":
+            j += 1
+        value = ""
+        if j < n and text[j] == "=":
+            j += 1
+            while j < n and text[j] in " \t\r\n":
+                j += 1
+            value, i = _read_dot_token(text, j)
+        else:
+            i = j
+        if key in attrs:
+            if attrs[key] and value:
+                attrs[key] = attrs[key] + "," + value
+            elif value:
+                attrs[key] = value
+        else:
+            attrs[key] = value
+    return attrs
 
 
 def parse_edge(line: str) -> tuple[str, str, str] | None:
@@ -214,9 +353,69 @@ def split_node_line(line: str) -> tuple[str, str, str] | None:
         i += 1
     raw_label = line[start:i]
     rest = line[i + 1:]
-    close = rest.find("]")
-    attrs = rest[:close] if close >= 0 else rest
+    j = 0
+    while j < len(rest):
+        if rest[j] == '"':
+            _, j = read_quoted(rest, j)
+            continue
+        if rest[j] == "]":
+            break
+        j += 1
+    attrs = rest[:j]
     return node_id, raw_label, attrs
+
+
+def _split_top_level(text: str, delimiter: str = ",") -> list[str]:
+    """Split `text` on `delimiter` outside quotes and nested containers."""
+    parts: list[str] = []
+    start = 0
+    depth = 0
+    in_string = False
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if in_string:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            i += 1
+            continue
+        if ch == "<" and i + 1 < n and text[i + 1] == "<":
+            depth += 1
+            i += 2
+            continue
+        if ch == ">" and i + 1 < n and text[i + 1] == ">":
+            if depth > 0:
+                depth -= 1
+            i += 2
+            continue
+        if ch in "{[":
+            depth += 1
+        elif ch in "}]":
+            if depth > 0:
+                depth -= 1
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            if depth > 0:
+                depth -= 1
+        elif ch == delimiter and depth == 0:
+            part = text[start:i].strip()
+            if part:
+                parts.append(part)
+            start = i + 1
+        i += 1
+    part = text[start:].strip()
+    if part:
+        parts.append(part)
+    return parts
 
 
 def parse_value(text: str) -> object:
@@ -232,13 +431,13 @@ def parse_value(text: str) -> object:
     if text.startswith("{") and text.endswith("}"):
         inner = text[1:-1].strip()
         if not inner:
-            return frozenset()
-        return frozenset(parse_value(part.strip()) for part in inner.split(",") if part.strip())
+            return TlaSet()
+        return TlaSet(parse_value(part) for part in _split_top_level(inner))
     if text.startswith("<<") and text.endswith(">>"):
         inner = text[2:-2].strip()
         if not inner:
             return ()
-        return tuple(parse_value(part.strip()) for part in inner.split(",") if part.strip())
+        return tuple(parse_value(part) for part in _split_top_level(inner))
     try:
         return int(text)
     except ValueError:
@@ -261,12 +460,29 @@ def parse_graph_text(text: str) -> StateGraph:
         if parsed_node:
             node_id, raw_label, attrs = parsed_node
             fields: dict[str, object] = {}
+            bare_allowed = True
             for raw_field in unescape_dot_label(raw_label).splitlines():
-                field_match = FIELD_RE.match(raw_field.strip())
+                stripped = raw_field.strip()
+                if not stripped:
+                    continue
+                field_match = FIELD_RE.match(stripped)
                 if field_match:
                     fields[field_match.group(1)] = parse_value(field_match.group(2))
+                    bare_allowed = False
+                    continue
+                if bare_allowed:
+                    bare_match = BARE_FIELD_RE.match(stripped)
+                    if bare_match:
+                        fields[bare_match.group(1)] = parse_value(bare_match.group(2))
+                    bare_allowed = False
             states[node_id] = fields
-            if "filled" in attrs:
+            attr_map = parse_dot_attributes(attrs)
+            style_tokens = {
+                token.strip().lower()
+                for token in attr_map.get("style", "").split(",")
+                if token.strip()
+            }
+            if "filled" in style_tokens:
                 starts.add(node_id)
     if not states:
         raise GraphError("graph has no states")

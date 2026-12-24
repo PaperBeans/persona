@@ -44,8 +44,17 @@ var (
 type okrStore struct {
 	records            modapi.RecordsPort
 	directions         okrDirectionReader
+	directionLister    okrDirectionLister
+	schedules          modapi.OwnedScheduleReader
+	owned              modapi.SchedulePort
 	directionsRequired bool
 	now                func() time.Time
+}
+
+// okrDirectionLister lists every direction (including ended terms) so the
+// collection reconciler can retire bindings whose tenure ended.
+type okrDirectionLister interface {
+	Directions(context.Context) ([]modapi.WorkspaceDirection, error)
 }
 
 func newOKRStore(records modapi.RecordsPort) *okrStore {
@@ -290,10 +299,14 @@ func okrRemove(collection, key string, expected modapi.RecordRevision) modapi.Re
 }
 
 func (s *okrStore) commit(ctx context.Context, ops []modapi.RecordOperation) error {
-	if len(ops) == 0 {
+	return s.commitRequest(ctx, modapi.RecordCommitRequest{Ops: ops})
+}
+
+func (s *okrStore) commitRequest(ctx context.Context, req modapi.RecordCommitRequest) error {
+	if len(req.Ops) == 0 {
 		return nil
 	}
-	if _, err := s.records.Commit(ctx, modapi.RecordCommitRequest{Ops: ops}); err != nil {
+	if _, err := s.records.Commit(ctx, req); err != nil {
 		return classifyOKRRecordError(err)
 	}
 	return nil
@@ -453,6 +466,9 @@ func (s *okrStore) setControls(ctx context.Context, in okrwire.ControlsPatch) (o
 			return okrwire.ControlsState{}, err
 		}
 	}
+	// Explicit collection grant changes arming; reconcile without failing the
+	// control write if the scheduler is temporarily unavailable.
+	_ = s.reconcileCollections(ctx)
 	return current, nil
 }
 
@@ -492,6 +508,9 @@ func (s *okrStore) saveCycle(ctx context.Context, in okrwire.CycleSaveRequest) (
 	if err := s.commit(ctx, prepared.ops); err != nil {
 		return okrwire.CycleSaveResult{}, err
 	}
+	// A new active cycle can make a pending tenure eligible; reconcile arms it
+	// promptly. The periodic sweep covers any failure here.
+	_ = s.reconcileCollections(ctx)
 	return prepared.result, nil
 }
 
@@ -606,6 +625,12 @@ func (s *okrStore) prepareCycleSave(ctx context.Context, in okrwire.CycleSaveReq
 		snapshot.Series = []okrwire.MetricSeries{}
 	}
 
+	// Capture the revisions before loading samples. A collector that commits
+	// between these reads and the cycle write must invalidate this batch.
+	rollupRevisions, err := s.rollupRevisions(ctx, direction, tenure, string(cycle.ID))
+	if err != nil {
+		return okrCyclePreparation{}, err
+	}
 	observations, err := s.loadObservations(ctx, direction, tenure, string(cycle.ID))
 	if err != nil {
 		return okrCyclePreparation{}, err
@@ -615,10 +640,6 @@ func (s *okrStore) prepareCycleSave(ctx context.Context, in okrwire.CycleSaveReq
 		return okrCyclePreparation{}, err
 	}
 	states, err := s.reconcileAll(snapshot, observations, changes, now)
-	if err != nil {
-		return okrCyclePreparation{}, err
-	}
-	rollupRevisions, err := s.rollupRevisions(ctx, direction, tenure, string(cycle.ID))
 	if err != nil {
 		return okrCyclePreparation{}, err
 	}

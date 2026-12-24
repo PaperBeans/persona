@@ -16,7 +16,8 @@ const maxBashASTBytes = 16 << 10
 //
 // Fail-closed contract: if the command cannot be cleanly parsed into a list/pipeline of simple commands (for
 // example, on syntax errors, subshells, loops, conditionals, arbitrary command substitutions, dynamic redirects,
-// or unknown constructs), it returns ("", false) so the caller falls back to full-text keyword scanning.
+// or unknown constructs), it returns (gitRedlines, false) so the caller falls back to full-text keyword scanning
+// while still retaining any explicit Git destructive/outward redlines discovered in the AST.
 func bashRiskText(cmd string) (string, bool) {
 	if strings.TrimSpace(cmd) == "" || len(cmd) > maxBashASTBytes || strings.ContainsRune(cmd, 0) {
 		return "", false
@@ -29,23 +30,46 @@ func bashRiskText(cmd string) (string, bool) {
 	var redirs [][]*syntax.Redirect
 	for _, st := range file.Stmts {
 		if !collectSimpleCalls(st, &calls, &redirs) {
-			return "", false
+			return collectGitRedlines(file), false
 		}
 	}
 	if len(calls) == 0 {
-		return "", false
+		return collectGitRedlines(file), false
 	}
 	var parts []string
 	for i, call := range calls {
 		callText, ok := simpleCallRiskText(call, redirs[i])
 		if !ok {
-			return "", false
+			return collectGitRedlines(file), false
 		}
 		if callText != "" {
 			parts = append(parts, callText)
 		}
 	}
 	return strings.Join(parts, "\n"), true
+}
+
+// collectGitRedlines walks the parsed AST and gathers explicit Git destructive/outward redline markers
+// (such as "git branch delete", "git push delete", "git send-email") so falling back to raw text
+// scanning on untrusted env vars, redirects, global options, or complex shell constructs never loses
+// redlines whose flags (`-D`, `-f`, `--force`, `--hard`, `+ref`, `:ref`) lack English risk keywords.
+func collectGitRedlines(file *syntax.File) string {
+	var redlines []string
+	syntax.Walk(file, func(node syntax.Node) bool {
+		call, ok := node.(*syntax.CallExpr)
+		if !ok || len(call.Args) == 0 {
+			return true
+		}
+		prog, pat, ok := literalWordWithPattern(call.Args[0])
+		if !ok || pat != wordNoPattern || prog != "git" {
+			return true
+		}
+		if redline, _ := gitCallRiskText(call.Args[1:]); redline != "" {
+			redlines = append(redlines, redline)
+		}
+		return true
+	})
+	return strings.Join(redlines, "\n")
 }
 
 func collectSimpleCalls(st *syntax.Stmt, calls *[]*syntax.CallExpr, redirs *[][]*syntax.Redirect) bool {
@@ -126,10 +150,16 @@ func simpleCallRiskText(call *syntax.CallExpr, redirs []*syntax.Redirect) (strin
 	}
 
 	// Try recognized local development commands when redirects and inline env assignments are benign.
-	if hasSafeRedirs && hasSafeAssigns && !strings.ContainsAny(prog, `/\`) {
-		if prog == "git" {
+	var gitRedline string
+	if prog == "git" {
+		if hasSafeRedirs && hasSafeAssigns {
 			return gitCallRiskText(call.Args[1:])
 		}
+		// Untrusted env assignments or redirects: fail closed (never allowlist), but still extract
+		// any explicit Git destructive/outward redline so flags without English keywords (e.g. `-D`,
+		// `-f`, `--hard`, `+ref`, `:ref`) are preserved alongside the raw env/command/redirect tokens.
+		gitRedline, _ = gitCallRiskText(call.Args[1:])
+	} else if hasSafeRedirs && hasSafeAssigns && !strings.ContainsAny(prog, `/\`) {
 		// Any other command with strictly literal arguments.
 		if args, allLit := literalWords(call.Args[1:]); allLit {
 			if text, handled := knownLocalDevCallRiskText(prog, args, redirs); handled {
@@ -146,6 +176,9 @@ func simpleCallRiskText(call *syntax.CallExpr, redirs []*syntax.Redirect) (strin
 		return "", false
 	}
 	var rawTokens []string
+	if gitRedline != "" {
+		rawTokens = append(rawTokens, gitRedline)
+	}
 	rawTokens = append(rawTokens, assignTexts...)
 	rawTokens = append(rawTokens, prog)
 	rawTokens = append(rawTokens, args...)
@@ -215,13 +248,25 @@ func isASCIIDigits(s string) bool {
 //     (except safe read-only/proxy `-c` such as `http.proxy=...` / `https.proxy=...` / `core.quotepath=...` / `color.ui=...`).
 func gitCallRiskText(argWords []*syntax.Word) (string, bool) {
 	i := 0
+	hasUnsafePrefix := false
 	for i < len(argWords) {
-		w, ok := literalWordValue(argWords[i])
+		w, wPat, ok := literalWordWithPattern(argWords[i])
 		if !ok {
-			return "", false
+			// Dynamic global option (e.g. `--git-dir=$GIT_DIR`, `--work-tree=$DIR`, `$GIT_OPTS`):
+			// mark prefix unsafe and continue advancing through subsequent global options (still
+			// consuming paired operands like `-C <dir>`) until the subcommand.
+			hasUnsafePrefix = true
+			i++
+			continue
 		}
 		if !strings.HasPrefix(w, "-") {
 			break
+		}
+		if wPat != wordNoPattern {
+			// Option-like glob before the subcommand: mark prefix unsafe and continue scanning.
+			hasUnsafePrefix = true
+			i++
+			continue
 		}
 		switch w {
 		case "-C":
@@ -229,7 +274,7 @@ func gitCallRiskText(argWords []*syntax.Word) (string, bool) {
 				return "", false
 			}
 			if _, ok := literalWordValue(argWords[i+1]); !ok {
-				return "", false
+				hasUnsafePrefix = true
 			}
 			i += 2
 		case "-c":
@@ -238,17 +283,32 @@ func gitCallRiskText(argWords []*syntax.Word) (string, bool) {
 			}
 			cfg, ok := literalWordValue(argWords[i+1])
 			if !ok || !isBenignGitConfigOverride(cfg) {
-				return "", false
+				hasUnsafePrefix = true
 			}
 			i += 2
-		case "--no-pager", "--paginate", "-p", "--bare", "--no-replace-objects", "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs":
+		case "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path":
+			if i+1 >= len(argWords) {
+				return "", false
+			}
+			hasUnsafePrefix = true
+			i += 2
+		case "--no-pager", "--paginate", "-p", "--bare", "--no-replace-objects",
+			"--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs":
+			i++
+		case "--no-optional-locks", "--no-advice", "--no-lazy-fetch",
+			"--html-path", "--man-path", "--info-path", "--version", "-v", "--help", "-h":
+			hasUnsafePrefix = true
 			i++
 		default:
 			if strings.HasPrefix(w, "--git-dir=") || strings.HasPrefix(w, "--work-tree=") {
 				i++
 				continue
 			}
-			return "", false
+			// Any other global option (`--flag=val` or unknown standalone `--flag`/`-x`):
+			// mark prefix unsafe and keep advancing so paired options after it (`-C <dir>`, `-c <cfg>`)
+			// still consume their operands properly instead of mistaking operands for subcommands.
+			hasUnsafePrefix = true
+			i++
 		}
 	}
 	if i >= len(argWords) {
@@ -258,8 +318,16 @@ func gitCallRiskText(argWords []*syntax.Word) (string, bool) {
 	if !ok || subPat != wordNoPattern {
 		return "", false
 	}
-	rest := argWords[i+1:]
+	text, subOK := gitSubcommandRiskText(sub, argWords[i+1:])
+	if hasUnsafePrefix {
+		// Never allowlist a command with an untrusted/dynamic/unknown global option, but preserve any
+		// explicit subcommand redline (`text`) so fallback scanning keeps DecisionIrreversible/DecisionOutward.
+		return text, false
+	}
+	return text, subOK
+}
 
+func gitSubcommandRiskText(sub string, rest []*syntax.Word) (string, bool) {
 	switch sub {
 	case "send-email":
 		return "git send-email", true

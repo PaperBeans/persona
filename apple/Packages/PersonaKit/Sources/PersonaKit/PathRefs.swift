@@ -180,6 +180,14 @@ public nonisolated enum PathLinkURL {
         let path = url.path(percentEncoded: false)
         return path.isEmpty ? nil : path
     }
+
+    /// The file and the line such a destination names: `/work/a.ts:12` and `/work/a.ts#L12`, as the web opens them.
+    public static func local(_ url: URL) -> (path: String, line: Int?)? {
+        guard let written = localPath(url) else { return nil }
+        let path = PathMarkdown.withoutLine(written)
+        let line = path.count < written.count ? written.dropFirst(path.count + 1) : url.fragment()?.hasPrefix("L") == true ? url.fragment()!.dropFirst() : ""
+        return (path, Int(line.prefix { $0.isASCII && $0.isNumber }))
+    }
 }
 
 /// An answer's Markdown, ready to have its paths linked (`linked`): where the paths are in it, outside code blocks,
@@ -192,16 +200,36 @@ public nonisolated struct PathMarkdown: Sendable {
         public var code: Bool
     }
 
+    /// A link the answer writes itself (`[label](/work/notes.md)`) to a file on the computer.
+    public struct Written: Sendable {
+        /// Where its label starts, past the `[`.
+        public var label: Int
+        public var path: String
+    }
+
+    /// Goes before a linked file's name, and holds the place its icon is drawn in: two figure spaces, a little wider than the
+    /// text is high. No line breaks after one, so an icon never ends a line with its name on the next (it would after an EM
+    /// QUAD). It is part of the link, so a tap on the icon opens the file.
+    public static let mark = "\u{2007}\u{2007}"
+
     public let source: String
     public let spots: [Spot]
-    /// Each path once, for asking the machine.
+    public let written: [Written]
+    /// Each path named in the words once, for asking the machine.
     public let paths: [String]
+    /// The ones that may read as their file's name: not those written only as the value of a command's option.
+    public let nameable: [String]
+    /// The paths of the links the answer writes itself, for asking too.
+    public var writtenPaths: [String] { written.map(\.path) }
+    /// Every path to ask the machine about, once.
+    public var asked: [String] { PathRefs.unique(paths + writtenPaths, limit: 40) }
 
     public init(_ source: String, limit: Int = 40) {
         self.source = source
         // One budget for the whole answer, however many lines it has (#9108).
         let deadline = BoundedRegex.deadline()
         var spots: [Spot] = []
+        var written: [Written] = []
         var fence: MarkdownFence?
         var at = 0
         for line in source.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
@@ -219,27 +247,59 @@ public nonisolated struct PathMarkdown: Sendable {
                 s.ref.range.location += at
                 spots.append(s)
             }
+            if written.count < limit {
+                written += Self.written(in: line).map { Written(label: $0.label + at, path: $0.path) }
+            }
             if spots.count >= limit { break }
         }
         self.spots = Array(spots.prefix(limit))
+        self.written = Array(written.prefix(limit))
         paths = PathRefs.unique(self.spots.map(\.ref))
+        let ns = source as NSString
+        nameable = PathRefs.unique(self.spots.filter { !Self.isOptionValue(ns, before: $0.range.location) }.map(\.ref))
     }
 
     /// The source with the paths `linkable` says yes to as links, and which paths those are. `plainCode`: a whole code
     /// span is linked as its words (Markdown's marks escaped), not as code: where code is drawn in the body's color
-    /// (iOS, #2984), a path that opens keeps the link's.
-    public func linked(plainCode: Bool = false, _ linkable: (String) -> Bool) -> (markdown: String, paths: Set<String>) {
+    /// (iOS, #2984), a path that opens keeps the link's. `names`: the paths written as their file's name (`names(of:)`),
+    /// with the line they had; the value of a command's option stays as written. `marks`: the paths
+    /// that get `mark`, before their words or before the label of a link the answer writes itself. `asCode`: the paths whose code
+    /// span stays one, `plainCode` or not: the same letters in the same font as before it was a link.
+    public func linked(plainCode: Bool = false, names: [String: String] = [:], marks: (String) -> Bool = { _ in false },
+                       asCode: (String) -> Bool = { _ in false },
+                       _ linkable: (String) -> Bool) -> (markdown: String, paths: Set<String>) {
         let ns = source as NSString
         var out = ""
         var at = 0
         var linked: Set<String> = []
+        func mark(_ path: String) -> String { marks(path) ? Self.mark : "" }
+        var pending = written.filter { marks($0.path) }[...]
+        func copy(to end: Int) { // the words as they are, with a mark in the labels on the way
+            while let w = pending.first, w.label <= end {
+                pending = pending.dropFirst()
+                guard w.label >= at, linkable(w.path) else { continue }
+                out += ns.substring(with: NSRange(location: at, length: w.label - at)) + mark(w.path)
+                at = w.label
+                linked.insert(w.path)
+            }
+            out += ns.substring(with: NSRange(location: at, length: end - at))
+            at = end
+        }
         for s in spots where s.range.location >= at && linkable(s.ref.path) {
             guard let url = PathLinkURL.make(s.ref.path, line: s.ref.line) else { continue }
-            out += ns.substring(with: NSRange(location: at, length: s.range.location - at))
-            out += "[" + (s.code && plainCode ? Self.words(of: ns.substring(with: s.range)) : ns.substring(with: s.range)) + "](" + url.absoluteString + ")"
+            copy(to: s.range.location)
+            let whole = ns.substring(with: s.range)
+            let plain = plainCode && !asCode(s.ref.path)
+            var words = s.code && plain ? Self.words(of: whole) : whole
+            if let name = names[s.ref.path], !Self.isOptionValue(ns, before: s.range.location) {
+                let short = name + ns.substring(with: s.ref.range).dropFirst(s.ref.path.count)
+                words = s.code && !plain ? "`" + short + "`" : Self.escaped(short)
+            }
+            out += "[" + mark(s.ref.path) + words + "](" + url.absoluteString + ")"
             at = NSMaxRange(s.range)
             linked.insert(s.ref.path)
         }
+        if !pending.isEmpty { copy(to: ns.length) }
         guard !linked.isEmpty else { return (source, []) }
         out += ns.substring(from: at)
         return (out, linked)
@@ -254,10 +314,112 @@ public nonisolated struct PathMarkdown: Sendable {
         if text.count > 2, text.hasPrefix(" "), text.hasSuffix(" "), !text.allSatisfy({ $0 == " " }) {
             text = String(text.dropFirst().dropLast())
         }
-        return text.reduce(into: "") { out, c in
+        return escaped(text)
+    }
+
+    /// Words as Markdown text: the marks Markdown reads inside a line escaped.
+    static func escaped(_ text: String) -> String {
+        text.reduce(into: "") { out, c in
             if "\\`*_[]()<>!|~#$".contains(c) { out.append("\\") }
             out.append(c)
         }
+    }
+
+    /// Each path as its file's name, with as many of its folders as tell it from the others that end alike; the web's rule
+    /// (`web/src/lib/path-labels.ts`, `pathNames`). The separators stay as written.
+    public static func names(of paths: [String]) -> [String: String] {
+        let all = PathRefs.unique(paths, limit: paths.count).map { ($0, Array($0.replacing("\\", with: "/"))) }
+        var out: [String: String] = [:]
+        for (path, letters) in all {
+            var at = (letters.lastIndex(of: "/") ?? -1) + 1
+            while at > 0, all.contains(where: { $0.0 != path && ("/" + $0.1).hasSuffix("/" + letters[at...]) }) {
+                at = at > 1 ? (letters[..<(at - 1)].lastIndex(of: "/") ?? -1) + 1 : 0
+            }
+            out[path] = String(path.dropFirst(at))
+        }
+        return out
+    }
+
+    /// Whether what follows is the value of a command's option (`--out /work/a.log`, `-o=`): it means something as written.
+    public static func isOptionValue(_ source: NSString, before end: Int) -> Bool {
+        let start = max(0, end - 64)
+        var words = Array(source.substring(with: NSRange(location: start, length: end - start)))
+        if let q = words.last, "\"'`".contains(q) { words.removeLast() }
+        if words.last == "=" { words.removeLast() } else {
+            let spaced = words.count
+            while let c = words.last, c.isWhitespace { words.removeLast() }
+            guard words.count < spaced else { return false }
+        }
+        var name: [Character] = []
+        while let c = words.last, c.isASCII, c.isLetter || c.isNumber || c == "-" || c == "_" { name.insert(words.removeLast(), at: 0) }
+        let dashes = name.prefix { $0 == "-" }.count
+        guard (1...2).contains(dashes), name.count > dashes, name[dashes].isLetter else { return false }
+        return words.last?.isWhitespace ?? (start == 0)
+    }
+
+    /// The links to a file on the computer that a line writes itself: where each label starts, and the path, without its line
+    /// (`PathLinkURL.local`).
+    static func written(in line: String) -> [(label: Int, path: String)] {
+        guard line.contains("](") else { return [] }
+        let u = Array(line.utf16)
+        let code = codeSpans(u)
+        return protectedRanges(in: line).compactMap { r in
+            guard u[r.location] == 0x5B, !code.contains(where: { NSIntersectionRange($0.whole, r).length == r.length }) else { return nil }
+            let escapes = u[..<r.location].reversed().prefix { $0 == 0x5C }.count
+            guard escapes % 2 == 0, let close = u[r.location...].firstIndex(of: 0x5D), close + 1 < u.count, u[close + 1] == 0x28,
+                  let to = destination(u, from: close + 2), let url = URL(string: to), let path = PathLinkURL.local(url)?.path else { return nil }
+            return path.contains("/") || path.contains(".") ? (r.location + 1, path) : nil
+        }
+    }
+
+    /// A link's destination, from past its `(`, as CommonMark reads it: in angle brackets, or without spaces and with its
+    /// parentheses in pairs; then a title, if any, and the `)`. nil when it is no link.
+    private static func destination(_ u: [UInt16], from start: Int) -> String? {
+        let space: Set<UInt16> = [0x20, 0x09], escape: UInt16 = 0x5C, paren: UInt16 = 0x28, closeParen: UInt16 = 0x29
+        var i = start, out: [UInt16] = []
+        func skip() { while i < u.count, space.contains(u[i]) { i += 1 } }
+        /// Past an escaped mark, which stands for itself.
+        func escaped() -> Bool {
+            guard u[i] == escape, i + 1 < u.count, u[i + 1] < 0x80, let c = Unicode.Scalar(u[i + 1]), CharacterSet.punctuationCharacters.union(.symbols).contains(c) else { return false }
+            out.append(u[i + 1])
+            i += 2
+            return true
+        }
+        skip()
+        guard i < u.count else { return nil }
+        if u[i] == 0x3C {
+            i += 1
+            while i < u.count, u[i] != 0x3E {
+                if u[i] == 0x3C { return nil }
+                if !escaped() { out.append(u[i]); i += 1 }
+            }
+            guard i < u.count else { return nil }
+            i += 1
+        } else {
+            var depth = 0
+            while i < u.count, !space.contains(u[i]) {
+                if escaped() { continue }
+                if u[i] == closeParen, depth == 0 { break }
+                depth += u[i] == paren ? 1 : u[i] == closeParen ? -1 : 0
+                out.append(u[i])
+                i += 1
+            }
+            guard depth == 0 else { return nil }
+        }
+        let bare = i
+        skip()
+        if i < u.count, i > bare, let end = [0x22: 0x22, 0x27: 0x27, 0x28: 0x29][u[i]] as UInt16? { // a title
+            i += 1
+            while i < u.count, u[i] != end { i += u[i] == escape ? 2 : 1 }
+            i += 1
+            skip()
+        }
+        return i < u.count && u[i] == closeParen ? String(decoding: out, as: UTF16.self) : nil
+    }
+
+    /// `path` without the line at its end (`:12`, `:12:5`, `:12-20`), as the web's `PATH_LINE_END`.
+    public static func withoutLine(_ path: String) -> String {
+        path.replacingOccurrences(of: #":\d{1,7}(?::\d{1,5})?(?:[-–]\d{1,7})?(?:,\d{1,7}(?:[-–]\d{1,7})?)*$"#, with: "", options: .regularExpression)
     }
 
     /// Links written ([text](url), images: the formulas are `![tex](persona-math:…)`), reference links, and <autolinks>

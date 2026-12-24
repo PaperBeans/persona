@@ -138,9 +138,15 @@ func (s *Service) sweepWaitingDecisions(now time.Time) {
 			last = now
 		}
 		s.logf("task %s: its decision was pushed: %s", id, why)
-		if a.ForBriefing && s.heldEscalates(ctx, t, &a) && a.MainToldAt.IsZero() { // held back when it was raised (supervise_review.go); told once already skips
-			s.escalateToMain(ctx, cmp.Or(a.RaisedBy, t.Supervision.Supervisor), t, t.Supervision.Round, a.AskedAt, a.Reason, a.Recommend, false, false)
-		}
+		s.tellMainOfHeld(ctx, t, &a)
+	}
+}
+
+// tellMainOfHeld tells the main conversation of task t's decision a, as it was before its wait ended with a push: held
+// back when it was raised (supervise_review.go), and not told since.
+func (s *Service) tellMainOfHeld(ctx context.Context, t Todo, a *acceptAsk) {
+	if a.ForBriefing && s.heldEscalates(ctx, t, a) && a.MainToldAt.IsZero() {
+		s.escalateToMain(ctx, cmp.Or(a.RaisedBy, t.Supervision.Supervisor), t, t.Supervision.Round, a.AskedAt, a.Reason, a.Recommend, false, false)
 	}
 }
 

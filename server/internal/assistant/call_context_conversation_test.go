@@ -309,7 +309,11 @@ func (e readExtension) CallTool(ctx context.Context, mid, sid, name string, _ js
 }
 
 func TestFleetDelegatedReads(t *testing.T) {
-	s, _ := newQuietServiceOn(t, todoTestDB(t))
+	devices := newFleetDevs() // a computer's tool requests are answered only by a manager with computers
+	devices.add("server", "Server")
+	devices.add("box", "Box")
+	devices.setSessions("server", []proto.Session{{SessionID: "conv1", Assistant: true, Status: proto.StatusIdle}})
+	s, _ := newQuietServiceWithOpts(t, todoTestDB(t), shortSuperviseTimings, Options{Devices: devices})
 	s.SetExtensions(readExtension{&extToolsBoundaryExt{guestExt: &guestExt{}}})
 	ctx := t.Context()
 	if _, err := s.runTool(ctx, "server", "conv1", "agent_start", json.RawMessage(`{"machine":"box","cwd":"/code/app","prompt":"Review the notes","read_scopes":{"tools":["extx_find"]}}`)); err != nil {
@@ -318,16 +322,8 @@ func TestFleetDelegatedReads(t *testing.T) {
 	checkWorkerRead(t, s, "box", "s1", true)
 	checkWorkerRead(t, s, "box", "other", false)
 
-	answer := func(t *testing.T, method string, args map[string]any) any {
-		t.Helper()
-		out, handled, err := s.NodeAnswer(ctx, "box", method, mustJSON(args))
-		if err != nil || !handled {
-			t.Fatalf("%s: %v handled=%v", method, err, handled)
-		}
-		return out
-	}
 	for _, session := range []string{"s1", "other"} {
-		discovery := answer(t, "mcp.tools", map[string]any{
+		discovery := privacyRequest(t, s, "box", "mcp.tools", map[string]any{
 			"session_id": session, "caller_cwd": "/code/app",
 		}).(map[string]any)
 		tools := discovery["tools"].([]proto.Tool)
@@ -351,7 +347,7 @@ func TestFleetDelegatedReads(t *testing.T) {
 		{"write", "s1", "extx_save", "unknown tool extx_save"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reply := answer(t, "mcp.call", map[string]any{
+			reply := privacyRequest(t, s, "box", "mcp.call", map[string]any{
 				"name": tc.tool, "args": map[string]any{}, "via": "fold",
 				"read_scope_session_id": tc.candidate, "visibility_session_id": "s1",
 				"caller_cwd": "/code/app",

@@ -532,7 +532,24 @@ func TestOnlyABriefingThatReachedTheOwnerEndsTheWait(t *testing.T) {
 
 // The background supervisor's held decision is told to the main conversation once it is pushed after all, as a
 // leader's is: its task's ledger names the main conversation, so who raised it is kept with the held decision.
+// That goes for the push of a day's wait and for the reminder at its deadline, when its default did not reach the Agent.
 func TestBackgroundSupervisorsHeldDecisionEscalatesWhenItIsPushed(t *testing.T) {
+	for name, push := range map[string]func(*Service, *fakeHub, string){
+		"after a day": func(s *Service, _ *fakeHub, _ string) { s.sweepWaitingDecisions(time.Now().Add(directionwake.WaitFor)) },
+		"reminded at its deadline": func(s *Service, f *fakeHub, id string) {
+			pastDeadline(t, s, id)
+			fail := func(err error) { f.mu.Lock(); f.failSend = err; f.mu.Unlock() }
+			fail(errors.New("node down"))
+			s.sweepTaskDeadlines(time.Now())
+			fail(nil)
+		},
+	} {
+		t.Run(name, func(t *testing.T) { heldDecisionEscalates(t, push) })
+	}
+}
+
+func heldDecisionEscalates(t *testing.T, push func(s *Service, f *fakeHub, id string)) {
+	t.Helper()
 	s, f, todo := newBackgroundService(t)
 	briefingOn(s, true)
 	setSettings(t, s, func(v *Settings) { v.BackgroundSupervisor, v.BackgroundSupervisorMachineID = "bg1", "server" })
@@ -556,7 +573,7 @@ func TestBackgroundSupervisorsHeldDecisionEscalatesWhenItIsPushed(t *testing.T) 
 	if n := f.noticesTo("conv1"); len(n) != 1 {
 		t.Fatalf("a held decision added a main message: %q", n)
 	}
-	s.sweepWaitingDecisions(time.Now().Add(directionwake.WaitFor))
+	push(s, f, todo.ID)
 	if n := deadlinePushes(f, todo.ID); n != 1 {
 		t.Fatalf("%d pushes, want 1", n)
 	}

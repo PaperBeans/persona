@@ -11,11 +11,11 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
-// memoryStore is a test reference implementation of the Store contract. Every
+// MemoryStore is a test reference implementation of the Store contract. Every
 // mutation is serialized under one mutex and settlement stages its writes
 // before committing them together, so the concurrency tests exercise the same
 // compare-and-set and receipt ordering a database adapter must provide.
-type memoryStore struct {
+type MemoryStore struct {
 	mu sync.Mutex
 
 	exercises map[ExerciseID]Exercise
@@ -29,8 +29,8 @@ type memoryStore struct {
 	failSettle error
 }
 
-func newMemoryStore() *memoryStore {
-	return &memoryStore{
+func NewMemoryStore() *MemoryStore {
+	return &MemoryStore{
 		exercises: make(map[ExerciseID]Exercise),
 		workouts:  make(map[WorkoutID]Workout),
 		plans:     make(map[PlanID]Plan),
@@ -39,7 +39,7 @@ func newMemoryStore() *memoryStore {
 	}
 }
 
-func (m *memoryStore) seedExercise(exercise Exercise) {
+func (m *MemoryStore) seedExercise(exercise Exercise) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if exercise.CreatedAt.IsZero() {
@@ -49,7 +49,7 @@ func (m *memoryStore) seedExercise(exercise Exercise) {
 	m.exercises[exercise.ID] = cloneExercise(exercise)
 }
 
-func (m *memoryStore) seedDraft(draft Draft) Draft {
+func (m *MemoryStore) seedDraft(draft Draft) Draft {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if draft.Revision == 0 {
@@ -66,7 +66,7 @@ func (m *memoryStore) seedDraft(draft Draft) Draft {
 	return cloneDraft(draft)
 }
 
-func (m *memoryStore) ListExercises(_ context.Context, includeDeleted bool) ([]Exercise, error) {
+func (m *MemoryStore) ListExercises(_ context.Context, includeDeleted bool) ([]Exercise, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make([]Exercise, 0, len(m.exercises))
@@ -85,7 +85,7 @@ func (m *memoryStore) ListExercises(_ context.Context, includeDeleted bool) ([]E
 	return out, nil
 }
 
-func (m *memoryStore) Exercise(_ context.Context, id ExerciseID) (*Exercise, error) {
+func (m *MemoryStore) Exercise(_ context.Context, id ExerciseID) (*Exercise, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	exercise, ok := m.exercises[id]
@@ -96,7 +96,7 @@ func (m *memoryStore) Exercise(_ context.Context, id ExerciseID) (*Exercise, err
 	return &cloned, nil
 }
 
-func (m *memoryStore) CreateExercise(_ context.Context, input ExerciseInput, at time.Time) (Exercise, error) {
+func (m *MemoryStore) CreateExercise(_ context.Context, input ExerciseInput, at time.Time) (Exercise, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, existing := range m.exercises {
@@ -114,7 +114,7 @@ func (m *memoryStore) CreateExercise(_ context.Context, input ExerciseInput, at 
 	return cloneExercise(exercise), nil
 }
 
-func (m *memoryStore) UpdateExercise(_ context.Context, id ExerciseID, input ExerciseInput, at time.Time) (Exercise, error) {
+func (m *MemoryStore) UpdateExercise(_ context.Context, id ExerciseID, input ExerciseInput, at time.Time) (Exercise, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	exercise, ok := m.exercises[id]
@@ -138,7 +138,7 @@ func (m *memoryStore) UpdateExercise(_ context.Context, id ExerciseID, input Exe
 	return cloneExercise(exercise), nil
 }
 
-func (m *memoryStore) DeleteExercise(_ context.Context, id ExerciseID, at time.Time) (Exercise, error) {
+func (m *MemoryStore) DeleteExercise(_ context.Context, id ExerciseID, at time.Time) (Exercise, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	exercise, ok := m.exercises[id]
@@ -154,7 +154,7 @@ func (m *memoryStore) DeleteExercise(_ context.Context, id ExerciseID, at time.T
 	return cloneExercise(exercise), nil
 }
 
-func (m *memoryStore) LinkExerciseCatalog(_ context.Context, id ExerciseID, expected, next CatalogKey, at time.Time) (bool, error) {
+func (m *MemoryStore) LinkExerciseCatalog(_ context.Context, id ExerciseID, expected, next CatalogKey, at time.Time) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	exercise, ok := m.exercises[id]
@@ -170,7 +170,7 @@ func (m *memoryStore) LinkExerciseCatalog(_ context.Context, id ExerciseID, expe
 	return true, nil
 }
 
-func (m *memoryStore) ListSets(_ context.Context, filter SetFilter) ([]Set, error) {
+func (m *MemoryStore) ListSets(_ context.Context, filter SetFilter) ([]Set, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make([]Set, 0, len(m.sets))
@@ -208,7 +208,82 @@ func (m *memoryStore) ListSets(_ context.Context, filter SetFilter) ([]Set, erro
 	return out, nil
 }
 
-func (m *memoryStore) WorkoutsBetween(_ context.Context, from, until time.Time, limit int) ([]Workout, error) {
+// AddSets implements SetWriter for direct logging. Existing IDs are returned
+// unchanged, including tombstones; new IDs require an active exercise.
+func (m *MemoryStore) AddSets(_ context.Context, incoming []Set) ([]Set, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Set, 0, len(incoming))
+	for _, set := range incoming {
+		if existing, ok := m.setByIDLocked(set.ID); ok {
+			out = append(out, cloneSet(existing))
+			continue
+		}
+		exercise, ok := m.exercises[set.ExerciseID]
+		if !ok || exercise.DeletedAt != nil {
+			return nil, ErrInvalidSet
+		}
+		m.seq++
+		if set.CreatedAt.IsZero() {
+			set.CreatedAt = time.Now().UTC()
+		}
+		set.Seq = m.seq
+		m.sets = append(m.sets, set)
+		out = append(out, cloneSet(set))
+	}
+	return out, nil
+}
+
+// UndoSet tombstones one set. Missing IDs return (nil, false, nil); an
+// already-undone set returns its row with changed=false.
+func (m *MemoryStore) UndoSet(_ context.Context, id SetID, at time.Time) (*Set, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	index := -1
+	for i := range m.sets {
+		if m.sets[i].ID == id {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return nil, false, nil
+	}
+	set := m.sets[index]
+	if set.DeletedAt != nil {
+		cloned := cloneSet(set)
+		return &cloned, false, nil
+	}
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	m.seq++
+	set.DeletedAt = &at
+	set.Seq = m.seq
+	m.sets[index] = set
+	cloned := cloneSet(set)
+	return &cloned, true, nil
+}
+
+func (m *MemoryStore) setByIDLocked(id SetID) (Set, bool) {
+	for _, set := range m.sets {
+		if set.ID == id {
+			return set, true
+		}
+	}
+	return Set{}, false
+}
+
+func cloneSet(set Set) Set {
+	out := set
+	if set.DeletedAt != nil {
+		deleted := *set.DeletedAt
+		out.DeletedAt = &deleted
+	}
+	return out
+}
+
+func (m *MemoryStore) WorkoutsBetween(_ context.Context, from, until time.Time, limit int) ([]Workout, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := []Workout{}
@@ -224,7 +299,7 @@ func (m *memoryStore) WorkoutsBetween(_ context.Context, from, until time.Time, 
 	return out, nil
 }
 
-func (m *memoryStore) Workout(_ context.Context, id WorkoutID) (*Workout, error) {
+func (m *MemoryStore) Workout(_ context.Context, id WorkoutID) (*Workout, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	workout, ok := m.workouts[id]
@@ -234,7 +309,7 @@ func (m *memoryStore) Workout(_ context.Context, id WorkoutID) (*Workout, error)
 	return &workout, nil
 }
 
-func (m *memoryStore) ListPlans(_ context.Context) ([]Plan, error) {
+func (m *MemoryStore) ListPlans(_ context.Context) ([]Plan, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make([]Plan, 0, len(m.plans))
@@ -247,7 +322,7 @@ func (m *memoryStore) ListPlans(_ context.Context) ([]Plan, error) {
 	return out, nil
 }
 
-func (m *memoryStore) Summary(_ context.Context, since time.Time) (Summary, error) {
+func (m *MemoryStore) Summary(_ context.Context, since time.Time) (Summary, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	workouts := map[WorkoutID]bool{}
@@ -265,7 +340,7 @@ func (m *memoryStore) Summary(_ context.Context, since time.Time) (Summary, erro
 	return summary, nil
 }
 
-func (m *memoryStore) Draft(_ context.Context, id DraftID) (*Draft, error) {
+func (m *MemoryStore) Draft(_ context.Context, id DraftID) (*Draft, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	draft, ok := m.drafts[id]
@@ -276,7 +351,7 @@ func (m *memoryStore) Draft(_ context.Context, id DraftID) (*Draft, error) {
 	return &cloned, nil
 }
 
-func (m *memoryStore) DraftByCard(_ context.Context, cardID CardID) (*Draft, error) {
+func (m *MemoryStore) DraftByCard(_ context.Context, cardID CardID) (*Draft, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, draft := range m.drafts {
@@ -288,7 +363,7 @@ func (m *memoryStore) DraftByCard(_ context.Context, cardID CardID) (*Draft, err
 	return nil, nil
 }
 
-func (m *memoryStore) OpenDrafts(_ context.Context) ([]Draft, error) {
+func (m *MemoryStore) OpenDrafts(_ context.Context) ([]Draft, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := []Draft{}
@@ -301,7 +376,7 @@ func (m *memoryStore) OpenDrafts(_ context.Context) ([]Draft, error) {
 	return out, nil
 }
 
-func (m *memoryStore) CreateDraft(_ context.Context, draft Draft) (Draft, error) {
+func (m *MemoryStore) CreateDraft(_ context.Context, draft Draft) (Draft, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if draft.ID == "" {
@@ -317,7 +392,7 @@ func (m *memoryStore) CreateDraft(_ context.Context, draft Draft) (Draft, error)
 	return cloneDraft(draft), nil
 }
 
-func (m *memoryStore) SaveDraft(_ context.Context, id DraftID, expected int64, body DraftBody, at time.Time) (Draft, error) {
+func (m *MemoryStore) SaveDraft(_ context.Context, id DraftID, expected int64, body DraftBody, at time.Time) (Draft, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	draft, ok := m.drafts[id]
@@ -337,7 +412,7 @@ func (m *memoryStore) SaveDraft(_ context.Context, id DraftID, expected int64, b
 	return cloneDraft(draft), nil
 }
 
-func (m *memoryStore) RemoveDraftSet(_ context.Context, id DraftID, expected int64, index int, at time.Time) (Draft, error) {
+func (m *MemoryStore) RemoveDraftSet(_ context.Context, id DraftID, expected int64, index int, at time.Time) (Draft, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	draft, ok := m.drafts[id]
@@ -361,7 +436,7 @@ func (m *memoryStore) RemoveDraftSet(_ context.Context, id DraftID, expected int
 	return cloneDraft(draft), nil
 }
 
-func (m *memoryStore) SettleDraft(_ context.Context, command SettlementCommand) (SettlementResult, error) {
+func (m *MemoryStore) SettleDraft(_ context.Context, command SettlementCommand) (SettlementResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -482,7 +557,7 @@ func (m *memoryStore) SettleDraft(_ context.Context, command SettlementCommand) 
 	}, nil
 }
 
-func (m *memoryStore) Receipt(_ context.Context, commandID CommandID) (*Receipt, error) {
+func (m *MemoryStore) Receipt(_ context.Context, commandID CommandID) (*Receipt, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	receipt, ok := m.receipts[commandID]
@@ -492,25 +567,25 @@ func (m *memoryStore) Receipt(_ context.Context, commandID CommandID) (*Receipt,
 	return cloneReceipt(&receipt), nil
 }
 
-func (m *memoryStore) setFailSettle(err error) {
+func (m *MemoryStore) setFailSettle(err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.failSettle = err
 }
 
-func (m *memoryStore) setCount() int {
+func (m *MemoryStore) setCount() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.sets)
 }
 
-func (m *memoryStore) draftCount() int {
+func (m *MemoryStore) draftCount() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.drafts)
 }
 
-func (m *memoryStore) setsForDraftLocked(id DraftID) []Set {
+func (m *MemoryStore) setsForDraftLocked(id DraftID) []Set {
 	out := []Set{}
 	for _, set := range m.sets {
 		if set.DraftID == id {

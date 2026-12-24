@@ -17,7 +17,7 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
     "translate-reply-display", "templates", "about-persona",
   ]],
   ["general", { category: "appearance" }, ["recent-chats", "sidebar-usage", "sidebar-usage-alert", "usage", "sidebar-pages"]],
-  ["general", { category: "agents" }, ["agent-preferences", "agent-open", "agent-details"]],
+  ["general", { category: "agents" }, ["agent-preferences", "agent-open", "agent-default-view", "agent-details"]],
   ["general", { category: "devices" }, ["this-browser", "hub-address", "computers", "install-app", "disconnect"]],
   ["general", { category: "hub" }, ["hubs"]],
   ["general", { category: "safety" }, ["outward-confirmation"]],

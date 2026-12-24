@@ -505,6 +505,7 @@ func (s *Service) directionViews(ctx context.Context) (map[string]*proto.Directi
 // leaderView is a leader as GET /api/v1/assistant/leaders lists it: what leader.changed says of it, and its record.
 type leaderView struct {
 	assistantwire.LeaderChangedEvent
+	tenureID string // Internal identity of an actual seat. Legacy direction lists leave it empty.
 	// External marks a direction with no Persona conversation. MachineID and SessionID together name its optional
 	// outside Agent; both are empty for a standalone direction. The direction ID is never that Agent's session ID.
 	External  bool   `json:"external,omitempty"`
@@ -523,7 +524,7 @@ type leaderView struct {
 }
 
 // directionLeaderView is one direction's read model, shared by creation, progress writes and GET leaders.
-func directionLeaderView(id string, d *direction, title string, pnames map[string]string, pok bool) leaderView {
+func directionLeaderView(id string, d *direction, title string, pnames map[string]string, pok bool, seatID, managerID string) leaderView {
 	name := nameOf(d, title, pnames, pok)
 	if d.Outside != nil {
 		title = name
@@ -531,6 +532,9 @@ func directionLeaderView(id string, d *direction, title string, pnames map[strin
 	v := leaderView{LeaderChangedEvent: assistantwire.LeaderChangedEvent{ID: id, Title: title, Name: name,
 		Project: d.Project, Ended: d.EndedAt != nil}, Progress: d.Progress, Notes: d.Notes, NotesAt: d.NotesAt,
 		AutoReviewPolicy: d.AutoReviewPolicy, By: d.By, At: d.At, EndedAt: d.EndedAt}
+	if seatID != "" {
+		v.tenureID = namedClientID("direction-tenure\x00" + managerID + "\x00" + id + "\x00" + seatID)
+	}
 	if d.Outside != nil {
 		v.External, v.MachineID, v.SessionID = true, d.Outside.MachineID, d.Outside.SessionID
 	} else if d.MachineID != "" {
@@ -568,7 +572,7 @@ func (s *Service) directionList(ctx context.Context) ([]leaderView, error) {
 			if d.ConversationOnly {
 				continue
 			}
-			list = append(list, directionLeaderView(id, d, titles[id].title, pnames, pok))
+			list = append(list, directionLeaderView(id, d, titles[id].title, pnames, pok, "", ""))
 		}
 	} else {
 		for id, term := range terms {
@@ -578,7 +582,7 @@ func (s *Service) directionList(ctx context.Context) ([]leaderView, error) {
 			}
 			d.Name, d.Notes, d.MachineID, d.At, d.EndedAt = term.Name, term.Notes, term.MachineID, term.CreatedAt, term.EndedAt
 			d.Outside = (*directionOutside)(term.Binding)
-			list = append(list, directionLeaderView(id, &d, titles[id].title, pnames, pok))
+			list = append(list, directionLeaderView(id, &d, titles[id].title, pnames, pok, term.SeatID, s.managerIdentity()))
 		}
 	}
 	b.mu.Unlock()

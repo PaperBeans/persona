@@ -50,16 +50,19 @@ func (p *testTodoPort) WorkspaceHistory(_ context.Context, q modapi.WorkspaceHis
 
 type testHost struct {
 	modapi.Host
-	mux      *http.ServeMux
-	tasks    testTaskPort
-	todos    testTodoPort
-	words    modapi.OwnerUtterancePort
-	jobs     map[string]func(context.Context) error
-	settings []modapi.Setting
-	tools    []modapi.MCPTool
-	routes   []string
-	records  modapi.RecordsPort
+	mux       *http.ServeMux
+	tasks     testTaskPort
+	todos     testTodoPort
+	words     modapi.OwnerUtterancePort
+	jobs      map[string]func(context.Context) error
+	settings  []modapi.Setting
+	tools     []modapi.MCPTool
+	routes    []string
+	records   modapi.RecordsPort
+	schedules modapi.SchedulePort
 }
+
+func (h *testHost) Schedules() modapi.SchedulePort { return h.schedules }
 
 func (h *testHost) AddSetting(s modapi.Setting) error {
 	h.settings = append(h.settings, s)

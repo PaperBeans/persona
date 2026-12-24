@@ -5,12 +5,47 @@
     "home": "健康"
   },
   "shortcuts": {
-    "water_today": {"title": "今日饮水", "description": "安全地查看今日饮水进度。"},
-    "water_drink": {"title": "记一杯水", "description": "按健康中当前设置的杯量记录饮水。"},
-    "water_amount": {"title": "记录饮水量", "description": "记录 1 到 3000 毫升的明确水量。"},
-    "health_tell": {"title": "告诉健康助手", "description": "发送一句话到健康收件箱，并收到已收件回执。"},
-    "reminder_drink": {"title": "喝一杯"},
-    "reminder_log": {"title": "记录饮水"},
-    "reminder_snooze": {"title": "稍后提醒"}
+    "water_today": {
+      "title": "今日饮水",
+      "description": "安全地查看今日饮水进度。"
+    },
+    "water_drink": {
+      "title": "记一杯水",
+      "description": "按健康中当前设置的杯量记录饮水。"
+    },
+    "water_amount": {
+      "title": "记录饮水量",
+      "description": "记录 1 到 3000 毫升的明确水量。"
+    },
+    "health_tell": {
+      "title": "告诉健康助手",
+      "description": "发送一句话到健康收件箱，并收到已收件回执。"
+    },
+    "reminder_drink": {
+      "title": "喝一杯"
+    },
+    "reminder_log": {
+      "title": "记录饮水"
+    },
+    "reminder_snooze": {
+      "title": "稍后提醒"
+    }
+  },
+  "mcp_tools": {
+    "health_devices_query": {
+      "description": "读取一部明确选定的健康手机的可用性、摘要、记录、变更或训练。"
+    },
+    "health_tell_list": {
+      "description": "列出已收到、已送达和已执行的健康留言。"
+    },
+    "health_tell_receive": {
+      "description": "将主人的健康语句收入收件箱；发送仍走正常对话审批流程。"
+    },
+    "health_workout_receipt": {
+      "description": "查询一条训练回执或列出保留的回执。"
+    },
+    "health_workout_report": {
+      "description": "提交汇总训练报告，并使用确定性的幂等回执处理。"
+    }
   }
 }

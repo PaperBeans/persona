@@ -71,7 +71,7 @@ func (s *Service) viewsComp() *views.Component {
 		},
 		ExitRedacts:                  s.exitRedacts,
 		GuestOf:                      s.guestOf,
-		HealthCardAction:             s.healthCardAction,
+		HealthCardAction:             s.healthTell().CardAction,
 		InfoTagFailure:               infotag.Failure,
 		IsBackground:                 s.isBackground,
 		IsTimelineImportanceEligible: s.isTimelineImportanceEligible,
@@ -1261,6 +1261,9 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 	if out, ok, err := s.extensionEventRequest(ctx, method, params); ok { // extensions' assistant.event (extension_event.go)
 		return out, err
 	}
+	if out, ok, err := s.healthBridge().Request(ctx, method, params); ok {
+		return out, err
+	} // claimed Health host actions (healthtell)
 	if out, ok, err := s.kernel.Answer(ctx, method, params); ok { // the modules' (kernel/seam: the Inbox's, kb.*)
 		return out, err
 	}

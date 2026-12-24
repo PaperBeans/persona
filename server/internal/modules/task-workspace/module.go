@@ -75,6 +75,16 @@ func (m Module) Register(h modapi.Host) error {
 	okr.directionsRequired = true
 	if config != nil {
 		okr.directions = config
+		if lister, ok := config.(okrDirectionLister); ok {
+			okr.directionLister = lister
+		}
+	}
+	if schedules := h.Schedules(); schedules != nil {
+		okr.schedules = schedules
+		okr.owned = schedules
+		if err := schedules.RegisterSlot(okrCollectionSlot, okr); err != nil {
+			return err
+		}
 	}
 	if err := addWorkspaceRoutes(h, config, okr, okrRoutes(okr)); err != nil {
 		return err
@@ -111,6 +121,11 @@ func (m Module) Register(h modapi.Host) error {
 			return err
 		}
 	}
+	if okr.owned != nil {
+		if err := h.AddBackgroundJob(okrCollectionReconcileJob, okr.runCollectionReconcile); err != nil {
+			return err
+		}
+	}
 	if err := registerProgress(h, words, config); err != nil {
 		return err
 	}
@@ -119,6 +134,10 @@ func (m Module) Register(h modapi.Host) error {
 
 // ownerWordsTriageJob is the background job that runs the triage of the owner's words.
 const ownerWordsTriageJob = "owner-words-triage"
+
+// okrCollectionReconcileJob sweeps owned collection tasks into the state the
+// active tenure, cycle and grant imply.
+const okrCollectionReconcileJob = "okr-collection-reconcile"
 
 // roleHeader is the hub-relayed caller role header (matches assistantwire.RoleHeader;
 // task-workspace reaches Persona only through modapi).

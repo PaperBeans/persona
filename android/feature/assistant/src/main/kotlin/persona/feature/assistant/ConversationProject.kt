@@ -200,6 +200,7 @@ internal data class ConversationNotesConflict(
 
 internal data class ConversationNotesUiState(
     val loading: Boolean = true,
+    val loadFailed: Boolean = false,
     val base: String = "",
     val text: String = "",
     val notesAt: String? = null,
@@ -270,6 +271,7 @@ internal fun ConversationProjectDialog(
         val cached = ConversationNotesDraftStore.get(session.sessionId).orEmpty()
         mutableStateOf(ConversationNotesUiState(text = cached))
     }
+    var notesRetryTick by remember(session, management) { mutableStateOf(0) }
     var notesJob by remember(session, management) { mutableStateOf<Job?>(null) }
 
     DisposableEffect(session, management) {
@@ -288,8 +290,6 @@ internal fun ConversationProjectDialog(
         query = ""
         busyTarget = null
         saveError = null
-        val initialDraft = ConversationNotesDraftStore.get(session.sessionId).orEmpty()
-        notesState = ConversationNotesUiState(loading = true, text = initialDraft)
 
         launch {
             val next = try {
@@ -303,35 +303,6 @@ internal fun ConversationProjectDialog(
             }
             if (currentSession == session && currentManagement === management) {
                 loadState = next
-            }
-        }
-
-        launch {
-            val nextNotes = try {
-                val loaded = management.directionNotes(session.sessionId)
-                val baseText = loaded?.notes.orEmpty()
-                val cached = ConversationNotesDraftStore.get(session.sessionId)
-                val restoredText = if (cached != null && cached != baseText) cached else {
-                    ConversationNotesDraftStore.remove(session.sessionId)
-                    baseText
-                }
-                ConversationNotesUiState(
-                    loading = false,
-                    base = baseText,
-                    text = restoredText,
-                    notesAt = loaded?.notesAt,
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: UnsupportedOperationException) {
-                val cached = ConversationNotesDraftStore.get(session.sessionId).orEmpty()
-                ConversationNotesUiState(loading = false, text = cached)
-            } catch (error: Exception) {
-                val cached = ConversationNotesDraftStore.get(session.sessionId).orEmpty()
-                ConversationNotesUiState(loading = false, text = cached, error = conversationProjectErrorText(error, resources))
-            }
-            if (currentSession == session && currentManagement === management) {
-                notesState = nextNotes
             }
         }
 
@@ -357,6 +328,44 @@ internal fun ConversationProjectDialog(
         }
     }
 
+    LaunchedEffect(session, management, notesRetryTick) {
+        val initialDraft = ConversationNotesDraftStore.get(session.sessionId).orEmpty()
+        notesState = ConversationNotesUiState(loading = true, text = initialDraft)
+        val nextNotes = try {
+            val loaded = management.directionNotes(session.sessionId)
+            val baseText = loaded?.notes.orEmpty()
+            val cached = ConversationNotesDraftStore.get(session.sessionId)
+            val restoredText = if (cached != null && cached != baseText) cached else {
+                ConversationNotesDraftStore.remove(session.sessionId)
+                baseText
+            }
+            ConversationNotesUiState(
+                loading = false,
+                loadFailed = false,
+                base = baseText,
+                text = restoredText,
+                notesAt = loaded?.notesAt,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: UnsupportedOperationException) {
+            val cached = ConversationNotesDraftStore.get(session.sessionId).orEmpty()
+            ConversationNotesUiState(loading = false, loadFailed = false, text = cached)
+        } catch (error: Exception) {
+            val cached = ConversationNotesDraftStore.get(session.sessionId).orEmpty()
+            // Transient read failures (500/network) keep any cached local draft visible but block blind saves without notes_at.
+            ConversationNotesUiState(
+                loading = false,
+                loadFailed = true,
+                text = cached,
+                error = conversationProjectErrorText(error, resources),
+            )
+        }
+        if (currentSession == session && currentManagement === management) {
+            notesState = nextNotes
+        }
+    }
+
     fun submit(projectSlug: String, displayName: String) {
         if (busyTarget != null || notesState.saving) return
         val targetSession = session
@@ -377,8 +386,8 @@ internal fun ConversationProjectDialog(
                     resources.getString(R.string.assistant_conversation_project_cleared)
                 }
                 busyTarget = null
-                // Keep the sheet open when standing notes have unsaved edits so saving/removing a project never drops the draft.
-                if (notesState.text != notesState.base) {
+                // Keep the sheet open when standing notes have unsaved edits (or a failed load holding a draft) so saving/removing a project never drops the draft.
+                if (notesState.loadFailed || notesState.text != notesState.base) {
                     onProjectNotice(notice)
                 } else {
                     onSaved(updated, notice)
@@ -395,7 +404,7 @@ internal fun ConversationProjectDialog(
     }
 
     fun submitNotes(expectedAt: String? = notesState.notesAt) {
-        if (busyTarget != null || notesState.saving) return
+        if (busyTarget != null || notesState.saving || notesState.loading || notesState.loadFailed) return
         val submitted = notesState.text
         if (submitted.codePointCount(0, submitted.length) > AssistantGovernanceBounds.DIRECTION_NOTES_MAX) return
         if (notesState.conflict == null && submitted == notesState.base) return
@@ -465,6 +474,11 @@ internal fun ConversationProjectDialog(
             notesState = notesState.copy(text = next, error = null)
         },
         onConfirm = { submitNotes(notesState.conflict?.notesAt ?: notesState.notesAt) },
+        onRetry = {
+            if (!notesState.loading && !notesState.saving && busyTarget == null) {
+                notesRetryTick++
+            }
+        },
         onRestore = {
             notesState.conflict?.let { conflict ->
                 ConversationNotesDraftStore.remove(session.sessionId)
@@ -495,6 +509,7 @@ internal fun ConversationProjectSheetContent(
     notesState: ConversationNotesUiState = ConversationNotesUiState(loading = false),
     onNotesChange: (String) -> Unit = {},
     onConfirm: () -> Unit = {},
+    onRetry: () -> Unit = {},
     onRestore: () -> Unit = {},
 ) {
     val palette = PersonaTheme.palette
@@ -504,7 +519,7 @@ internal fun ConversationProjectSheetContent(
     val searchPlaceholder = stringResource(R.string.assistant_conversation_project_search)
     val notesCount = notesState.text.codePointCount(0, notesState.text.length)
     val notesOver = notesCount > AssistantGovernanceBounds.DIRECTION_NOTES_MAX
-    val notesDirty = notesState.text != notesState.base
+    val notesDirty = !notesState.loadFailed && notesState.text != notesState.base
 
     JSheet(
         onDismiss = { if (!saving) onDismiss() },
@@ -670,7 +685,7 @@ internal fun ConversationProjectSheetContent(
                 stringResource(R.string.assistant_governance_direction_notes_count, notesCount, AssistantGovernanceBounds.DIRECTION_NOTES_MAX)
             } else null,
             isError = notesOver,
-            enabled = !saving && !notesState.loading,
+            enabled = !saving && !notesState.loading && !notesState.loadFailed,
             minLines = 3,
             maxLines = 6,
             autofill = false,
@@ -687,15 +702,25 @@ internal fun ConversationProjectSheetContent(
         Spacer(Modifier.height(Tokens.Space.s))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s, Alignment.End),
         ) {
+            if (notesState.loadFailed) {
+                JButton(
+                    text = stringResource(R.string.assistant_settings_retry),
+                    onClick = onRetry,
+                    modifier = Modifier.testTag("conversation-notes-retry"),
+                    kind = JButtonKind.Secondary,
+                    size = JButtonSize.Small,
+                    enabled = !saving && !notesState.loading,
+                )
+            }
             JButton(
                 text = stringResource(R.string.assistant_conversation_notes_save),
                 onClick = onConfirm,
                 modifier = Modifier.testTag("conversation-notes-save"),
                 kind = JButtonKind.Primary,
                 size = JButtonSize.Small,
-                enabled = !saving && !notesState.loading && (notesDirty || notesState.conflict != null) && !notesOver,
+                enabled = !saving && !notesState.loading && !notesState.loadFailed && (notesDirty || notesState.conflict != null) && !notesOver,
                 loading = notesState.saving,
             )
         }

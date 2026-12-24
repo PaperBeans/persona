@@ -150,9 +150,9 @@ const FileOpenPage = lazyPage(() => import("./views/FileOpenPage").then((m) => m
 const ReportPage = lazyPage(() => import("./views/ReportPage").then((m) => m.ReportPage));
 const Knowledge = lazyPage(() => import("./views/knowledge/Knowledge").then((m) => m.Knowledge), { routes: ["kb"] });
 const TasksBasicPage = lazyPage(() => import("./views/tasks/TasksBasicPage").then((m) => m.TasksBasicPage), { routes: ["tasks"] });
-const ScopedTasksPage = lazyPage(() => import("./views/TodosLinkPages").then((m) => m.ScopedTasksPage), { listed: false });
+const ScopedTasksPage = lazyPage(() => import("./views/TodosLinkPages").then((m) => m.ScopedTasksPage), { listed: false, page: true });
 // an address that is no page (lib/router.ts "not-found"): loaded only by one
-const NotFound = lazyPage(() => import("./views/NotFound").then((m) => m.NotFound));
+const NotFound = lazyPage(() => import("./views/NotFound").then((m) => m.NotFound), { page: true });
 
 // A closed side panel is not part of startup. Keep it mounted after first use so its hooks preserve focus and layout.
 function SidePanelHost() {

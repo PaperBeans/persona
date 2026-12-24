@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 
 	"github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/exttools"
+	"github.com/nwverse/persona/server/internal/assistant/healthtell"
 	"github.com/nwverse/persona/server/internal/assistant/meetingbook"
 	"github.com/nwverse/persona/server/internal/collabwire"
 	"github.com/nwverse/persona/server/internal/devices"
@@ -95,7 +97,18 @@ func (peers *Peers) NewExtensions(opts extmgr.Options, bus LocalBus, assistant A
 			opts.ClaimedModule = healthhost.ClaimedModule(store)
 		}
 	}
+	// The Health builtin-space policy is composed here; extmgr itself stays domain-neutral. The Manager is created
+	// after the closures, so the policy binds to the live Manager through this forwarder.
+	var healthSpace *healthtell.SpacePolicy
+	opts.HostSpaceBound = healthtell.Bound
+	opts.HostSpaceAdmit = func(ctx context.Context, extensionID, toolID string, call exttools.SpaceCall, binding exttools.SpaceBinding) bool {
+		if healthSpace == nil {
+			return false
+		}
+		return healthSpace.Admit(ctx, extensionID, toolID, call, binding)
+	}
 	host := extmgr.New(opts)
+	healthSpace = healthtell.NewSpacePolicy(host)
 	peers.host.Store(&generation{host, host.Run})
 	return host
 }

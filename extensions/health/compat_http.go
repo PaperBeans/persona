@@ -37,6 +37,12 @@ const (
 	compatWorkoutsPath  = compatPrefix + "/assistant/health/workouts"
 	compatWorkoutIDPath = compatWorkoutsPath + "/{id}"
 	compatMediaPath     = compatPrefix + "/extensions/-health-intake/-/image/{token}"
+
+	compatToolsIntakePath   = compatPrefix + "/tools/intake"
+	compatToolsStrengthPath = compatPrefix + "/tools/strength"
+	compatCardsActionPath   = compatPrefix + "/cards/action"
+	compatTellExecutedPath  = compatPrefix + "/tells/executed"
+	compatWorkoutReportPath = compatPrefix + "/workouts/report"
 )
 
 var (
@@ -63,6 +69,11 @@ func (svc *service) compatHTTP() http.Handler {
 	mux.HandleFunc("POST "+compatWorkoutsPath, svc.compatWorkout)
 	mux.HandleFunc("GET "+compatWorkoutIDPath, svc.compatWorkoutReceipt)
 	mux.HandleFunc("GET "+compatMediaPath, svc.compatMedia)
+	mux.HandleFunc("POST "+compatToolsIntakePath, svc.compatToolsIntake)
+	mux.HandleFunc("POST "+compatToolsStrengthPath, svc.compatToolsStrength)
+	mux.HandleFunc("POST "+compatCardsActionPath, svc.compatCardsAction)
+	mux.HandleFunc("POST "+compatTellExecutedPath, svc.compatTellExecuted)
+	mux.HandleFunc("POST "+compatWorkoutReportPath, svc.compatWorkoutReport)
 	svc.registerCompatArchiveRoutes(mux)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -523,10 +534,17 @@ func (svc *service) compatWaterReminder(w http.ResponseWriter, r *http.Request) 
 		compatWriteError(w, http.StatusServiceUnavailable, "internal", compatMessage(lang, "compat.error.unavailable"))
 		return
 	}
-	result, err := in.RespondToReminder(r.Context(), intake.ReminderResponse{
+	result, err := in.CompatLegacyReminder(r.Context(), intake.ReminderResponse{
 		ReminderID: req.Reminder, Action: intake.ReminderAction(req.Action), Amount: amount,
 	})
 	if err != nil {
+		if errors.Is(err, intake.ErrReminderRefresh) {
+			compatWriteJSON(w, http.StatusConflict, map[string]any{
+				"code": "occurrence_refresh", "refresh": true,
+				"message": compatMessage(lang, "compat.error.reminder"),
+			})
+			return
+		}
 		if errors.Is(err, intake.ErrInvalidEntry) {
 			compatWriteError(w, http.StatusBadRequest, "invalid_reminder", compatMessage(lang, "compat.error.reminder"))
 			return

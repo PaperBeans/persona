@@ -187,4 +187,45 @@ describe("ConversationProjectDialog", () => {
     await flush();
     expect(document.querySelector<HTMLTextAreaElement>("[data-conversation-notes-input]")!.value).toBe("Updated on server");
   });
+
+  it("blocks blind notes save when GET /directions/{id} returns 500 with a cached draft and recovers on Retry", async () => {
+    const closed = vi.fn();
+    // Seed an unsaved draft first by opening, editing, and closing.
+    hub.notesGet = { notes: "Authoritative v1", notes_at: "2026-12-25T00:00:00Z" };
+    act(() => root.render(<ConversationProjectDialog open conversationId="conv1" onClose={closed} projects={projects} />));
+    await flush();
+    const initialInput = document.querySelector<HTMLTextAreaElement>("[data-conversation-notes-input]")!;
+    await act(async () => setTextarea(initialInput, "Local cached draft"));
+    act(() => root.render(<ConversationProjectDialog open={false} conversationId="conv1" onClose={closed} projects={projects} />));
+    await flush();
+
+    // Reopen while GET /directions/conv1 returns HTTP 500: cached draft stays visible, but input & Save are disabled.
+    hub.notesGetStatus = 500;
+    act(() => root.render(<ConversationProjectDialog open conversationId="conv1" onClose={closed} projects={projects} />));
+    await flush();
+
+    const failedInput = document.querySelector<HTMLTextAreaElement>("[data-conversation-notes-input]")!;
+    const saveBtn = document.querySelector<HTMLButtonElement>("[data-conversation-notes-save]")!;
+    const retryBtn = document.querySelector<HTMLButtonElement>("[data-conversation-notes-retry]")!;
+    expect(failedInput.value).toBe("Local cached draft");
+    expect(failedInput.disabled).toBe(true);
+    expect(saveBtn.disabled).toBe(true);
+    expect(document.querySelector("[data-conversation-notes-error]")).not.toBeNull();
+    expect(retryBtn).not.toBeNull();
+
+    // Retry once server recovers: restores authoritative notes_at while keeping cached draft, and Save sends real notes_at.
+    hub.notesGetStatus = 200;
+    hub.notesGet = { notes: "Authoritative v1", notes_at: "2026-12-25T03:00:00Z" };
+    await act(async () => { retryBtn.click(); });
+    await flush();
+
+    expect(document.querySelector("[data-conversation-notes-retry]")).toBeNull();
+    expect(failedInput.disabled).toBe(false);
+    expect(failedInput.value).toBe("Local cached draft");
+    expect(saveBtn.disabled).toBe(false);
+
+    await act(async () => { saveBtn.click(); });
+    await flush();
+    expect(hub.notesPuts).toEqual([{ notes: "Local cached draft", notes_at: "2026-12-25T03:00:00Z" }]);
+  });
 });

@@ -137,8 +137,20 @@ func writeComment(w http.ResponseWriter, status int, comment db.ReviewComment, a
 	})
 }
 
-// lockedComment answers a comment sent to a locked review: refused, unless it is a retry of one saved before the lock.
-func lockedComment(w http.ResponseWriter, r *http.Request, store Store, snap *db.ReviewSnapshot, reviewer *db.ReviewReviewerIdentity, inv *db.ReviewSnapshotInvite, clientID string) {
+// answerRetry answers a client_id that already has a stored comment: that comment for the same contents, a refusal for
+// others.
+func answerRetry(w http.ResponseWriter, stored, sent db.ReviewComment, authorName string, inv *db.ReviewSnapshotInvite) {
+	if stored.SectionKey != sent.SectionKey || stored.Body != sent.Body || stored.QuoteText != sent.QuoteText ||
+		!sameOptional(stored.ParentID, sent.ParentID) || !sameOptional(stored.QuoteStart, sent.QuoteStart) || !sameOptional(stored.QuoteEnd, sent.QuoteEnd) {
+		Error(w, http.StatusConflict, "client_id_reused", "client_id was already used for another comment")
+		return
+	}
+	writeComment(w, http.StatusOK, stored, authorName, inv)
+}
+
+// lockedComment answers a comment sent to a locked review: refused, unless its client_id has a comment saved before the
+// lock.
+func lockedComment(w http.ResponseWriter, r *http.Request, store Store, snap *db.ReviewSnapshot, reviewer *db.ReviewReviewerIdentity, inv *db.ReviewSnapshotInvite, clientID string, sent db.ReviewComment) {
 	if clientID != "" {
 		comments, err := store.ReviewComments(r.Context(), snap.ID, reviewer.ID)
 		if err != nil {
@@ -148,7 +160,7 @@ func lockedComment(w http.ResponseWriter, r *http.Request, store Store, snap *db
 		id := retryableCommentID(snap.ID, reviewer.ID, clientID)
 		for _, comment := range comments {
 			if comment.ID == id {
-				writeComment(w, http.StatusOK, comment, reviewer.DisplayName, inv)
+				answerRetry(w, comment, sent, reviewer.DisplayName, inv)
 				return
 			}
 		}
@@ -177,21 +189,33 @@ func (access *Access) comment(w http.ResponseWriter, r *http.Request, store Stor
 		Error(w, http.StatusBadRequest, "invalid_request", "Invalid client_id")
 		return
 	}
+	sectionKey := strings.TrimSpace(req.SectionKey)
+	body := strings.TrimSpace(req.Body)
+	quoteText := strings.TrimSpace(req.QuoteText)
+	var parentID *string
+	if req.ParentID != nil && strings.TrimSpace(*req.ParentID) != "" {
+		p := strings.TrimSpace(*req.ParentID)
+		parentID = &p
+	}
 	if snap.Locked {
-		lockedComment(w, r, store, snap, reviewer, inv, req.ClientID)
+		lockedComment(w, r, store, snap, reviewer, inv, req.ClientID, db.ReviewComment{
+			SectionKey: sectionKey,
+			ParentID:   parentID,
+			Body:       body,
+			QuoteText:  quoteText,
+			QuoteStart: req.QuoteStart,
+			QuoteEnd:   req.QuoteEnd,
+		})
 		return
 	}
-	sectionKey := strings.TrimSpace(req.SectionKey)
 	if !ValidSectionKey(sectionKey) {
 		Error(w, http.StatusBadRequest, "invalid_section", "Invalid section anchor")
 		return
 	}
-	body := strings.TrimSpace(req.Body)
 	if body == "" || utf8.RuneCountInString(body) > MaxCommentLen || !utf8.ValidString(body) {
 		Error(w, http.StatusBadRequest, "invalid_comment", "Comment must be 1..4000 characters")
 		return
 	}
-	quoteText := strings.TrimSpace(req.QuoteText)
 	if !utf8.ValidString(quoteText) || utf8.RuneCountInString(quoteText) > reviewMaxQuoteLen {
 		Error(w, http.StatusBadRequest, "invalid_quote", "Quoted text must be valid UTF-8 up to 1000 characters")
 		return
@@ -241,11 +265,6 @@ func (access *Access) comment(w http.ResponseWriter, r *http.Request, store Stor
 		Error(w, http.StatusTooManyRequests, "rate_limited", "Commenting too fast; please wait a moment")
 		return
 	}
-	var parentID *string
-	if req.ParentID != nil && strings.TrimSpace(*req.ParentID) != "" {
-		p := strings.TrimSpace(*req.ParentID)
-		parentID = &p
-	}
 	cid, err := NewID()
 	if err != nil {
 		Error(w, http.StatusInternalServerError, "internal", "Failed to allocate comment ID")
@@ -260,7 +279,7 @@ func (access *Access) comment(w http.ResponseWriter, r *http.Request, store Stor
 		inviteLabel = inv.ReviewerLabel
 	}
 	sectionLabel := reviewsections.Label(snap.Markdown, sectionKey, "", quoteText)
-	created, err := store.CreateReviewComment(r.Context(), db.ReviewComment{
+	sent := db.ReviewComment{
 		ID:           cid,
 		SnapshotID:   snap.ID,
 		ReviewerID:   reviewer.ID,
@@ -279,18 +298,14 @@ func (access *Access) comment(w http.ResponseWriter, r *http.Request, store Stor
 		InviteLabel:  inviteLabel,
 		Body:         body,
 		IPHash:       ipHash,
-	})
+	}
+	created, err := store.CreateReviewComment(r.Context(), sent)
 	if errors.Is(err, db.ErrReviewCommentParent) {
 		Error(w, http.StatusBadRequest, "invalid_parent", "Parent comment not found")
 		return
 	}
 	if errors.Is(err, db.ErrReviewCommentExists) {
-		if created.SectionKey != sectionKey || created.Body != body || created.QuoteText != quoteText ||
-			!sameOptional(created.ParentID, parentID) || !sameOptional(created.QuoteStart, quoteStart) || !sameOptional(created.QuoteEnd, quoteEnd) {
-			Error(w, http.StatusConflict, "client_id_reused", "client_id was already used for another comment")
-			return
-		}
-		writeComment(w, http.StatusOK, created, authorName, inv)
+		answerRetry(w, created, sent, authorName, inv)
 		return
 	}
 	if err != nil {

@@ -107,6 +107,9 @@ func (c *Component) ChangeNextSkip(ctx context.Context, id string, at time.Time,
 	if i < 0 {
 		return false, errSkipNextGone
 	}
+	if sc.Tasks[i].owned() {
+		return false, errSkipNextGone
+	}
 	now := time.Now()
 	t := sc.Tasks[i]
 	pending := t.skipMatches(loc)

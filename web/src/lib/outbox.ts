@@ -11,13 +11,14 @@ import { recoverUnsentDraft, splitQuotes } from "./drafts";
 import { conversationKey } from "./assistant-chat";
 import { showLauncherNote } from "./assistant-start";
 import { removeStoredValue, storedValue, storeValue } from "./compatibility";
-import { activityOf, isUUID, uuid } from "./format";
+import { activityOf, isUUID, sessionCan, uuid } from "./format";
+import { canResumeOnSend, resumeMessageBody } from "./stopped-resume";
 import { getState, onHubEvent, setOutbox, subscribe } from "./store";
 import { chosenManager, noteConversation, otherManager } from "./manager-choice";
 import { apiOp, isTransient, OP_OFFLINE_MS, OP_RETRY_MS } from "./ops";
 import { echoed, isEcho, type Seen, type Sent } from "./echo";
 import { parseUserText, type ChatLine, type UserMessage } from "./turns";
-import type { Item } from "./types";
+import type { Item, Session } from "./types";
 import { beginMessageSend, messageDelivered, messageDeliveredWhileWorking, settleMessageEcho } from "./message-send";
 import { assertDelivered, isKept, showKept, type KeptReply } from "./undelivered";
 import { clearPayloadImages, deletePayloadImages, flushPayloadImages, readPayloadImages, savePayloadImages } from "./payload-images";
@@ -765,21 +766,34 @@ async function deliver(mid: string, sid: string, e: OutboxEntry, clearDraft?: st
   const key = outboxKey(mid, sid);
   try {
     // stays sending through a gap (a hub restart); the client_msg_id is the op id
-    const r = await inSendOrder(key, () => apiOp<({ launcher_note?: string; waits_on_computer?: boolean } & DeliveryReply & KeptReply) | undefined>(`${sessionPath(mid, sid)}/messages`, {
-      ...flight.request,
-      method: "POST",
-      opId: e.id,
-      json: {
-        text: e.text,
-        images: e.images.length ? e.images : undefined,
-        client_msg_id: e.id,
-        launcher: e.launcher || undefined,
-        model: e.model || undefined,
-        clear_draft: clearDraft,
-        edit_group_id: e.editGroupId || undefined,
-        reuse_images_from_item_id: e.reuseImagesFromItemId || undefined,
-      },
-    }));
+    const r = await inSendOrder(key, () => {
+      const st = getState();
+      const row = st.sessions?.[mid]?.find((s) => s.session_id === sid);
+      const machine = st.machines?.find((m) => m.id === mid);
+      if (row && !sessionCan(row, "send") && canResumeOnSend(row, { assistant: Boolean(row.assistant), machine })) {
+        return apiOp<({ session?: Session; launcher_note?: string; waits_on_computer?: boolean } & DeliveryReply & KeptReply) | undefined>("/sessions", {
+          ...flight.request,
+          method: "POST",
+          opId: e.id,
+          json: resumeMessageBody(mid, sid, row, { text: e.text, images: e.images, id: e.id, model: e.model }),
+        });
+      }
+      return apiOp<({ session?: Session; launcher_note?: string; waits_on_computer?: boolean } & DeliveryReply & KeptReply) | undefined>(`${sessionPath(mid, sid)}/messages`, {
+        ...flight.request,
+        method: "POST",
+        opId: e.id,
+        json: {
+          text: e.text,
+          images: e.images.length ? e.images : undefined,
+          client_msg_id: e.id,
+          launcher: e.launcher || undefined,
+          model: e.model || undefined,
+          clear_draft: clearDraft,
+          edit_group_id: e.editGroupId || undefined,
+          reuse_images_from_item_id: e.reuseImagesFromItemId || undefined,
+        },
+      });
+    });
     assertDelivered(r); // a bare operation receipt is no delivery (#10194)
     if (!flight.current()) {
       if (list(key).includes(e)) keepFailed(mid, sid, e, new ApiError(502, "", { delivered: "unknown" }));

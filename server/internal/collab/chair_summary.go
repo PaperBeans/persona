@@ -175,7 +175,7 @@ func (x *Executor) summarize(groupID collabwire.GroupID, runID collabwire.GroupR
 	if err != nil {
 		return err
 	}
-	msgs, err := e.listRunMessagesLocked(turnCtx, groupID, runID)
+	msgs, err := e.roundtableMessages(turnCtx, run)
 	if err != nil {
 		return err
 	}
@@ -197,6 +197,20 @@ func (x *Executor) summarize(groupID collabwire.GroupID, runID collabwire.GroupR
 		tokens = EstimateTokens(prompt) + EstimateTokens(text)
 	}
 	return e.commitChair(turnCtx, permit, text, tokens)
+}
+
+// roundtableMessages is what the chair sums up: run's own messages, and what the owner wrote in the group while it ran.
+// A message posted during a roundtable starts no turn, so it carries no run; the speakers already read it as a recent
+// group message. Messages of other runs, and from before this one started, stay out.
+func (e *Engine) roundtableMessages(ctx context.Context, run collabwire.GroupRun) ([]collabwire.GroupMessage, error) {
+	all, err := e.listAllMessages(ctx, run.GroupID)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(all, func(m collabwire.GroupMessage) bool {
+		during := m.RunID == "" && m.SenderKind == collabwire.ParticipantKindHuman && !m.CreatedAt.Before(run.StartedAt)
+		return m.RunID != run.ID && !during
+	}), nil
 }
 
 // The summary is dispatched by Summarize, so notify observers without issuing a
@@ -250,9 +264,8 @@ func (e *Engine) commitChair(ctx context.Context, permit collabwire.TurnPermit, 
 	})
 }
 
-// renderChairSummaryPrompt is the chair's summary prompt over the group's messages since the roundtable started: its
-// statements, the owner's words, the hand-offs the owner asked for after a takeover and earlier summaries; never relay
-// drafts, system lines or replies that came back after a takeover.
+// renderChairSummaryPrompt is the chair's summary prompt over roundtableMessages: the statements, the owner's words and
+// earlier summaries; never relay drafts, system lines or replies that came back after a takeover.
 func renderChairSummaryPrompt(g collabwire.Group, run collabwire.GroupRun, chair collabwire.GroupMember, members []collabwire.GroupMember,
 	permit collabwire.TurnPermit, msgs []collabwire.GroupMessage, language string) string {
 	names := map[collabwire.ParticipantID]string{}

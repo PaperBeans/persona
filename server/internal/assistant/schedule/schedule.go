@@ -90,6 +90,10 @@ type Task struct {
 	PageHeader     string `json:"-"`
 	DirectionTodos string `json:"-"`
 	AgedDecisions  string `json:"-"`
+	// Owner marks a task created through a built-in module schedule slot. It is
+	// persisted for the reverse binding but never projected to clients, and
+	// generic task APIs cannot change the task or its owner.
+	Owner *taskOwner `json:"owner,omitempty"`
 
 	WorkoutID        string                     `json:"workout_id,omitempty"`
 	ID               string                     `json:"id"`
@@ -1771,6 +1775,11 @@ func (c *Component) DeleteTaskFrom(ctx context.Context, id, sessionID string) (b
 	i := sc.IndexLocked(id)
 	deletedPageID := ""
 	if i >= 0 {
+		if sc.Tasks[i].owned() {
+			// Module-owned tasks are retired only through the ownership port; generic delete is absent.
+			sc.Mu.Unlock()
+			return false, nil
+		}
 		deletedPageID = sc.Tasks[i].PageID
 		if err := c.host.KeepWorkoutReceipt(ctx, sc.Tasks[i]); err != nil {
 			sc.Mu.Unlock()
@@ -4458,6 +4467,10 @@ func (c *Component) ForgetConversation(ctx context.Context, id string) (Task, bo
 		return Task{}, false, err
 	}
 	i := sc.IndexLocked(id)
+	if i >= 0 && sc.Tasks[i].owned() {
+		sc.Mu.Unlock()
+		return Task{}, false, nil
+	}
 	if i >= 0 {
 		tasks := slices.Clone(sc.Tasks)
 		t := &tasks[i]
@@ -4545,6 +4558,9 @@ func (c *Component) TaskViews(ctx context.Context) []assistantwire.TaskView {
 	defer sc.Mu.Unlock()
 	out := make([]assistantwire.TaskView, 0, len(sc.Tasks))
 	for _, t := range sc.Tasks {
+		if t.owned() {
+			continue // module-owned tasks are never projected through generic views
+		}
 		at := t.At
 		if t.Repeat == RepeatInterval || t.Repeat == RepeatCron {
 			at = t.Next(now, loc)
@@ -4576,7 +4592,7 @@ func (c *Component) TasksView(ctx context.Context, keep func(Task) bool) []Task 
 	ctx, projected := telemetry.ListPhase(ctx, telemetry.ListTasks, telemetry.PhaseProject)
 	out := []Task{}
 	for _, t := range tasks {
-		if !t.agentMode() || t.Done() || (keep != nil && !keep(t)) {
+		if t.owned() || !t.agentMode() || t.Done() || (keep != nil && !keep(t)) {
 			continue
 		}
 		t.Tags = append([]string{}, t.Tags...)
@@ -4642,6 +4658,8 @@ func keepLegacyCronRule(saved Task, draft *Task, hasCron bool) {
 
 // decodeTaskEdit fills sparse requests from the editable fields of the saved task.
 func decodeTaskEdit(raw map[string]json.RawMessage, old Task) (Task, error) {
+	// Ownership is server-assigned and never accepted from a client payload.
+	delete(raw, "owner")
 	fields := map[string]any{
 		"mode": old.Mode, "title": old.Title, "tags": old.Tags, "prompt": old.Prompt, "repeat": old.Repeat, "enabled": old.Enabled,
 		"at": old.At, "time": old.Time, "weekdays": old.Weekdays, "every_minutes": old.EveryMinutes,
@@ -4785,6 +4803,7 @@ func (c *Component) ScheduleRoutes() {
 		}
 		delete(raw, "run_if")
 		delete(raw, "until") // not a time.Time: "30m" and a local clock time would not unmarshal
+		delete(raw, "owner") // ownership is assigned only through the module schedule port
 		ignoreTaskStateNote(raw)
 		if err := readStructuredTaskPrompt(raw); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
@@ -4901,6 +4920,11 @@ func (c *Component) ScheduleRoutes() {
 			return
 		}
 		old := sc.Tasks[i]
+		if old.owned() {
+			sc.Mu.Unlock()
+			apierr.Write(w, http.StatusNotFound, i18n.Err("assistant-schedule.gone"))
+			return
+		}
 		sc.Mu.Unlock()
 		if !old.agentMode() {
 			apierr.Write(w, http.StatusBadRequest, errUnsupportedTaskMode)
@@ -5084,9 +5108,13 @@ func (c *Component) ScheduleRoutes() {
 		var out []Task
 		old := map[string]Task{}
 		for _, t := range sc.Tasks {
-			if t.Repeat == RepeatDaily {
+			switch {
+			case t.owned():
+				// The legacy routine list can never edit or drop a module-owned task.
+				out = append(out, t)
+			case t.Repeat == RepeatDaily:
 				old[t.ID] = t
-			} else {
+			default:
 				out = append(out, t)
 			}
 		}
@@ -5199,6 +5227,10 @@ func (c *Component) RunTaskNow(ctx context.Context, id string, now time.Time) (p
 	var pending []DelayedWait
 	if i >= 0 {
 		t = sc.Tasks[i]
+		if t.owned() {
+			sc.Mu.Unlock()
+			return proto.Session{}, errTaskNotFound
+		}
 		if !t.supportedMode() {
 			sc.Mu.Unlock()
 			return proto.Session{}, errUnsupportedTaskMode

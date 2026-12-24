@@ -127,12 +127,13 @@ nonisolated enum FilePaths {
 struct FileChips: View {
     @Environment(AppModel.self) private var model
     @Environment(\.fileScope) private var scope
+    @Environment(\.chatPin) private var pin
     var paths: [String]
     var open: (String) -> Void
 
     private var shown: [String] {
         guard let scope else { return [] }
-        return Array(paths.filter { model.filePresence.linkable($0, in: scope) }.prefix(6))
+        return Array(paths.filter { model.filePresence.shows($0, in: scope, on: pin) }.prefix(6))
     }
 
     var body: some View {
@@ -161,12 +162,13 @@ struct FileChips: View {
 struct LookUpFiles: ViewModifier {
     @Environment(AppModel.self) private var model
     @Environment(\.fileScope) private var scope
+    @Environment(\.chatPin) private var pin
     var paths: [String]
 
     func body(content: Content) -> some View {
         content.task(id: paths) {
             guard !paths.isEmpty, let scope else { return }
-            model.filePresence.ask(paths, in: scope, api: model.api(scope.machine.group))
+            model.filePresence.ask(paths, in: scope, api: model.api(scope.machine.group), on: pin)
         }
     }
 }

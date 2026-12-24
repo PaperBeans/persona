@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/hub/machinecards"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -163,13 +164,8 @@ func (h *Hub) recordEntries() []recMachine {
 	return out
 }
 
-// machineRoutes list the machines the request may see.
+// machineRoutes lists the machines the request may see; registration, the extension-token
+// filter and the typed response live in hub/httpauth behind MachineOpsDeps.
 func (h *Hub) machineRoutes(api *http.ServeMux) {
-	api.HandleFunc("GET /api/v1/machines", func(w http.ResponseWriter, r *http.Request) {
-		list := h.machineList()
-		if em := extensionManager(r); em != "" { // an extension's token: its manager's machines only
-			list = slices.DeleteFunc(list, func(m proto.Machine) bool { return h.machineOwner(m.ID) != em })
-		}
-		writeJSON(w, map[string]any{"machines": localizedMachines(h.requestLang(r), list)})
-	})
+	httpauth.RegisterMachineListRoute(api, h.machineOpsDeps())
 }

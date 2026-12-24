@@ -204,6 +204,10 @@ func isFiniteNumber(value float64) bool {
 // ingestArtifact atomically persists all observations from one report, its durable idempotency receipt and the
 // recomputed rollups. A retry after a restart therefore cannot settle the same artifact twice.
 func (s *okrStore) ingestArtifact(ctx context.Context, in okrwire.ArtifactIngestRequest) (okrwire.ArtifactIngestResult, error) {
+	return s.ingestArtifactWithAdmission(ctx, in, nil)
+}
+
+func (s *okrStore) ingestArtifactWithAdmission(ctx context.Context, in okrwire.ArtifactIngestRequest, ticket *collectionAdmission) (okrwire.ArtifactIngestResult, error) {
 	if err := s.ready(); err != nil {
 		return okrwire.ArtifactIngestResult{}, err
 	}
@@ -236,6 +240,12 @@ func (s *okrStore) ingestArtifact(ctx context.Context, in okrwire.ArtifactIngest
 	}
 	receiptKey := okrReceiptKey(direction, tenure, "artifact:"+idempotencyKey)
 
+	// A bound batch keeps one request id across its CAS retries so an
+	// unknown-commit replay is deduplicated by the record engine.
+	var requestID modapi.RecordRequestID
+	if ticket != nil {
+		requestID = modapi.NewRecordRequestID()
+	}
 	for attempt := 0; attempt < 3; attempt++ {
 		receiptRecord, err := s.get(ctx, okrStateCollection, receiptKey)
 		if err != nil {
@@ -260,14 +270,14 @@ func (s *okrStore) ingestArtifact(ctx context.Context, in okrwire.ArtifactIngest
 			return result, nil
 		}
 
-		permissions, _, err := s.controls(ctx, direction, tenure)
+		permissions, controlsRev, err := s.controls(ctx, direction, tenure)
 		if err != nil {
 			return okrwire.ArtifactIngestResult{}, err
 		}
 		if !permissions.CollectionAuthorized {
 			return okrwire.ArtifactIngestResult{}, fmt.Errorf("%w: collection authorization is required before importing artifacts", errOKRForbidden)
 		}
-		snapshot, _, err := s.cycle(ctx, direction, tenure, cycleID)
+		snapshot, cycleRecord, err := s.cycle(ctx, direction, tenure, cycleID)
 		if err != nil {
 			return okrwire.ArtifactIngestResult{}, err
 		}
@@ -278,6 +288,11 @@ func (s *okrStore) ingestArtifact(ctx context.Context, in okrwire.ArtifactIngest
 			return okrwire.ArtifactIngestResult{}, okrConflictf("cycle %q is closed for new observations", cycleID)
 		}
 		readings, err := okrPrepareArtifactReadings(snapshot, in)
+		if err != nil {
+			return okrwire.ArtifactIngestResult{}, err
+		}
+		// Take the write preconditions before the reads that determine each rollup.
+		revisions, err := s.rollupRevisions(ctx, direction, tenure, cycleID)
 		if err != nil {
 			return okrwire.ArtifactIngestResult{}, err
 		}
@@ -334,7 +349,8 @@ func (s *okrStore) ingestArtifact(ctx context.Context, in okrwire.ArtifactIngest
 		if err != nil {
 			return okrwire.ArtifactIngestResult{}, err
 		}
-		ops := make([]modapi.RecordOperation, 0, len(readings)+len(states)+1)
+		ops := make([]modapi.RecordOperation, 0, len(readings)+len(states)+5)
+		ops = append(ops, okrStateCheck(okrControlsKey(direction, tenure), controlsRev), okrStateCheck(okrCycleKey(direction, tenure, cycleID), revisionOf(cycleRecord)))
 		receiptOp := modapi.RecordOperation{
 			Op:         modapi.RecordOpPut,
 			Collection: modapi.RecordCollection(okrStateCollection),
@@ -353,10 +369,6 @@ func (s *okrStore) ingestArtifact(ctx context.Context, in okrwire.ArtifactIngest
 			}
 			ops = append(ops, op)
 		}
-		revisions, err := s.rollupRevisions(ctx, direction, tenure, cycleID)
-		if err != nil {
-			return okrwire.ArtifactIngestResult{}, err
-		}
 		for seriesID, state := range states {
 			op, err := okrPut(okrRollupCollection, okrRollupKey(direction, tenure, cycleID, string(seriesID)), revisions[seriesID], okrRollupSortKey(direction, tenure, cycleID, string(seriesID)), state)
 			if err != nil {
@@ -364,7 +376,27 @@ func (s *okrStore) ingestArtifact(ctx context.Context, in okrwire.ArtifactIngest
 			}
 			ops = append(ops, op)
 		}
-		if err := s.commit(ctx, ops); err != nil {
+		if ticket != nil {
+			current, err := s.admitCollection(ctx, direction, tenure)
+			if err != nil {
+				return okrwire.ArtifactIngestResult{}, err
+			}
+			if current != *ticket || current.cycle != cycleID || controlsRev != ticket.controlsRev || revisionOf(cycleRecord) != ticket.cycleRev {
+				return okrwire.ArtifactIngestResult{}, errOKRForbidden
+			}
+			ops = append(ops, okrStateCheck(okrActiveKey(direction, tenure), ticket.pointerRev), okrStateCheck(collectionKey(direction, tenure), ticket.bindingRev))
+		}
+		req := modapi.RecordCommitRequest{RequestID: requestID, Ops: ops}
+		if ticket != nil {
+			req.Ownership = &modapi.RecordOwnershipFence{
+				OwnerKey:   collectionKey(ticket.binding.Direction, ticket.binding.Tenure),
+				TaskID:     modapi.OwnedScheduleID(ticket.binding.Task),
+				Generation: ticket.binding.Generation,
+				Activation: ticket.activation,
+				TenureID:   modapi.WorkspaceTenureID(ticket.binding.Tenure),
+			}
+		}
+		if err := s.commitRequest(ctx, req); err != nil {
 			if errors.Is(err, errOKRConflict) {
 				continue
 			}

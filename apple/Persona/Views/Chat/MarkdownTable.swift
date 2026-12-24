@@ -300,7 +300,8 @@ nonisolated enum MarkdownTableText {
         var wordStart = text.startIndex
         for index in text.indices {
             let character = text[index]
-            if character.isASCII && !character.isWhitespace { continue }
+            // A figure space breaks no line: a file's icon stays with its name (`PathMarkdown.mark`).
+            if character.isASCII && !character.isWhitespace || character == "\u{2007}" { continue }
             if wordStart < index { widest = max(widest, width(wordStart..<index)) }
             let next = text.index(after: index)
             if !character.isWhitespace { widest = max(widest, width(index..<next)) }
@@ -484,6 +485,8 @@ struct FittedTableCell: View {
             }
             .relativeLineSpacing(.em(0.15))
             .multilineTextAlignment(alignment)
+            // The cell's own words, not the translation under them.
+            .pressableLinks(config.content).formulaBaselines(config.content)
         let horizontal: HorizontalAlignment = switch alignment {
         case .leading: .leading
         case .center: .center

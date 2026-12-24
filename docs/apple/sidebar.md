@@ -150,12 +150,16 @@ before the tree is read) the rows are plain. No leaders means no Directions head
   `docs/design/DESIGN_SYSTEM.md` 3.4 "A direction's page"); on the phone it first puts the shell's Assistant page in
   front, as the drawer's other picks do, so the page opens even when Assistant was never shown in this run. "No open to-dos" shows only while there are
   neither to-dos nor filed rows. The row's "N need you" is unchanged: filings change neither `counts` nor `running`
-  (whether they should is #5974). Filing takes nothing out of Recent, All Chats or the Agents list, so a filed session
-  that needs you keeps its state wherever it was shown. Why a row of its own and not a section: the open row already is
-  the direction's short list, and its to-dos and its filed sessions are one owner's matter; the page has the rest.
+  (whether they should is #5974). A chat its direction's row lists leaves Recent, which would repeat it, as on the web
+  (#38799, `AssistantSidebarGroups.filed`): only while that direction is drawn and the hub lists `direction_sessions`.
+  It keeps its row in Recent while it is the open chat, while it moves to or from a direction, and while something of
+  its own waits on you; one that waits on you itself is in Waiting for You. All Chats and Forward To keep every one.
+  Why a row of its own and not a section: the open row already is the direction's short list, and its to-dos and its
+  filed sessions are one owner's matter; the page has the rest.
   The tree's `sessions` are taken out of the tree when it is read (`DirectionFilings.takeFiled`) into one observable box
   per direction, so a filed session's turn redraws only that direction's `DirectionFiledRows`, never the tree's readers
-  (the sidebar, the To-dos and Agents groupings), which compare the tree as before #11516 (P5).
+  (the sidebar, the To-dos and Agents groupings), which compare the tree as before #11516 (P5). Recent reads only which
+  of Persona's chats are filed (`DirectionFilings.filedChats`), so the sidebar is drawn again when one comes or goes.
 - **Move To…** (移到… / 移動…, #11516): the long-press menu of a conversation row, here and in All Chats, after Pin,
   and the Agent menus (row and the chat's ⋯, after the to-do's own entries) file the session under one of the current
   directions, by name in the tree's order, or **On Its Own**. Not offered on the main conversation, the background

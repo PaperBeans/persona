@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -12,7 +13,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/directionwake"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -308,20 +311,43 @@ func TestDecisionRefreshWaitsForTheAgentsTurn(t *testing.T) {
 	back("a day after its turn", true)
 }
 
-// A connected computer that has not said yet what runs on it, as after a restart, may have the Agent at work; one that is
-// off has not.
+// A decision does not come back while an Agent of its task may be at work: also when its computer is on but has not said
+// what runs there, as after a restart, or leaves the session out of its list and does not say that it is gone. A
+// computer that is off runs nothing, and does not make the others unknown.
 func TestDecisionRefreshWaitsForTheSessionList(t *testing.T) {
-	s, _, d := boxInventory()
-	now, task := time.Now(), Todo{ID: "todo_1", Agents: []TodoAgent{{MachineID: "box", SessionID: "s1"}}}
+	row := proto.Session{MachineID: "box", SessionID: "s1", Status: proto.StatusIdle, UpdatedAt: time.Now()}
+	idle, working := []proto.Session{row}, []proto.Session{row}
+	working[0].Status = proto.StatusWorking // the hub works out the state from it
+	exists := func(answer string, err error) func(string, json.RawMessage) (any, error) {
+		return func(string, json.RawMessage) (any, error) { return json.RawMessage(answer), err }
+	}
 	for _, c := range []struct {
-		name                 string
-		unlisted, away, want bool
-	}{{"listed", false, false, true}, {"not listed yet", true, false, false}, {"off", true, true, true}} {
+		name  string
+		box   func(n *fleetNode)
+		asked int
+		want  bool
+	}{
+		{"idle", func(n *fleetNode) { n.sessions = idle }, 0, true},
+		{"working", func(n *fleetNode) { n.sessions = working }, 0, false},
+		{"not listed yet", func(n *fleetNode) { n.sessions, n.unlisted = idle, true }, 0, false},
+		{"left out, and still there", func(n *fleetNode) { n.call = exists(`{"exists":true}`, nil) }, 1, false},
+		{"left out, and no answer", func(n *fleetNode) { n.call = exists(`{}`, errors.New("no answer")) }, 1, false},
+		{"left out, and gone", func(n *fleetNode) { n.call = exists(`{"exists":false}`, nil) }, 1, true},
+		{"off", func(n *fleetNode) { n.sessions, n.unlisted, n.away = working, true, true }, 0, true},
+	} {
+		s, _, d := boxInventory()
+		over := overDevs(d)
+		over.nodeAnnounced = func(_, capability string) bool { return capability == nodeproto.SessionExists }
+		s.devs = over
+		d.add("laptop", "Laptop")
 		d.mu.Lock()
-		d.machines["box"].unlisted, d.machines["box"].away = c.unlisted, c.away
+		d.machines["laptop"].away = true
+		c.box(d.machines["box"])
 		d.mu.Unlock()
-		if got := s.raiseAgain(t.Context(), task, now.Add(-directionwake.RaiseAgainAfter), now); got != c.want {
-			t.Errorf("%s: comes back %v, want %v", c.name, got, c.want)
+		now, task := time.Now(), Todo{ID: "todo_1", Agents: []TodoAgent{{MachineID: "laptop", SessionID: "s0"}, {MachineID: "box", SessionID: "s1"}}}
+		got := s.raiseAgain(t.Context(), task, now.Add(-directionwake.RaiseAgainAfter), now)
+		if asked := len(d.callsTo("box", devicewire.MethodSessionsExists)); got != c.want || asked != c.asked {
+			t.Errorf("%s: comes back %v, want %v; its computer was asked %d times, want %d", c.name, got, c.want, asked, c.asked)
 		}
 	}
 }

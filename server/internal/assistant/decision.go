@@ -1070,13 +1070,11 @@ func (s *Service) raiseAgain(ctx context.Context, t Todo, returnedAt, now time.T
 		return false
 	}
 	e, _ := s.turnOf(ctx, t.ID)
-	working := slices.ContainsFunc(s.taskAgents(ctx, t), func(c proto.Session) bool { return c.State == proto.StateWorking || c.Starting })
-	if s.devs != nil && !working { // a connected computer that has not listed its sessions yet, as after a restart, may be working
-		working = slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
-			d, _ := s.devs.Summary(a.MachineID)
-			return a.active() && d.Online && !s.machineFresh(a.MachineID)
-		})
+	if s.devs != nil { // a computer that is off runs nothing
+		t.Agents = slices.DeleteFunc(slices.Clone(t.Agents), func(a TodoAgent) bool { d, _ := s.devs.Summary(a.MachineID); return !d.Online })
 	}
+	agents, known := s.taskAgentsReached(ctx, t) // not known, as right after a restart: one of them may be working
+	working := !known || slices.ContainsFunc(agents, func(c proto.Session) bool { return c.State == proto.StateWorking || c.Starting })
 	return directionwake.RaiseAgain(returnedAt, cmp.Or(e.RecoveredEndAt, e.At), working, now)
 }
 

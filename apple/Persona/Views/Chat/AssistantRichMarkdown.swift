@@ -43,6 +43,7 @@ struct AssistantRichMarkdown: View {
                     }
                 }
             }
+            .environment(\.answerFiles, memo.paths.nameable)
         }
     }
     private var pieces: [Part] {

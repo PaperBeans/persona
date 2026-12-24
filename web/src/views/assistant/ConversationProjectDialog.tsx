@@ -40,6 +40,8 @@ export function ConversationProjectDialog({ open, conversationId, onClose, proje
   const [query, setQuery] = useState("");
 
   const [notesLoading, setNotesLoading] = useState(false);
+  const [notesLoadFailed, setNotesLoadFailed] = useState(false);
+  const [notesRetryTick, setNotesRetryTick] = useState(0);
   const [notesBase, setNotesBase] = useState("");
   const [notesText, setNotesText] = useState("");
   const [notesAt, setNotesAt] = useState<string | null>(null);
@@ -53,8 +55,16 @@ export function ConversationProjectDialog({ open, conversationId, onClose, proje
     setView(undefined);
     setError("");
     setQuery("");
+    const abort = new AbortController();
+    loadConversationProject(conversationId, abort.signal).then(setView, (e) => !abort.signal.aborted && setError(errorText(e)));
+    return () => abort.abort();
+  }, [open, conversationId]);
+
+  useEffect(() => {
+    if (!open) return;
     const cachedDraft = unsavedNotesDrafts.get(conversationId);
     setNotesLoading(true);
+    setNotesLoadFailed(false);
     setNotesBase("");
     setNotesText(cachedDraft ?? "");
     notesTextRef.current = cachedDraft ?? "";
@@ -62,7 +72,6 @@ export function ConversationProjectDialog({ open, conversationId, onClose, proje
     setNotesError("");
     setNotesConflict(null);
     const abort = new AbortController();
-    loadConversationProject(conversationId, abort.signal).then(setView, (e) => !abort.signal.aborted && setError(errorText(e)));
     api<{ notes?: string; notes_at?: string | null }>(`/assistant/directions/${enc(conversationId)}`, { signal: abort.signal })
       .then(
         (res) => {
@@ -80,11 +89,12 @@ export function ConversationProjectDialog({ open, conversationId, onClose, proje
             notesTextRef.current = loaded;
           }
           setNotesAt(loadedAt);
+          setNotesLoadFailed(false);
           setNotesLoading(false);
         },
         (e) => {
           if (abort.signal.aborted) return;
-          // Legacy hubs without unified conversation notes answer 404 for ordinary conversations: degrade to empty notes.
+          // Legacy hubs without unified conversation notes answer 404/405 for ordinary conversations: degrade to empty notes.
           if (e instanceof ApiError && (e.status === 404 || e.status === 405)) {
             setNotesBase("");
             const draft = unsavedNotesDrafts.get(conversationId);
@@ -97,14 +107,17 @@ export function ConversationProjectDialog({ open, conversationId, onClose, proje
               notesTextRef.current = "";
             }
             setNotesAt(null);
+            setNotesLoadFailed(false);
           } else {
+            // Transient read failures (500/network) keep any cached local draft visible but block saving without a valid notes_at.
+            setNotesLoadFailed(true);
             setNotesError(errorText(e));
           }
           setNotesLoading(false);
         },
       );
     return () => abort.abort();
-  }, [open, conversationId]);
+  }, [open, conversationId, notesRetryTick]);
 
   const suggested = useMemo(() => new Set((view?.suggestions ?? []).map((s) => s.project)), [view]);
   const choices = useMemo(() => {
@@ -114,7 +127,7 @@ export function ConversationProjectDialog({ open, conversationId, onClose, proje
   }, [view, list, query]);
 
   const anyBusy = Boolean(busy) || notesBusy;
-  const notesChanged = notesText !== notesBase;
+  const notesChanged = !notesLoadFailed && notesText !== notesBase;
   const notesOver = [...notesText].length > NOTES_MAX;
 
   const save = async (project: string) => {
@@ -126,7 +139,7 @@ export function ConversationProjectDialog({ open, conversationId, onClose, proje
       setView(next);
       toast(project ? t("assistant-conversation-project.saved", { name: next.name || project }) : t("assistant-conversation-project.cleared"), "ok");
       // Keep the dialog open if the user has unsaved standing-notes edits so saving/removing a project never drops their draft.
-      if (notesTextRef.current === notesBase) {
+      if (!notesLoadFailed && notesTextRef.current === notesBase) {
         onClose();
       }
     } catch (e) {
@@ -138,7 +151,7 @@ export function ConversationProjectDialog({ open, conversationId, onClose, proje
 
   const saveNotes = async (expectedAt: string | null = notesAt) => {
     const submitted = notesTextRef.current;
-    if (anyBusy || (!notesConflict && submitted === notesBase) || [...submitted].length > NOTES_MAX) return;
+    if (anyBusy || notesLoading || notesLoadFailed || (!notesConflict && submitted === notesBase) || [...submitted].length > NOTES_MAX) return;
     setNotesBusy(true);
     setNotesError("");
     try {
@@ -193,6 +206,11 @@ export function ConversationProjectDialog({ open, conversationId, onClose, proje
     setNotesText(notesBase);
     setNotesConflict(null);
     setNotesError("");
+  };
+
+  const onRetry = () => {
+    if (notesLoading || anyBusy) return;
+    setNotesRetryTick((n) => n + 1);
   };
 
   return (
@@ -288,7 +306,7 @@ export function ConversationProjectDialog({ open, conversationId, onClose, proje
           data-conversation-notes-input
           className={cx(textareaClass, "mt-2 min-h-20")}
           rows={3}
-          disabled={notesLoading || notesBusy}
+          disabled={notesLoading || notesLoadFailed || notesBusy}
           value={notesText}
           placeholder={notesLoading ? t("assistant-conversation-project.loading") : t("assistant-conversation-project.notes_placeholder")}
           onChange={(e) => {
@@ -300,8 +318,19 @@ export function ConversationProjectDialog({ open, conversationId, onClose, proje
             setNotesError("");
           }}
         />
-        {notesError && <p role="alert" className="mt-1.5 text-submeta text-red">{notesError}</p>}
+        {notesError && <p role="alert" data-conversation-notes-error className="mt-1.5 text-submeta text-red">{notesError}</p>}
         <div className="mt-2 flex items-center justify-end gap-2">
+          {notesLoadFailed && (
+            <Button
+              size="sm"
+              tone="secondary"
+              disabled={anyBusy || notesLoading}
+              data-conversation-notes-retry
+              onClick={onRetry}
+            >
+              {t("sidebar.retry")}
+            </Button>
+          )}
           {notesChanged && (
             <Button
               size="sm"
@@ -316,7 +345,7 @@ export function ConversationProjectDialog({ open, conversationId, onClose, proje
             size="sm"
             tone="primary"
             busy={notesBusy}
-            disabled={anyBusy || notesLoading || (!notesChanged && !notesConflict) || notesOver}
+            disabled={anyBusy || notesLoading || notesLoadFailed || (!notesChanged && !notesConflict) || notesOver}
             data-conversation-notes-save
             onClick={onConfirm}
           >

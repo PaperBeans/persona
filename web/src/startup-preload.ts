@@ -38,6 +38,9 @@ export interface PreloadFiles {
   catalogs: Record<string, string>;
   /** language subtag → language code (each _meta.json's matches) */
   matches: Record<string, string>;
+  /** The page's stylesheet, and the first screen's part of it (src/first-screen-css.ts), which only the main conversation's
+   *  address links first (stylesheetScript). */
+  sheet?: { part: string; whole: string };
 }
 
 /** The modules' pages of their own (core/module-host.ts `standalonePages`), read from each src/modules/<id>/module.ts as
@@ -118,6 +121,16 @@ export function earlyAssistantScript(): string {
   })();`;
 }
 
+/** Writes the stylesheet's link where index.html had it, so the order of the page's styles stays as it was. On the main
+ *  conversation's address (preloadScript says so) it is the first screen's part, which names the whole one for
+ *  src/lib/rest-styles.ts; on any other address the page needs more than the part at once, so it is the whole one. Both
+ *  links stand here in full: the offline shell (assetsIn) and the new-version check (shellFingerprint) read the page's
+ *  files from its HTML. */
+export function stylesheetScript({ part, whole }: { part: string; whole: string }): string {
+  const link = (file: string, more = "") => JSON.stringify(`<link rel="stylesheet" crossorigin href="./${file}"${more}>`).replace(/\\"/g, "\"").replace(/^"|"$/g, "'");
+  return `document.write(window.__personaFirstPart ? ${link(part, ` data-whole-href="./${whole}"`)} : ${link(whole)});`;
+}
+
 /** Add a modulepreload (or style preload) link for the preferred language's catalog and the page's files. */
 export function preloadScript(files: PreloadFiles, { earlyAssistant = false } = {}): string {
   return `(function () {
@@ -155,6 +168,11 @@ export function preloadScript(files: PreloadFiles, { earlyAssistant = false } = 
       var valid = Array.isArray(kept) && kept.every(function (x) { return typeof x === "string" && x.indexOf("module.") === 0; });
       if (valid && kept.indexOf("module." + own.module) < 0) own = null;
     } catch (e) {}
+  }
+  if (files.sheet) {
+    // lib/first-screen-gate.ts isMainConversationAddress
+    window.__personaFirstPart = /^\\/(?:persona\\/?)?$/.test(path) && !/^#\\/?authorize-browser(?:\\?|$)/.test(location.hash);
+    add(window.__personaFirstPart ? files.sheet.part : files.sheet.whole);
   }
   ${earlyAssistant ? earlyAssistantScript() : ""}
   [files.catalogs[lang]].concat(files.shared, own ? own.files : files.app).forEach(add);

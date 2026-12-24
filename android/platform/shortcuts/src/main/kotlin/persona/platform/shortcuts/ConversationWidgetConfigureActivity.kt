@@ -172,14 +172,16 @@ internal object ConversationWidgetPickerModel {
         }
 
         val backgroundId = assistant.backgroundSupervisor?.takeIf(String::isNotBlank)
+        // The conversation list and the live sessions can disagree for a moment; either one calling it a side chat is enough.
+        val sideChatKeys = (assistant.conversations + sessions).filter { it.origin == "aside" }.mapTo(HashSet()) { it.key }
         val eligibleAssistant = assistant.conversations
             .distinctBy { it.key }
             .filter { conv ->
-                !conv.deleted && !conv.archived && !conv.isSpace && conv.origin != "aside" &&
+                !conv.deleted && !conv.archived && !conv.isSpace && conv.key !in sideChatKeys &&
                     conv.key !in seenKeys && conv.sessionId != backgroundId
             }
             .map { liveByKey[it.key] ?: it }
-            .filter { !it.deleted && !it.archived && !it.isSpace && it.origin != "aside" }
+            .filter { !it.deleted && !it.archived && !it.isSpace }
         val pinnedOptions = mutableListOf<ConversationWidgetOption>()
         val seenPinIds = HashSet<String>()
         for (rawPin in assistant.conversationPins) {
@@ -203,11 +205,11 @@ internal object ConversationWidgetPickerModel {
 
         val otherCandidates = LinkedHashMap<SessionKey, Session>()
         for (conv in assistant.conversations) {
-            if (conv.deleted || conv.archived || conv.isSpace || conv.origin == "aside" || conv.key in seenKeys) continue
+            if (conv.deleted || conv.archived || conv.isSpace || conv.key in sideChatKeys || conv.key in seenKeys) continue
             otherCandidates[conv.key] = liveByKey[conv.key] ?: conv
         }
         for (session in sessions) {
-            if (session.deleted || session.archived || session.isSpace || session.origin == "aside" || session.key in seenKeys) continue
+            if (session.deleted || session.archived || session.isSpace || session.key in sideChatKeys || session.key in seenKeys) continue
             if (session.sessionId.contains("@")) continue
             if (session.key !in otherCandidates) {
                 otherCandidates[session.key] = session

@@ -32,6 +32,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agents"
 	"github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/exttools"
 	"github.com/nwverse/persona/server/internal/assistant/meetingbook"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -78,6 +79,12 @@ type Options struct {
 	// ClaimedModule is the owning host adapter's exact installation contract and durable authority source for one
 	// module whose records survive package replacement. Nil keeps ordinary extension behavior.
 	ClaimedModule modapi.ClaimedModulePolicy
+	// HostSpaceBound classifies an extension tool as a product of a host-managed builtin conversation space that
+	// has no manifest track kind. HostSpaceAdmit validates the caller's evidence and binding against the live
+	// installation and the domain's claim state. The extension manager stays domain-neutral: composition supplies
+	// both predicates; nil keeps the declarative track-kind rules only.
+	HostSpaceBound func(extensionID, toolID string) bool
+	HostSpaceAdmit func(ctx context.Context, extensionID, toolID string, call exttools.SpaceCall, binding exttools.SpaceBinding) bool
 	// Dir is the data directory (~/.persona): hub.json, extensions/ in it, and secret.key unless SecretKey says.
 	Dir string
 	// SecretKey is the manager's own key file (the built-in manager's in its directory, managerconf.OwnFile); "":

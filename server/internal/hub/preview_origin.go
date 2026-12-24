@@ -816,6 +816,7 @@ func (h *Hub) servePreviewProxy(w http.ResponseWriter, r *http.Request, label st
 			h.writePreviewUnreachable(rw, req, http.StatusBadGateway, "bad_gateway", sess.Ancestor)
 		},
 	}
+	_ = http.NewResponseController(w).EnableFullDuplex()
 	proxy.ServeHTTP(w, r)
 }
 

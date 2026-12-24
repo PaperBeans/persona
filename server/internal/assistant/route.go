@@ -273,6 +273,7 @@ func (s *Service) makeDirection(ctx context.Context, id, project, newProject, ti
 // (handBackDirectionTasks), nothing is closed or deleted. Making it a direction again does not take them back. One that is no
 // leader is a no-op.
 func (s *Service) endDirection(ctx context.Context, id string) (bool, error) {
+	defer s.moduleRuntime.CommitWrite()() // fence the seat-ending CAS against ownership record commits
 	var ended bool
 	if _, err := s.updateSettingsSaveChecked(ctx, func(v *Settings) error {
 		ended = convpins.End(&v.Leaders, id)

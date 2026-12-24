@@ -1739,14 +1739,23 @@ func legacyRunnerCount(info proto.NodeInfo, online bool) int {
 	return len(sessions)
 }
 
-// runsLauncher: method has the node run a launcher, or say what one is.
+// runsLauncher: method has the node run a launcher, or say what one is. A new node method that does either belongs
+// here, or in devicewire.LauncherParam when the node reads the name from `launcher` or `name`.
 func runsLauncher(method string) bool {
-	switch method {
-	case assistantwire.DeviceLaunchersModels, "assistant.send", "assistant.warm", "session.send", "session.switch",
-		"launchers.check", "model.run":
+	if devicewire.IsSessionStart(method) || devicewire.LauncherParam(method) != "" {
 		return true
 	}
-	return devicewire.IsSessionStart(method)
+	switch method {
+	// These name a launcher too.
+	case "session.switch", "session.modes", "session.a2a.send", "panes.agent", "model.run", "launchers.show",
+		"launchers.repair", "assistant.content", "assistant.segment.check", "assistant.segment.prepare",
+		assistantwire.DeviceAssistantAnswerAgain, assistantwire.DeviceAssistantResumeTurn, assistantwire.DeviceChannelStart,
+		assistantwire.DeviceCLICapabilities, assistantwire.DeviceSkillInspect, "skills.list",
+		// These name none, and run or read the one on the session's record.
+		"session.a2a.wake", "session.fork", "session.skills", "assistant.compact", proto.ClaudeTakeoverPrepare, proto.ClaudeTakeoverCommit:
+		return true
+	}
+	return false
 }
 
 // awaitsCatalog: method waits until this connection has its launcher catalog (sent). Model discovery always does; the

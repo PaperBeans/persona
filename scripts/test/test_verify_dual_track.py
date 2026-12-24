@@ -11,7 +11,12 @@ dual-track runner:
 - --changed fails closed when BASE_REF cannot be resolved, mirrors every
   path trigger of .github/workflows/upgrade-formal.yml to formal-existing, and
   selects formal-permconfirm for spec/formal/permconfirm/** and
-  server/internal/assistant/task/permconfirm/**.
+  server/internal/assistant/task/permconfirm/**;
+- --changed fails closed when any git path-collection query fails (including a
+  resolvable BASE_REF with no merge base against HEAD, standalone or alongside
+  explicit lanes) instead of silently treating the failure as an empty diff;
+- --formal-permconfirm forwards TLA_JAR as TLA2TOOLS_JAR when TLA2TOOLS_JAR is
+  unset and lets explicit TLA2TOOLS_JAR take precedence.
 """
 import os
 from pathlib import Path
@@ -68,6 +73,75 @@ p.write_text("staged-after\\n", encoding="utf-8")
 subprocess.run(["git", "add", "tracked.txt"], check=True)
 p.write_text("worktree\\n", encoding="utf-8")
 """
+
+FORMAL_PERMCONFIRM_CAPTURE_STUB = """#!/usr/bin/env bash
+printf 'TLA2TOOLS_JAR=%s\\n' "${TLA2TOOLS_JAR-}" > "$CAPTURE_FILE"
+printf 'TLA_JAR=%s\\n' "${TLA_JAR-}" >> "$CAPTURE_FILE"
+exit 0
+"""
+
+# Wraps the real git binary and fails one synthetic query mode with exit 128,
+# so tests can prove the runner propagates failures from each path-collection
+# and tree-digest git command instead of hiding them behind a pipeline.
+GIT_WRAPPER = """#!/usr/bin/env bash
+real_git="{real_git}"
+mode="{mode}"
+sub=""
+has_cached=0
+has_binary=0
+has_others=0
+has_porcelain=0
+has_range=0
+for a in "$@"; do
+  case "$a" in
+    --cached) has_cached=1 ;;
+    --binary) has_binary=1 ;;
+    --others) has_others=1 ;;
+    --porcelain=*) has_porcelain=1 ;;
+    *...HEAD) has_range=1 ;;
+    diff|ls-files|status)
+      if [ -z "$sub" ]; then
+        sub="$a"
+      fi
+      ;;
+  esac
+done
+case "$mode" in
+  staged)
+    if [ "$sub" = "diff" ] && [ "$has_cached" = 1 ] && [ "$has_binary" = 0 ]; then
+      echo "fatal: synthetic staged diff failure" >&2
+      exit 128
+    fi
+    ;;
+  unstaged)
+    if [ "$sub" = "diff" ] && [ "$has_cached" = 0 ] && [ "$has_binary" = 0 ] && [ "$has_range" = 0 ]; then
+      echo "fatal: synthetic unstaged diff failure" >&2
+      exit 128
+    fi
+    ;;
+  untracked)
+    if [ "$sub" = "ls-files" ] && [ "$has_others" = 1 ]; then
+      echo "fatal: synthetic ls-files failure" >&2
+      exit 128
+    fi
+    ;;
+  digest-diff)
+    if [ "$sub" = "diff" ] && [ "$has_binary" = 1 ]; then
+      echo "fatal: synthetic digest diff failure" >&2
+      exit 128
+    fi
+    ;;
+  status)
+    if [ "$sub" = "status" ] && [ "$has_porcelain" = 1 ]; then
+      echo "fatal: synthetic status failure" >&2
+      exit 128
+    fi
+    ;;
+esac
+exec "$real_git" "$@"
+"""
+
+REAL_GIT = shutil.which("git") or "git"
 
 TARGET_IDENTITY = re.compile(
     r"target=working-tree sha=([0-9a-f]{40,64}) tree=([0-9a-f]{64})")
@@ -166,6 +240,35 @@ class VerifyDualTrackRunnerTests(unittest.TestCase):
             text=True,
             timeout=120,
         )
+
+    def _orphan_base_ref(self):
+        tree = self._git("rev-parse", "HEAD^{tree}").stdout.strip()
+        return self._git("commit-tree", tree, "-m", "orphan base").stdout.strip()
+
+    def _git_wrapper_env(self, mode):
+        bin_dir = self.tmp / f"gitbin-{mode}"
+        bin_dir.mkdir(exist_ok=True)
+        wrapper = bin_dir / "git"
+        wrapper.write_text(
+            GIT_WRAPPER.format(
+                real_git=REAL_GIT.replace('"', '\\"'), mode=mode),
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        return {"PATH": str(bin_dir) + os.pathsep + self.env["PATH"]}
+
+    def _assert_changed_path_collection_failed(self, result, label):
+        out = self._output(result)
+        self.assertEqual(1, result.returncode, out)
+        self.assertIn(label, out)
+        self.assertIn(
+            "failed while collecting changed paths for --changed", out)
+        self.assertIn(
+            "refusing to select lanes from an incomplete path set", out)
+        self.assertNotIn("--- lane:", out)
+        self.assertNotIn("verify_dual_track: lanes=", out)
+        self.assertNotIn("RESULT: PASS", out)
+        self.assertNotIn("RESULT:", out)
 
     def _set_mm_state(self, staged_content, worktree_content):
         path = self.repo / "tracked.txt"
@@ -502,6 +605,150 @@ class VerifyDualTrackRunnerTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, out)
         self.assertIn("verify_dual_track: lanes=docs\n", out)
 
+    def test_changed_fails_closed_when_committed_diff_fails_for_orphan_base(self):
+        self._init_repo()
+        orphan = self._orphan_base_ref()
+        cases = (
+            ("standalone --changed", ("--changed",)),
+            ("--changed --docs", ("--changed", "--docs")),
+            ("--changed --all-fast", ("--changed", "--all-fast")),
+        )
+        for label, args in cases:
+            with self.subTest(case=label):
+                result = self._run(*args, env_extra={"BASE_REF": orphan})
+                self._assert_changed_path_collection_failed(
+                    result, f"diff --name-only -z '{orphan}...HEAD'")
+                self.assertIn(
+                    "shares a merge base with HEAD", self._output(result))
+
+    def test_changed_with_clean_empty_diff_behaves_as_expected(self):
+        self._init_repo()
+        standalone = self._run("--changed", env_extra={"BASE_REF": "HEAD"})
+        standalone_out = self._output(standalone)
+        self.assertEqual(2, standalone.returncode, standalone_out)
+        self.assertIn("no lanes selected", standalone_out)
+        self.assertNotIn("RESULT: PASS", standalone_out)
+
+        with_lane = self._run(
+            "--changed", "--docs", env_extra={"BASE_REF": "HEAD"})
+        with_lane_out = self._output(with_lane)
+        self.assertEqual(0, with_lane.returncode, with_lane_out)
+        self.assertIn("verify_dual_track: lanes=docs\n", with_lane_out)
+        self.assertIn(
+            "SUMMARY lane=docs target=exact-pr-head", with_lane_out)
+        self.assertIn("RESULT: PASS (1 lane(s)", with_lane_out)
+
+    def test_changed_handles_paths_with_spaces(self):
+        self._init_repo()
+        base = self._git("rev-parse", "HEAD").stdout.strip()
+        committed_rel = "docs/with space.md"
+        committed_path = self.repo / committed_rel
+        committed_path.parent.mkdir(parents=True, exist_ok=True)
+        committed_path.write_text("# Spaced\n", encoding="utf-8")
+        self._git("add", "-A")
+        self._git("commit", "-q", "-m", "docs with space")
+        result = self._run("--changed", env_extra={"BASE_REF": "HEAD~1"})
+        out = self._output(result)
+        self.assertEqual(0, result.returncode, out)
+        self.assertIn("verify_dual_track: lanes=docs\n", out)
+
+        self._git("reset", "--hard", base)
+        self._git("clean", "-fdq")
+        staged_rel = "docs/staged space.md"
+        staged_path = self.repo / staged_rel
+        staged_path.parent.mkdir(parents=True, exist_ok=True)
+        staged_path.write_text("# Staged spaced\n", encoding="utf-8")
+        self._git("add", staged_rel)
+        result = self._run(
+            "--target", "working-tree", "--changed",
+            env_extra={"BASE_REF": "HEAD"})
+        out = self._output(result)
+        self.assertEqual(0, result.returncode, out)
+        self.assertIn("verify_dual_track: lanes=docs\n", out)
+
+    def test_changed_fails_closed_when_working_tree_git_queries_fail(self):
+        self._init_repo()
+        cases = (
+            ("staged", "diff --cached --name-only -z"),
+            ("unstaged", "diff --name-only -z"),
+            ("untracked", "ls-files -z --others --exclude-standard"),
+        )
+        for mode, label in cases:
+            with self.subTest(mode=mode):
+                env_extra = {"BASE_REF": "HEAD"}
+                env_extra.update(self._git_wrapper_env(mode))
+                result = self._run("--changed", "--docs", env_extra=env_extra)
+                self._assert_changed_path_collection_failed(result, label)
+
+    def test_tree_digest_git_failures_fail_closed_without_running_lanes(self):
+        self._init_repo()
+        digest_result = self._run(
+            "--docs", env_extra=self._git_wrapper_env("digest-diff"))
+        digest_out = self._output(digest_result)
+        self.assertEqual(1, digest_result.returncode, digest_out)
+        self.assertIn(
+            "failed while computing the tree digest", digest_out)
+        self.assertNotIn("--- lane:", digest_out)
+        self.assertNotIn("RESULT: PASS", digest_out)
+
+        status_result = self._run(
+            "--docs", env_extra=self._git_wrapper_env("status"))
+        status_out = self._output(status_result)
+        self.assertEqual(1, status_result.returncode, status_out)
+        self.assertIn("git status failed", status_out)
+        self.assertNotIn("--- lane:", status_out)
+        self.assertNotIn("RESULT: PASS", status_out)
+
+    def test_formal_permconfirm_forwards_tla_jar_to_tla2tools_jar(self):
+        self._init_repo()
+        capture = self.tmp / "permconfirm-env.txt"
+        self._write(
+            "scripts/ci/verify_formal_permconfirm.sh",
+            FORMAL_PERMCONFIRM_CAPTURE_STUB,
+        )
+        self._git("add", "scripts/ci/verify_formal_permconfirm.sh")
+        self._git("commit", "-q", "-m", "capture permconfirm environment")
+        cases = (
+            (
+                "TLA_JAR only",
+                {"TLA_JAR": "/opt/tla/tla2tools.jar"},
+                "/opt/tla/tla2tools.jar",
+            ),
+            (
+                "TLA_JAR with spaces",
+                {"TLA_JAR": "/opt/tla tools/tla2tools.jar"},
+                "/opt/tla tools/tla2tools.jar",
+            ),
+            (
+                "explicit TLA2TOOLS_JAR wins",
+                {
+                    "TLA_JAR": "/opt/tla/tla2tools.jar",
+                    "TLA2TOOLS_JAR": "/explicit/tla2tools.jar",
+                },
+                "/explicit/tla2tools.jar",
+            ),
+            (
+                "TLA2TOOLS_JAR only",
+                {"TLA2TOOLS_JAR": "/explicit/only.jar"},
+                "/explicit/only.jar",
+            ),
+            ("neither set", {}, ""),
+        )
+        for label, extra, expected in cases:
+            with self.subTest(case=label):
+                if capture.exists():
+                    capture.unlink()
+                env_extra = dict(extra)
+                env_extra["CAPTURE_FILE"] = str(capture)
+                result = self._run(
+                    "--formal-permconfirm", env_extra=env_extra)
+                out = self._output(result)
+                self.assertEqual(0, result.returncode, out)
+                self.assertIn(
+                    "SUMMARY lane=formal-permconfirm target=exact-pr-head", out)
+                lines = capture.read_text(encoding="utf-8").splitlines()
+                self.assertIn(f"TLA2TOOLS_JAR={expected}", lines)
+
     def test_invalid_target_exits_2(self):
         self._init_repo()
         cases = (
@@ -529,6 +776,9 @@ class VerifyDualTrackRunnerTests(unittest.TestCase):
             "--formal-permconfirm",
             "--formal-existing",
             "BASE_REF",
+            "TLA_JAR",
+            "TLA2TOOLS_JAR",
+            "takes precedence",
         ):
             self.assertIn(token, out)
 

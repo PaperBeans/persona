@@ -1,17 +1,14 @@
 package node
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"time"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -51,62 +48,11 @@ func codexThreadInProgress(ctx context.Context, p *assistantProc) (bool, error) 
 	if p == nil || p.cx == nil {
 		return false, errors.New("no codex connection")
 	}
-	p.cx.mu.Lock()
-	thread, turnID := p.cx.threadID, p.cx.turnID
-	p.cx.mu.Unlock()
-	if thread == "" {
-		return false, errors.New("no Codex thread to read")
-	}
-	var reply struct {
-		Thread struct {
-			remoteThreadData
-			Status json.RawMessage `json:"status"`
-		} `json:"thread"`
-	}
-	if err := p.cx.call(ctx, "thread/read", map[string]any{"threadId": thread, "includeTurns": true}, &reply); err != nil {
-		return false, err
-	}
-	if reply.Thread.ID != thread || reply.Thread.Turns == nil {
-		return false, errors.New("incomplete or mismatched Codex thread/read response")
-	}
-	if reply.Thread.Status != nil {
-		var status remoteThreadStatus
-		if err := json.Unmarshal(reply.Thread.Status, &status); err != nil {
-			return false, err
-		}
-		switch status.Type {
-		case "active", "notLoaded", "systemError":
-			return true, nil
-		case "idle":
-			if len(status.ActiveFlags) != 0 {
-				return true, nil
-			}
-		default:
-			return false, errors.New("Codex thread/read returned an unknown thread status")
-		}
-	}
-	inProgress, localTurnEnded := false, false
-	for _, turn := range reply.Thread.Turns {
-		if turn.ID == "" {
-			return false, errors.New("Codex thread/read returned a turn without an ID")
-		}
-		switch turn.Status {
-		case "inProgress":
-			inProgress = true
-		case "completed", "interrupted", "failed":
-			localTurnEnded = localTurnEnded || turn.ID == turnID
-		default:
-			return false, errors.New("Codex thread/read returned an unknown turn status")
-		}
-	}
-	if reply.Thread.Status == nil && !inProgress && !localTurnEnded {
-		return false, errors.New("Codex thread/read omitted thread status and the tracked terminal turn")
-	}
-	return inProgress, nil
+	return nodeassistant.CodexThreadInProgress(w12CodexThreadDeps{c: p.cx}, ctx)
 }
 
 // assistantStaleTail is how much of a transcript's end is read for its last message line.
-const assistantStaleTail = 1 << 20
+const assistantStaleTail = nodeassistant.TranscriptStaleTail
 
 // claudeRuntimeTurn is what Claude Code's own record says of p's turn: busy, idle, shell (idle with background commands)
 // or waiting, and since when; ok false when there is no record of this very process. A variable so tests can say.
@@ -117,82 +63,18 @@ var claudeRuntimeTurn = func(n *Node, p *assistantProc) (status string, since ti
 // claudeSessionFileTurn reads p's sessions/<pid>.json in the config directories Claude Code writes to (claudebg.go),
 // the one of this process only (sameProcess: a pid can be reused).
 func (n *Node) claudeSessionFileTurn(p *assistantProc) (string, time.Time, bool) {
-	p.mu.Lock()
-	pid := 0
-	if p.cmd != nil && p.cmd.Process != nil {
-		pid = p.cmd.Process.Pid
-	}
-	p.mu.Unlock()
-	if pid <= 0 {
-		return "", time.Time{}, false
-	}
-	name := strconv.Itoa(pid) + ".json"
-	for _, dir := range n.claudeConfigDirs() {
-		f := filepath.Join(dir, "sessions", name)
-		st, err := os.Stat(f)
-		if err != nil || st.Size() > 64<<10 {
-			continue
-		}
-		c, ok := n.cfiles.parse(f, st)
-		if !ok || c.Status == "" || !sameProcess(pid, claudeFileStart(c.ProcStart)) {
-			continue
-		}
-		var since time.Time
-		if c.StatusUpdatedAt > 0 {
-			since = time.UnixMilli(c.StatusUpdatedAt)
-		}
-		return c.Status, since, true
-	}
-	return "", time.Time{}, false
+	return nodeassistant.ClaudeSessionFileTurn(w12ClaudeFileDeps{n: n, p: p})
 }
 
 // transcriptTurnOver says whether the last message line in the end of the transcript at path ends a turn: an assistant
 // line that stopped for anything but a tool call. A user line (a prompt, a tool's result) or an assistant line still
 // being written says the turn goes on. known is false when the end read holds no message line.
 func transcriptTurnOver(path string) (over, known bool) {
-	f, err := os.Open(path)
-	if err != nil {
-		return false, false
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return false, false
-	}
-	return transcriptTurnOverAt(f, st.Size())
+	return nodeassistant.TranscriptTurnOver(path)
 }
 
 func transcriptTurnOverAt(r io.ReaderAt, size int64) (over, known bool) {
-	if size <= 0 {
-		return false, false
-	}
-	from := max(size-assistantStaleTail, 0)
-	buf := make([]byte, size-from)
-	n, err := r.ReadAt(buf, from)
-	if err != nil && err != io.EOF {
-		return false, false
-	}
-	lines := bytes.Split(buf[:n], []byte{'\n'})
-	if from > 0 && len(lines) > 0 {
-		lines = lines[1:] // cut in the middle
-	}
-	for i := len(lines) - 1; i >= 0; i-- {
-		line := bytes.TrimSpace(lines[i])
-		if len(line) == 0 {
-			continue
-		}
-		var l roundLine
-		if json.Unmarshal(line, &l) != nil || l.Sidechain || l.Meta || l.Summary || l.Message == nil {
-			continue
-		}
-		switch l.Type {
-		case "assistant":
-			return l.Message.StopReason != "" && l.Message.StopReason != "tool_use", true
-		case "user":
-			return false, true
-		}
-	}
-	return false, false
+	return nodeassistant.TranscriptTurnOverAt(r, size)
 }
 
 // staleWorkingLocked: p says it works only for a turn or a held message, nothing that ends on its own line (p.mu held).
@@ -383,3 +265,56 @@ func (p *assistantProc) finishQuietCodexTurnLocked() {
 	p.partial.Reset()
 	p.lastActive = time.Now()
 }
+
+// ---- W12-2 adapters merged from assistant_w12_2_stale_forward.go ----
+
+// Wave 12-2 adapters for the stale-turn cores moved into
+// internal/node/assistant. The codexConn mutex/call transport and the Node
+// config/file parsers stay in the root; these adapters expose them through
+// the narrow CodexThreadDeps and ClaudeSessionFileDeps ports.
+
+type w12CodexThreadDeps struct{ c *codexConn }
+
+func (d w12CodexThreadDeps) ConnLock()   { d.c.mu.Lock() }
+func (d w12CodexThreadDeps) ConnUnlock() { d.c.mu.Unlock() }
+
+func (d w12CodexThreadDeps) ThreadAndTurn() (thread, turnID string) {
+	return d.c.threadID, d.c.turnID
+}
+
+func (d w12CodexThreadDeps) Call(ctx context.Context, method string, params any, out any) error {
+	return d.c.call(ctx, method, params, out)
+}
+
+type w12ClaudeFileDeps struct {
+	n *Node
+	p *assistantProc
+}
+
+func (d w12ClaudeFileDeps) ProcessPID() int {
+	d.p.mu.Lock()
+	defer d.p.mu.Unlock()
+	if d.p.cmd != nil && d.p.cmd.Process != nil {
+		return d.p.cmd.Process.Pid
+	}
+	return 0
+}
+
+func (d w12ClaudeFileDeps) ClaudeConfigDirs() []string {
+	return d.n.claudeConfigDirs()
+}
+
+func (d w12ClaudeFileDeps) ParseSessionFile(path string, info os.FileInfo) (status, procStart string, updatedAt int64, ok bool) {
+	c, parsed := d.n.cfiles.parse(path, info)
+	if !parsed {
+		return "", "", 0, false
+	}
+	return c.Status, c.ProcStart, c.StatusUpdatedAt, true
+}
+
+func (d w12ClaudeFileDeps) SameClaudeProcess(pid int, procStart string) bool {
+	return sameProcess(pid, claudeFileStart(procStart))
+}
+
+var _ nodeassistant.CodexThreadDeps = w12CodexThreadDeps{}
+var _ nodeassistant.ClaudeSessionFileDeps = w12ClaudeFileDeps{}

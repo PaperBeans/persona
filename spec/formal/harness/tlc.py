@@ -197,19 +197,25 @@ def run_tlc(
     `syntax_or_runtime_error`; this function never raises for a TLC failure.
     """
     spec_path = Path(spec)
-    cwd_path = Path(cwd).resolve() if cwd is not None else spec_path.resolve().parent
-    spec_abs = spec_path.resolve() if spec_path.is_absolute() else (cwd_path / spec_path).resolve()
+    if cwd is not None:
+        cwd_path = Path(cwd).resolve()
+        spec_abs = spec_path.resolve() if spec_path.is_absolute() else (cwd_path / spec_path).resolve()
+    else:
+        spec_abs = spec_path.resolve()
+        cwd_path = spec_abs.parent
     config_path = Path(config)
     config_abs = config_path.resolve() if config_path.is_absolute() else (cwd_path / config_path).resolve()
     spec_arg = spec_abs.name if spec_abs.parent == cwd_path else str(spec_abs)
     config_arg = str(config_abs.relative_to(cwd_path)) if config_abs.is_relative_to(cwd_path) else str(config_abs)
-    jar_path = Path(jar)
+    # Paths the caller passed relative to its own cwd must be absolute before
+    # the child process runs under a different working directory.
+    jar_path = Path(jar).resolve()
 
     cmd: list[str] = [java]
     cmd.extend(str(arg) for arg in java_args)
     cds_archive = os.environ.get("PERSONA_FORMAL_TLC_CDS", "")
     if cds_archive:
-        cds_path = Path(cds_archive)
+        cds_path = Path(cds_archive).resolve()
         try:
             if cds_path.is_file() and cds_path.stat().st_size > 0:
                 cmd.append(f"-XX:SharedArchiveFile={cds_path}")

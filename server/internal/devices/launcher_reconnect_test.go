@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -156,13 +158,22 @@ func TestLauncherModelsStopsWaitingWhenPeerCloses(t *testing.T) {
 // shell launcher of the same name, so nothing that runs a launcher goes out before.
 func TestLauncherRunsWaitForTheCatalog(t *testing.T) {
 	for _, method := range []string{"session.start", "session.start.work", "session.send", "session.switch", "assistant.send",
-		"assistant.warm", "launchers.check", "model.run"} {
+		"assistant.warm", "launchers.check", "model.run",
+		proto.MethodSessionSendUnseen, "session.start.options", "launchers.models", "launchers.model.check", "launchers.probe",
+		"launchers.http", "launchers.show", "launchers.repair", "claude.auth_status", "session.modes", "panes.agent",
+		"assistant.answer_again", "assistant.turn_resume", "assistant.channel_start", "assistant.content",
+		"assistant.segment.check", "assistant.segment.prepare", "assistant.cli_capabilities", "skills.inspect", "skills.list",
+		"session.a2a.send", "session.a2a.wake", "session.fork", "session.skills", "assistant.compact", proto.ClaudeTakeoverPrepare,
+		proto.ClaudeTakeoverCommit} {
 		t.Run(method, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				d := newTestDevices(t)
 				d.opts.LocalLaunchers = func(_ context.Context, machine string) bool { return machine == "box" }
 				m := newMachine(d, MachineConfig{ID: "box"})
 				m.peer, m.launchersReady = rpc.New("n", io.Discard), make(chan struct{})
+				// A node with what these need, or some are refused before the wait.
+				m.info = proto.NodeInfo{Protocol: nodeproto.Version, Capabilities: append(slices.Clone(nodeproto.Required),
+					nodeproto.TaskInput, nodeproto.TaskExecution, nodeproto.ModelRun, nodeproto.LauncherSwitchIdle, nodeproto.SessionSkills)}
 				d.addEntry(m)
 				ctx, cancel := context.WithCancel(t.Context())
 				result := make(chan error, 1)
@@ -206,7 +217,7 @@ func TestLauncherRunsDoNotWaitWithoutALocalLauncher(t *testing.T) {
 		"registered away": func(_ context.Context, machine string) bool { return machine != "box" },
 	} {
 		for method, goes := range map[string]bool{"session.start": true, "session.send": true, "assistant.send": true,
-			"launchers.models": false} {
+			"launchers.probe": true, "session.modes": true, "panes.agent": true, "launchers.models": false} {
 			t.Run(name+"/"+method, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					d := newTestDevices(t)

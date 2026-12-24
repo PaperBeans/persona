@@ -32,7 +32,7 @@ vi.mock("../lib/api", async (original) => ({
   ...(await original<typeof import("../lib/api")>()),
   api: (path: string, init?: { method?: string }) => {
     calls.push(`${init?.method ?? "GET"} ${path}`);
-    if (path === "/launchers") return Promise.resolve({ launchers: [RELAY, ALIAS] });
+    if (path.split("?")[0] === "/launchers") return Promise.resolve({ launchers: [RELAY, ALIAS] });
     if (path === "/launchers/relay-example-com") return Promise.resolve({ launcher: RELAY });
     if (path === "/launchers/cc_glm") return Promise.resolve({ launcher: { ...ALIAS, hidden: true } });
     const launcher = SOURCE_CASES.find(({ name }) => path === `/launchers/${name}`);

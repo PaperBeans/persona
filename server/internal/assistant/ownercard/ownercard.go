@@ -345,12 +345,19 @@ func bashCommandFromInput(raw json.RawMessage) (string, bool) {
 // bashRiskTextOrFallback parses cmd with mvdan.cc/sh/v3/syntax to avoid scanning natural-language
 // payloads of ordinary local development commands (such as git commit -m messages or read-only
 // search/test arguments) while preserving all destructive/outward redlines. Any unparseable or
-// dynamic shell construct fails closed to the full comment-stripped command text.
+// dynamic shell construct fails closed to the full comment-stripped command text (appending any
+// explicit Git redline markers found in the AST so destructive flags like `-D` / `-f` / `--hard`
+// are never lost when a prefix assignment, redirect, or sibling command forces fallback).
 func bashRiskTextOrFallback(cmd string) string {
-	if astText, ok := bashRiskText(cmd); ok {
+	astText, ok := bashRiskText(cmd)
+	if ok {
 		return astText
 	}
-	return stripShellComments(cmd)
+	fallback := stripShellComments(cmd)
+	if astText != "" {
+		return astText + "\n" + fallback
+	}
+	return fallback
 }
 
 // structuredNonShellTool reports whether ix invokes a structured MCP or reversible internal tool

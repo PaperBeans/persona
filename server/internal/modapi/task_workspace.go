@@ -16,6 +16,9 @@ import (
 // TaskWorkspacePath is the module's manager-local route prefix.
 const TaskWorkspacePath = assistantwire.TaskWorkspacePath
 
+// WorkspaceTenureID identifies one uninterrupted term of a direction.
+type WorkspaceTenureID string
+
 type WorkspaceDirectionID = wireids.ConversationID
 type WorkspaceRepositoryID = assistantwire.TodoRepositoryID
 
@@ -141,6 +144,9 @@ type WorkspaceDirectionNotes struct {
 
 type WorkspaceDirection struct {
 	WorkspaceDirectionNotes
+	// TenureID is manager-scoped and changes when the same conversation returns to office.
+	// Empty means there is no authoritative seat. It is never accepted from client JSON.
+	TenureID  WorkspaceTenureID    `json:"-"`
 	ID        WorkspaceDirectionID `json:"id"`
 	Name      string               `json:"name"`
 	Title     string               `json:"title"`
