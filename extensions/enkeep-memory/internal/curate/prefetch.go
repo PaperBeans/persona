@@ -134,6 +134,7 @@ type prefetchWindow struct {
 	day      string
 	next     *model.Metered
 	rawModel model.Model
+	buffered *bufferedUsage // next's usage sink when workers may write to it: each call is noted as it completes
 	workers  int
 	winSize  int
 	probe    *prefetchProbe
@@ -265,6 +266,9 @@ func (c *Curator) newPrefetchWindow(ctx context.Context, day string, metered *mo
 		startTime:   now,
 		lastLog:     now,
 		unitsTotal:  len(admitted),
+	}
+	if metered != nil {
+		p.buffered, _ = metered.Usage.(*bufferedUsage)
 	}
 	p.cacheSystem = model.BatchCache("daily", len(admitted) >= 2)
 	p.warmFirst = p.cacheSystem && model.ModelSupportsCacheSystem(metered)
@@ -573,6 +577,11 @@ func (p *prefetchWindow) runWorker() {
 		p.incInFlight()
 		resp, err := p.rawModel.Complete(p.pctx, req)
 		p.decInFlight()
+		if err == nil && p.buffered != nil {
+			// Noted (and journaled) when the call completes, not when its reply is used: a pass whose process ends in
+			// between has paid for it all the same.
+			p.buffered.RecordCache(p.next.Day, s.step, resp.InTokens, resp.OutTokens, resp.CacheReadTokens, resp.CacheWriteTokens)
+		}
 
 		req = model.Request{}
 		p.decLiveReq()
@@ -761,8 +770,10 @@ func (p *prefetchWindow) noteUnitProgress(unitsDone int) {
 func (p *prefetchWindow) recordUsage(step string, inTokens, outTokens, cacheRead, cacheWrite int) {
 	if p.next != nil {
 		p.next.Calls++
-		model.RecordUsage(p.next.Usage, p.next.Day, step, model.Response{
-			InTokens: inTokens, OutTokens: outTokens, CacheReadTokens: cacheRead, CacheWriteTokens: cacheWrite})
+		if p.buffered == nil {
+			model.RecordUsage(p.next.Usage, p.next.Day, step, model.Response{
+				InTokens: inTokens, OutTokens: outTokens, CacheReadTokens: cacheRead, CacheWriteTokens: cacheWrite})
+		}
 	}
 	p.mu.Lock()
 	p.completed++

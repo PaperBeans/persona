@@ -286,12 +286,28 @@ type bufferedUsage struct {
 	// calls it paid for on the state read again from the disk (Replay).
 	keepAll bool
 	all     []usageDelta
+	// journal keeps a daily pass's records on disk until a saved state holds them (usage_journal.go); nil otherwise.
+	journal *usageJournal
 }
 
 type usageDelta struct {
 	day, step             string
 	in, out               int
 	cacheRead, cacheWrite int
+	seq                   int64 // the record's number in the usage journal, zero when it is in none
+}
+
+// attachJournal keeps the records from now on in st's usage journal too, and takes in those an earlier pass left there:
+// they are noted with this pass's own. Caller MUST hold st.Lock().
+func (u *bufferedUsage) attachJournal(st *store.Store, now func() time.Time, logf func(string, ...any)) {
+	j, left := openUsageJournal(st, now, logf)
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.journal = j
+	u.records = append(left, u.records...)
+	if u.keepAll {
+		u.all = slices.Clone(u.records)
+	}
 }
 
 func (u *bufferedUsage) Record(day, step string, in, out int) {
@@ -301,11 +317,33 @@ func (u *bufferedUsage) Record(day, step string, in, out int) {
 func (u *bufferedUsage) RecordCache(day, step string, in, out, cacheRead, cacheWrite int) {
 	u.mu.Lock()
 	d := usageDelta{day: day, step: step, in: in, out: out, cacheRead: cacheRead, cacheWrite: cacheWrite}
+	u.journal.append(&d)
 	u.records = append(u.records, d)
 	if u.keepAll {
 		u.all = append(u.all, d)
 	}
 	u.mu.Unlock()
+}
+
+// pending reports whether records wait for a Flush.
+func (u *bufferedUsage) pending() bool {
+	if u == nil {
+		return false
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return len(u.records) > 0
+}
+
+// noteUsage notes recs on st and returns how many st did not hold yet.
+func noteUsage(st *store.Store, recs []usageDelta) int {
+	n := 0
+	for _, r := range recs {
+		if st.RecordJournaled(r.day, r.step, r.in, r.out, r.cacheRead, r.cacheWrite, r.seq) {
+			n++
+		}
+	}
+	return n
 }
 
 // Replay notes every record kept since the pass began (keepAll) on st, empties both lists and returns how many it
@@ -318,10 +356,7 @@ func (u *bufferedUsage) Replay(st *store.Store) int {
 	recs := u.all
 	u.all, u.records = nil, nil
 	u.mu.Unlock()
-	for _, r := range recs {
-		st.RecordCache(r.day, r.step, r.in, r.out, r.cacheRead, r.cacheWrite)
-	}
-	return len(recs)
+	return noteUsage(st, recs)
 }
 
 // Flush drains accumulated usage deltas into st.S.Usage. Caller MUST hold st.Lock().
@@ -333,7 +368,20 @@ func (u *bufferedUsage) Flush(st *store.Store) {
 	recs := u.records
 	u.records = nil
 	u.mu.Unlock()
-	for _, r := range recs {
-		st.RecordCache(r.day, r.step, r.in, r.out, r.cacheRead, r.cacheWrite)
+	noteUsage(st, recs)
+}
+
+// saved forgets the records noted so far, in memory and in the journal: the state that holds them is on the disk.
+// Call it after that save, before st's lock is let go. A record not noted yet keeps the whole journal.
+func (u *bufferedUsage) saved() {
+	if u == nil {
+		return
 	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if len(u.records) > 0 {
+		return
+	}
+	u.all = nil
+	u.journal.clear()
 }

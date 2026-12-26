@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -72,7 +73,7 @@ func (m *ckptStepModel) Complete(ctx context.Context, req model.Request) (model.
 			return resp, err
 		}
 	} else {
-		resp = model.Response{Text: ckptReply(req), Model: "gemini-2.5-flash", InTokens: 20, OutTokens: 10}
+		resp = model.Response{Text: ckptReply(req), Model: "gemini-2.5-flash", InTokens: 20, OutTokens: 10, CacheReadTokens: 6, CacheWriteTokens: 3}
 	}
 	m.mu.Lock()
 	m.calls[req.Step]++
@@ -281,8 +282,8 @@ func ckptFingerprint(t *testing.T, dir string) string {
 			}
 		}
 	}
-	// usage records per-pass model token accounting that is rolled back before Stage 5 commit and not
-	// persisted in checkpoints, so a resumed pass legitimately omits pre-interrupt usage entries.
+	// usage is compared on its own (assertCkptUsageEqual): a pause notes the stopped pass's calls on the state
+	// before the day is resumed, and the rows also number the calls they hold.
 	delete(doc, "usage")
 
 	canon, err := json.Marshal(doc)
@@ -343,6 +344,7 @@ func TestDailyCheckpoint_ResumeEveryStage_ZeroDuplicateModelCalls(t *testing.T) 
 		t.Fatalf("checkpoint left after the uninterrupted day: %v", err)
 	}
 	wantPrint := ckptFingerprint(t, refDir)
+	wantUsage := ckptUsageRows(t, ref.St)
 
 	cases := []struct {
 		name      string
@@ -431,6 +433,7 @@ func TestDailyCheckpoint_ResumeEveryStage_ZeroDuplicateModelCalls(t *testing.T) 
 				t.Fatalf("checkpoint left after the resumed day: %v", err)
 			}
 			assertCkptEqual(t, ckptFingerprint(t, dir), wantPrint, "resumed day ("+tc.name+")")
+			assertCkptUsageEqual(t, ckptUsageRows(t, c2.St), wantUsage, "resumed day ("+tc.name+")")
 		})
 	}
 }
@@ -730,5 +733,34 @@ func TestDailyCheckpointStanceV2RunsOnceOnTheResumedPass(t *testing.T) {
 	}
 	if got := second.counts()["stance_v2"]; got != want {
 		t.Fatalf("resumed pass made %d stance-v2 call(s), want %d (uninterrupted)", got, want)
+	}
+}
+
+// ckptUsageRows is st's token usage by "<day> <step>", without the journal numbers.
+func ckptUsageRows(t *testing.T, st *store.Store) map[string]store.Usage {
+	t.Helper()
+	st.Lock()
+	defer st.Unlock()
+	release, err := st.AcquireLedger(store.LedgerDomainTelemetry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	rows := map[string]store.Usage{}
+	for _, u := range st.S.Usage {
+		key := u.Day + " " + u.Step
+		if _, dup := rows[key]; dup {
+			t.Fatalf("two usage rows for %s", key)
+		}
+		rows[key] = store.Usage{Day: u.Day, Step: u.Step, In: u.In, Out: u.Out, Calls: u.Calls, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}
+	}
+	return rows
+}
+
+// assertCkptUsageEqual checks that every step's tokens, cache portions and calls are the wanted ones.
+func assertCkptUsageEqual(t *testing.T, got, want map[string]store.Usage, label string) {
+	t.Helper()
+	if !maps.Equal(got, want) {
+		t.Fatalf("%s: usage differs\n got %+v\nwant %+v", label, got, want)
 	}
 }

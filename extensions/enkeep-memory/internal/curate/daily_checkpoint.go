@@ -14,6 +14,9 @@ package curate
 //	  stage4c-export.jsonl      append+fsync: the exit rewrite and emptiness replies
 //	  stage6-stance.jsonl       append+fsync: the stance replies and the pass summary
 //
+// Beside the days' directories, checkpoints/usage.jsonl keeps what the passes' model calls used until a saved state
+// holds it (usage_journal.go).
+//
 // Until Stage 5 commits, a daily pass writes nothing to state.json (nor to events.jsonl, items-v3.json, the Done
 // index, the cold tier or the exits: the store's transaction, daily_txn.go): everything it changes stays in memory, and
 // every model reply it receives is appended to the running stage's file before it is used. A pass stopped at any
@@ -177,7 +180,7 @@ func (m *DailyCheckpointMeta) HasCompleted(stage string) bool {
 // dailyCkptRecord is one line of a stage file.
 type dailyCkptRecord struct {
 	Seq   int64          `json:"seq"`
-	Kind  string         `json:"kind"` // reply | unit | pass
+	Kind  string         `json:"kind"` // reply | unit | pass | usage
 	Key   string         `json:"key,omitempty"`
 	Step  string         `json:"step,omitempty"`
 	Text  string         `json:"text,omitempty"`
@@ -186,6 +189,7 @@ type dailyCkptRecord struct {
 	Done  []string       `json:"done,omitempty"`
 	Stats map[string]int `json:"stats,omitempty"`
 	At    string         `json:"at,omitempty"`
+	Usage *ckptUsage     `json:"usage,omitempty"` // kind usage (usage_journal.go)
 }
 
 // dailyStage1 is stage1-triage.json.

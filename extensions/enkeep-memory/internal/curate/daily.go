@@ -136,9 +136,15 @@ func (c *Curator) RunDailyWithPriorRefusals(ctx context.Context, day string, dry
 		defer done()
 	}
 	// The pass's model usage is kept whole, so a pass stopped before its commit still notes the calls it paid for.
+	// It is also journaled on disk, for a pass whose process ends first; what an earlier pass left there joins it.
 	usage := &bufferedUsage{keepAll: !dry}
+	if !dry && c.St != nil && c.St.Dir != "" {
+		c.St.Lock()
+		usage.attachJournal(c.St, c.now, c.logf)
+		c.St.Unlock()
+	}
 	if cp.hasCompleted(DailyStageS5) {
-		run, err = c.resumeDailyStance(ctx, day, cp)
+		run, err = c.resumeDailyStance(ctx, day, cp, usage)
 	} else {
 		run, err = c.runDaily(ctx, day, dry, priorRefusalRetries, cp, usage)
 	}
@@ -161,12 +167,12 @@ func (c *Curator) RunDailyWithPriorRefusals(ctx context.Context, day string, dry
 		if rerr := c.reloadIfPoisonedLocked(); rerr != nil {
 			err = errors.Join(err, rerr)
 		} else {
-			noted := 0
+			noted, replayed := 0, false
 			var relTelemetry func()
 			if poisoned {
 				if rel, lerr := c.St.AcquireLedger(store.LedgerDomainTelemetry); lerr == nil {
 					relTelemetry = rel
-					noted = usage.Replay(c.St)
+					noted, replayed = usage.Replay(c.St), true
 					if noted > 0 {
 						c.St.MarkLedgerDirty(store.LedgerDomainTelemetry)
 					}
@@ -179,7 +185,11 @@ func (c *Curator) RunDailyWithPriorRefusals(ctx context.Context, day string, dry
 				// Only a pause marker or the calls the stopped pass paid for are worth a write.
 				if serr := c.St.Save(); serr != nil {
 					c.logf("daily %s: saving the pause marker: %v", day, serr)
+					replayed = false // the state in memory numbers the calls it holds; the journal keeps them for the disk
 				}
+			}
+			if replayed {
+				usage.saved()
 			}
 			if relTelemetry != nil {
 				relTelemetry()
@@ -1356,6 +1366,7 @@ func (c *Curator) runDaily(ctx context.Context, day string, dry bool, priorRefus
 	}
 	stage1 = nil
 	if err == nil {
+		usage.saved()
 		cp.complete(DailyStageS5)
 		// The Done overlay flush inside releaseCommitDone succeeded; drop the
 		// in-memory offset index now so it is not pinned for the rest of the
@@ -1402,7 +1413,7 @@ func (c *Curator) runDaily(ctx context.Context, day string, dry bool, priorRefus
 	if hooks.Committed != nil && ctx.Err() == nil {
 		hooks.Committed(day)
 	}
-	c.dailyStancePhase(ctx, day, stanceUnits, stanceMode, cp)
+	c.dailyStancePhase(ctx, day, stanceUnits, stanceMode, cp, usage)
 	// The isolated stance-v2 shadow pipeline keeps its own store and runs after the stance stage, outside the
 	// checkpoint: a stopped pass does not resume it.
 	if len(stanceV2Units) > 0 && ctx.Err() == nil {
@@ -1414,8 +1425,9 @@ func (c *Curator) runDaily(ctx context.Context, day string, dry bool, priorRefus
 // dailyStancePhase is Stage 6: incremental judgement-and-stance extraction strictly AFTER the commit (primary state
 // saved and published), outside c.St.Lock() and still serialized under c.runMu, so there is zero mid-run consistency
 // window and zero mutation of state.json. Its replies go to the checkpoint; the checkpoint is removed once the stage
-// completes, and left for the next pass (which runs only this stage) when ctx was cancelled first.
-func (c *Curator) dailyStancePhase(ctx context.Context, day string, stanceUnits []stance.Unit, stanceMode string, cp *dailyCheckpoint) {
+// completes, and left for the next pass (which runs only this stage) when ctx was cancelled first. Its usage is noted
+// in memory and saved with the next write of the state; until a daily pass saves it, the usage journal keeps it.
+func (c *Curator) dailyStancePhase(ctx context.Context, day string, stanceUnits []stance.Unit, stanceMode string, cp *dailyCheckpoint, usage *bufferedUsage) {
 	cp.begin(DailyStageS6)
 	stanceDir := ""
 	if c.St != nil {
@@ -1438,8 +1450,12 @@ func (c *Curator) dailyStancePhase(ctx context.Context, day string, stanceUnits 
 				c.logf("daily %s stance route-error record failed: %v", day, lerr)
 			}
 		} else {
-			var stanceUsage bufferedUsage
-			stanceRep, stanceErr := c.runDailyStancePassUnlocked(ctx, day, stanceDir, stanceUnits, cp.model(c.Model), stanceRoute, stanceCfg, &stanceUsage)
+			// Metered under the checkpoint, as in the stages before: a reply answered from it is not another call.
+			var stanceModel model.Model
+			if c.Model != nil {
+				stanceModel = cp.model(&model.Metered{Model: c.Model, Usage: usage, Day: day})
+			}
+			stanceRep, stanceErr := c.runDailyStancePassUnlocked(ctx, day, stanceDir, stanceUnits, stanceModel, stanceRoute, stanceCfg, nil)
 			if stanceErr != nil {
 				c.logf("daily %s stance pass error (mode=%s): %v", day, stanceMode, stanceErr)
 			}
@@ -1448,9 +1464,9 @@ func (c *Curator) dailyStancePhase(ctx context.Context, day string, stanceUnits 
 					day, stanceMode, stanceRep.Scanned, stanceRep.Extracted, stanceRep.Inserted, stanceRep.Updated, stanceRep.Superseded, stanceRep.Rejected, stanceRep.SkippedMetadataOnly, stanceRep.Yielded, stanceRep.YieldReason)
 			}
 			needPublish := stanceMode == StanceLayerOn && stanceRep.StateDirty
-			if stanceRep.Attempted > 0 || needPublish {
+			if usage.pending() || needPublish {
 				c.St.Lock()
-				stanceUsage.Flush(c.St)
+				usage.Flush(c.St)
 				if needPublish {
 					c.Publish()
 				}
@@ -1475,7 +1491,7 @@ func (c *Curator) dailyStancePhase(ctx context.Context, day string, stanceUnits 
 
 // resumeDailyStance finishes a day whose commit is done but whose stance pass was stopped: only the stance units kept
 // in the checkpoint are read, and those already answered are not asked again.
-func (c *Curator) resumeDailyStance(ctx context.Context, day string, cp *dailyCheckpoint) (*store.Run, error) {
+func (c *Curator) resumeDailyStance(ctx context.Context, day string, cp *dailyCheckpoint, usage *bufferedUsage) (*store.Run, error) {
 	live := c.Live
 	live.begin("daily", day, c.now())
 	defer live.end()
@@ -1488,7 +1504,13 @@ func (c *Curator) resumeDailyStance(ctx context.Context, day string, cp *dailyCh
 	}
 	c.logf("daily %s resumes after its commit: stance pass only (%d unit(s))", day, len(units))
 	cp.promoteSignalsSide(c.St.Dir) // a crash between the commit and the promotion left the staged copy
-	c.dailyStancePhase(ctx, day, units, stanceMode, cp)
+	if usage.pending() {
+		// What the stopped pass's calls used after its last save; the calls its commit holds are not noted again.
+		c.St.Lock()
+		usage.Flush(c.St)
+		c.St.Unlock()
+	}
+	c.dailyStancePhase(ctx, day, units, stanceMode, cp, usage)
 	run.Finished = c.now().UTC().Format(time.RFC3339)
 	return run, nil
 }

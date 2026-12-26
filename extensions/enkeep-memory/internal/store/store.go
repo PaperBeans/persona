@@ -382,6 +382,9 @@ type Usage struct {
 	Calls      int    `json:"calls"`
 	CacheRead  int    `json:"cache_read,omitempty"`
 	CacheWrite int    `json:"cache_write,omitempty"`
+	// JournalSeq is the last record of the daily usage journal (curate/usage_journal.go) this row holds
+	// (RecordJournaled); zero when it holds none.
+	JournalSeq int64 `json:"journal_seq,omitempty"`
 }
 
 // State is everything.
@@ -1717,20 +1720,55 @@ func (s *Store) Record(day, step string, in, out int) {
 
 // RecordCache keeps token usage and its cache portions by day and step (model.CacheUsage).
 func (s *Store) RecordCache(day, step string, in, out, cacheRead, cacheWrite int) {
-	_ = s.ensureLedgerLoadedLocked(LedgerDomainTelemetry)
-	s.MarkLedgerDirty(LedgerDomainTelemetry)
+	s.RecordJournaled(day, step, in, out, cacheRead, cacheWrite, 0)
+}
+
+// UsageJournalSeq is the last usage journal record any row holds: the journal numbers its next ones above it. Call it
+// with the store's lock held.
+func (s *Store) UsageJournalSeq() (int64, error) {
+	release, err := s.AcquireLedger(LedgerDomainTelemetry)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	var last int64
 	for _, u := range s.S.Usage {
-		if u.Day == day && u.Step == step {
-			u.In += in
-			u.Out += out
-			u.CacheRead += cacheRead
-			u.CacheWrite += cacheWrite
-			u.Calls++
-			return
+		if u != nil {
+			last = max(last, u.JournalSeq)
 		}
 	}
-	s.S.Usage = append(s.S.Usage, &Usage{Day: day, Step: step, In: in, Out: out, Calls: 1,
-		CacheRead: cacheRead, CacheWrite: cacheWrite})
+	return last, nil
+}
+
+// RecordJournaled is RecordCache for a call that is also record seq of the usage journal (zero: in no journal). A
+// record its row already holds is skipped, so the journal can be noted again whatever part of it reached the state
+// before; its records come in order. It reports whether the call was noted.
+func (s *Store) RecordJournaled(day, step string, in, out, cacheRead, cacheWrite int, seq int64) bool {
+	_ = s.ensureLedgerLoadedLocked(LedgerDomainTelemetry)
+	var row *Usage
+	for _, u := range s.S.Usage {
+		if u.Day == day && u.Step == step {
+			row = u
+			break
+		}
+	}
+	if seq > 0 && row != nil && seq <= row.JournalSeq {
+		return false
+	}
+	s.MarkLedgerDirty(LedgerDomainTelemetry)
+	if row == nil {
+		row = &Usage{Day: day, Step: step}
+		s.S.Usage = append(s.S.Usage, row)
+	}
+	row.In += in
+	row.Out += out
+	row.CacheRead += cacheRead
+	row.CacheWrite += cacheWrite
+	row.Calls++
+	if seq > 0 {
+		row.JournalSeq = seq
+	}
+	return true
 }
 
 // ItemsBy returns items in a stable order (by last seen, newest first).

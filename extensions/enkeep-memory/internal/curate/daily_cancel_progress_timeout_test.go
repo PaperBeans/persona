@@ -307,6 +307,7 @@ func TestDailyCancelProgress_PerStageAndSubstageMidLoopCancelResume(t *testing.T
 		t.Fatalf("reference RunDaily: %v", err)
 	}
 	wantPrint := ckptFingerprint(t, refDir)
+	wantUsage := ckptUsageRows(t, ref.St)
 
 	type cancelPoint struct {
 		name      string
@@ -404,6 +405,7 @@ func TestDailyCancelProgress_PerStageAndSubstageMidLoopCancelResume(t *testing.T
 				t.Fatalf("resumed RunDaily after %s: %v", pt.name, err)
 			}
 			assertCkptEqual(t, ckptFingerprint(t, dir), wantPrint, "resumed pass after "+pt.name)
+			assertCkptUsageEqual(t, ckptUsageRows(t, c2.St), wantUsage, "resumed pass after "+pt.name)
 		})
 	}
 }
