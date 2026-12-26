@@ -441,6 +441,8 @@ func (s *Service) AskPersonaStarted(_ context.Context, ix proto.Interaction) boo
 	return false
 }
 
+func (s *Service) SameMachine(a, b string) bool { return a == b }
+
 // AskState is the core's record of interaction id: the test's (state), else not ended and up.
 func (s *Service) AskState(id string) (ended, pending bool) {
 	if f := s.ch().state; f != nil {

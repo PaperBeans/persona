@@ -301,7 +301,7 @@ the node's confirmation path for suspected outbound writes.
 | B-L12a | layer.go | Layer.Menu, Layer.Owner, Layer.Recalled, Layer.View, Layer.StatusKept, Layer.ForgetStatus, Layer.Unpaired, Layer.LegacyRuns, Layer.Book | Dispatch commands and preserve pairing, recall, status and chat state. |
 | B-L10 | layer.go | Layer.Route, Layer.SetTarget, Layer.RememberThread, Layer.RememberTopicSession, Layer.Send, Layer.TopicAnchor | Resolve targets, topic anchors and remembered sessions before sending. |
 | B-L11 | layer.go | Layer.CardNudged, Layer.NudgeTick | Schedule nudges against existing card progress. |
-| B-L07 | layer.go | Layer.AskAnnounced, Layer.AskPost, Layer.AskWanted, Layer.AskEnded, Layer.AskDetached, Layer.AskBack, Layer.AsksCatchUp, Layer.AskCard, Layer.AnsweredCard | Reconcile pending questions by interaction ID, including delayed and detached cards. |
+| B-L07 | layer.go | Layer.AskAnnounced, Layer.AskPost, Layer.AskWanted, Layer.AskEnded, Layer.AskDetached, Layer.AskBack, Layer.AsksCatchUp, Layer.AskSessionVerified, Layer.AskCard, Layer.AnsweredCard | Reconcile pending questions by interaction ID, including delayed and detached cards. |
 | B-L12b | core.go | workerGroup.Add, workerGroup.Done, runLive.Abort, runLive.NextTurn | Drain in-flight work and retire the previous live cursor. |
 | B-L10 | thread_open.go | Layer.DecideTopicTodo | Decide against the existing topic and task. |
 | B-L10 | guest.go | Layer.Guest, Layer.GuestToolCall, Layer.GuestTick | Constrain guest tools, timing and output to the guest conversation. |

@@ -118,11 +118,8 @@ func (n *Node) cursorReadCalls(ctx context.Context, method, id string, params js
 		if err != nil {
 			return nil, err, true
 		}
-		want := textfmt.FirstNonEmpty(p.ItemID, p.ID)
-		for _, it := range s.Items() {
-			if it.ID == want {
-				return it, nil, true
-			}
+		if it, ok := s.ItemByID(textfmt.FirstNonEmpty(p.ItemID, p.ID)); ok {
+			return it, nil, true
 		}
 		return nil, &rpc.Error{Code: codeNotFound, Message: "no item"}, true
 	case "session.image", "session.visualization":
@@ -200,20 +197,18 @@ func (n *Node) cursorUnwatch(id string) {
 }
 
 func (n *Node) pushCursorItems(id string, before, now *cursor.Snapshot) {
-	if n.peer == nil || before != nil && now.ToSeq() == before.ToSeq() && now.History() == before.History() {
+	if n.peer == nil {
 		return
 	}
-	if before == nil || now.History() != before.History() {
+	items, fromSeq, toSeq, history, reset, changed := cursor.SnapshotDelta(before, now)
+	if !changed {
+		return
+	}
+	if reset {
 		_ = n.peer.NotifyBulk(context.Background(), "session.items",
-			withSpan(map[string]any{"session_id": id, "items": []proto.Item{}}, transcript.Span{History: now.History(), To: now.ToSeq()}, false))
+			withSpan(map[string]any{"session_id": id, "items": items}, transcript.Span{History: history, To: toSeq}, false))
 		return
-	}
-	var fresh []proto.Item
-	for _, it := range now.Items() {
-		if it.Seq > before.ToSeq() {
-			fresh = append(fresh, it)
-		}
 	}
 	_ = n.peer.NotifyBulk(context.Background(), "session.items",
-		withSpan(map[string]any{"session_id": id, "items": nonNil(fresh)}, transcript.Span{History: now.History(), From: before.ToSeq(), To: now.ToSeq()}, true))
+		withSpan(map[string]any{"session_id": id, "items": nonNil(items)}, transcript.Span{History: history, From: fromSeq, To: toSeq}, true))
 }

@@ -645,3 +645,38 @@ func TestListKeyContextInventory(t *testing.T) {
 		t.Fatal("inventory changes must publish even at constant totals")
 	}
 }
+
+func TestListKeyBotMark(t *testing.T) {
+	row := proto.Session{SessionID: "s1", Status: proto.StatusDone, UpdatedAt: time.Unix(100, 0)}
+	key := func() string { return ListKey([]proto.Session{row}, 0) }
+	plain := key()
+
+	row.SetBot(&proto.BotRef{ID: "b1", Name: "Helper", Home: true})
+	home := key()
+	if home == plain {
+		t.Fatal("adding bot mark must change ListKey")
+	}
+
+	row.SetBot(&proto.BotRef{ID: "b1", Name: "Reviewer", Home: true})
+	renamed := key()
+	if renamed == home {
+		t.Fatal("renaming bot must change ListKey")
+	}
+
+	row.SetBot(&proto.BotRef{ID: "b1", Name: "Reviewer", Home: false})
+	side := key()
+	if side == renamed {
+		t.Fatal("changing bot home flag must change ListKey")
+	}
+
+	row.SetBot(&proto.BotRef{ID: "b2", Name: "Reviewer", Home: false})
+	otherID := key()
+	if otherID == side {
+		t.Fatal("changing bot id must change ListKey")
+	}
+
+	row.SetBot(nil)
+	if key() != plain {
+		t.Fatal("clearing bot mark must restore the original ListKey")
+	}
+}

@@ -428,7 +428,7 @@ func (c *Component) finishConversationModel(ctx context.Context, machine, sid, p
 		if r.refusal != nil {
 			return "", r.refusal
 		}
-		return "", i18n.Err("assistant-start.launcher_no_substitute", i18n.Args{"launcher": name, "machine": where})
+		return "", noSubstitute(i18n.Args{"launcher": name, "machine": where}, sid != "" && picked)
 	}
 	launchers := r.Launchers
 	if !recovered && launchers == nil {
@@ -470,9 +470,18 @@ func (c *Component) finishConversationModel(ctx context.Context, machine, sid, p
 		if r.refusal != nil {
 			return "", r.refusal
 		}
-		return "", i18n.Err("assistant-start.launcher_no_substitute", i18n.Args{"launcher": name, "machine": where})
+		return "", noSubstitute(i18n.Args{"launcher": name, "machine": where}, sid != "" && picked)
 	}
 	return c.runInstead(ctx, machine, purpose, name, to, picked, params)
+}
+
+// noSubstitute refuses a message whose launcher can't run and has no substitute that can, and says where to choose another:
+// for a conversation with a launcher of its own (own) in that conversation, as changing the default does not move it.
+func noSubstitute(args i18n.Args, own bool) error {
+	if own {
+		return i18n.Err("assistant-start.launcher_no_substitute_own", args)
+	}
+	return i18n.Err("assistant-start.launcher_no_substitute", args)
 }
 
 // runInstead has params run on the owner's substitute to in place of launcher name, keeping their model where to has it,

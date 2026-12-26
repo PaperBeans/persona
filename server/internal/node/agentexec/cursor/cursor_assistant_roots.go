@@ -28,7 +28,7 @@ const (
 	assistantReclaimWait  = 2 * time.Second
 )
 
-var ErrAssistantInvalid = errors.New("invalid cursor assistant root binding")
+var errAssistantInvalid = errors.New("invalid cursor assistant root binding")
 
 type assistantRoot struct {
 	sessionID string
@@ -62,9 +62,9 @@ type AssistantRestoreHost interface {
 	CursorAssistantSessionCwd(sessionID string) string
 }
 
-// ReadonlyReportHost supplies Node-owned session and runtime ownership checks needed to
+// readonlyReportHost supplies Node-owned session and runtime ownership checks needed to
 // authorize narrow read-only internal report auto-approval in plan mode.
-type ReadonlyReportHost interface {
+type readonlyReportHost interface {
 	CursorACPEnabled() bool
 	IsSessionDispatchReadonly(sessionID string) bool
 	VerifyMCPAssistantLineage(workerPID int, assistantSessionID string) bool
@@ -76,7 +76,7 @@ type ReadonlyReportHost interface {
 // cursoracp_bridge_wire.go keeps a single thin seam instead of per-callback glue.
 type AssistantBridgeHost interface {
 	AssistantRestoreHost
-	ReadonlyReportHost
+	readonlyReportHost
 	NodeInfo() (bin, dir string)
 	PreCompactPath() string
 	PreCompactStore() *PreCompactStore
@@ -102,20 +102,20 @@ func WireAssistantBridge(b *ACPBridge, current func() AssistantBridgeHost) {
 	b.bindAssistantRoot = func(pid int, assistantSessionID, cwd string, alive func() bool) error {
 		h := current()
 		if h == nil {
-			return ErrAssistantDisabled
+			return errAssistantDisabled
 		}
-		return h.AssistantRootStore().Register(h, pid, assistantSessionID, cwd, alive)
+		return h.AssistantRootStore().register(h, pid, assistantSessionID, cwd, alive)
 	}
 	b.promoteAssistantRoot = func(pid int, fromSessionID, toSessionID string) error {
 		h := current()
 		if h == nil {
-			return ErrAssistantDisabled
+			return errAssistantDisabled
 		}
-		return h.AssistantRootStore().Promote(h, pid, fromSessionID, toSessionID)
+		return h.AssistantRootStore().promote(h, pid, fromSessionID, toSessionID)
 	}
 	b.unbindAssistantRoot = func(pid int) {
 		if h := current(); h != nil {
-			h.AssistantRootStore().Unregister(h, pid)
+			h.AssistantRootStore().unregister(h, pid)
 		}
 	}
 	b.verifyReadonlyReportCaller = func(sessionID, assistantSessionID string, workerPID int, dispatchReadonly bool) bool {
@@ -123,7 +123,7 @@ func WireAssistantBridge(b *ACPBridge, current func() AssistantBridgeHost) {
 		if h == nil {
 			return false
 		}
-		return VerifyReadonlyReportBound(h, sessionID, assistantSessionID, workerPID, dispatchReadonly)
+		return verifyReadonlyReportBound(h, sessionID, assistantSessionID, workerPID, dispatchReadonly)
 	}
 	b.isRuntimeAssistant = func(sessionID string) bool {
 		if h := current(); h != nil {
@@ -136,27 +136,27 @@ func WireAssistantBridge(b *ACPBridge, current func() AssistantBridgeHost) {
 		if h == nil {
 			return false, "assistant_disabled"
 		}
-		return h.AssistantRootStore().ReclaimAdopted(h, sessionID, extPID)
+		return h.AssistantRootStore().reclaimAdopted(h, sessionID, extPID)
 	}
 	b.closeAdoptedAssistantWorker = func(sessionID string) {
 		if h := current(); h != nil {
-			h.AssistantRootStore().CloseAdopted(h, sessionID)
+			h.AssistantRootStore().closeAdopted(h, sessionID)
 		}
 	}
-	b.assistantRecoveryState = func(sessionID string) (AssistantRecoveryState, bool) {
+	b.assistantRecoveryState = func(sessionID string) (cursorAssistantRecoveryState, bool) {
 		if h := current(); h != nil {
-			return h.AssistantRootStore().RecoveryOf(sessionID)
+			return h.AssistantRootStore().recoveryOf(sessionID)
 		}
-		return AssistantRecoveryState{}, false
+		return cursorAssistantRecoveryState{}, false
 	}
-	b.markAssistantRecovery = func(sessionID string, st AssistantRecoveryState) {
+	b.markAssistantRecovery = func(sessionID string, st cursorAssistantRecoveryState) {
 		if h := current(); h != nil {
-			h.AssistantRootStore().SetRecovery(sessionID, st)
+			h.AssistantRootStore().setRecovery(sessionID, st)
 		}
 	}
 	b.clearAssistantRecovery = func(sessionID string) {
 		if h := current(); h != nil {
-			h.AssistantRootStore().ClearRecovery(sessionID)
+			h.AssistantRootStore().clearRecovery(sessionID)
 		}
 	}
 	b.preCompactSnapshot = func(conv string) (PreCompactSnapshot, bool) {
@@ -183,7 +183,7 @@ func WireAssistantBridge(b *ACPBridge, current func() AssistantBridgeHost) {
 type AssistantRootStore struct {
 	mu             sync.Mutex
 	roots          map[int]assistantRoot
-	recovery       map[string]AssistantRecoveryState
+	recovery       map[string]cursorAssistantRecoveryState
 	authorityReady atomic.Bool
 	persistMu      sync.Mutex
 
@@ -197,11 +197,6 @@ type AssistantRootStore struct {
 // SetAuthorityReady marks whether hub-backed sessionState has been loaded.
 func (s *AssistantRootStore) SetAuthorityReady(ready bool) {
 	s.authorityReady.Store(ready)
-}
-
-// AuthorityReady reports whether hub-backed sessionState has been loaded.
-func (s *AssistantRootStore) AuthorityReady() bool {
-	return s.authorityReady.Load()
 }
 
 func (s *AssistantRootStore) selfPID() int {
@@ -263,23 +258,23 @@ func (s *AssistantRootStore) CollectCallerRoots(enabled bool, fn func(pid int, s
 }
 
 // Register binds a live cursor-agent acp worker root PID to an explicit assistant session ID.
-func (s *AssistantRootStore) Register(host AssistantRestoreHost, pid int, sessionID, cwd string, alive func() bool) error {
+func (s *AssistantRootStore) register(host AssistantRestoreHost, pid int, sessionID, cwd string, alive func() bool) error {
 	if s == nil || host == nil || !host.CursorACPEnabled() {
-		return ErrAssistantDisabled
+		return errAssistantDisabled
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	if pid <= 1 || sessionID == "" || alive == nil || !alive() {
-		return ErrAssistantInvalid
+		return errAssistantInvalid
 	}
 	start := s.startMarkOf(pid)
 	s.mu.Lock()
 	if !host.CursorACPEnabled() {
 		s.mu.Unlock()
-		return ErrAssistantDisabled
+		return errAssistantDisabled
 	}
 	if !alive() {
 		s.mu.Unlock()
-		return ErrAssistantInvalid
+		return errAssistantInvalid
 	}
 	if prev, exists := s.roots[pid]; exists && prev.sessionID != sessionID &&
 		prev.alive != nil && prev.alive() && (prev.start == "" || start == "" || prev.start == start) {
@@ -305,20 +300,20 @@ func (s *AssistantRootStore) Register(host AssistantRestoreHost, pid int, sessio
 }
 
 // Promote atomically upgrades a pending startup root binding to the authoritative Cursor ACP session ID.
-func (s *AssistantRootStore) Promote(host AssistantRestoreHost, pid int, fromSessionID, toSessionID string) error {
+func (s *AssistantRootStore) promote(host AssistantRestoreHost, pid int, fromSessionID, toSessionID string) error {
 	if s == nil || host == nil || !host.CursorACPEnabled() {
-		return ErrAssistantDisabled
+		return errAssistantDisabled
 	}
 	fromSessionID = strings.TrimSpace(fromSessionID)
 	toSessionID = strings.TrimSpace(toSessionID)
 	if pid <= 1 || fromSessionID == "" || toSessionID == "" {
-		return ErrAssistantInvalid
+		return errAssistantInvalid
 	}
 	start := s.startMarkOf(pid)
 	s.mu.Lock()
 	if !host.CursorACPEnabled() {
 		s.mu.Unlock()
-		return ErrAssistantDisabled
+		return errAssistantDisabled
 	}
 	prev, exists := s.roots[pid]
 	if !exists || prev.sessionID != fromSessionID {
@@ -330,7 +325,7 @@ func (s *AssistantRootStore) Promote(host AssistantRestoreHost, pid int, fromSes
 		recs := s.snapshotRecordsLocked()
 		s.mu.Unlock()
 		s.persist(host.CursorAssistantRootsPath(), recs)
-		return ErrAssistantInvalid
+		return errAssistantInvalid
 	}
 	prev.sessionID = toSessionID
 	s.roots[pid] = prev
@@ -342,7 +337,7 @@ func (s *AssistantRootStore) Promote(host AssistantRestoreHost, pid int, fromSes
 }
 
 // Unregister removes pid from the live root binding table and persists the updated snapshot.
-func (s *AssistantRootStore) Unregister(host AssistantRestoreHost, pid int) {
+func (s *AssistantRootStore) unregister(host AssistantRestoreHost, pid int) {
 	if s == nil || pid <= 1 {
 		return
 	}
@@ -359,7 +354,7 @@ func (s *AssistantRootStore) Unregister(host AssistantRestoreHost, pid int) {
 	}
 }
 
-func (s *AssistantRootStore) SetRecovery(sessionID string, st AssistantRecoveryState) {
+func (s *AssistantRootStore) setRecovery(sessionID string, st cursorAssistantRecoveryState) {
 	if s == nil {
 		return
 	}
@@ -369,27 +364,27 @@ func (s *AssistantRootStore) SetRecovery(sessionID string, st AssistantRecoveryS
 	}
 	s.mu.Lock()
 	if s.recovery == nil {
-		s.recovery = make(map[string]AssistantRecoveryState)
+		s.recovery = make(map[string]cursorAssistantRecoveryState)
 	}
 	s.recovery[sessionID] = st
 	s.mu.Unlock()
 }
 
-func (s *AssistantRootStore) RecoveryOf(sessionID string) (AssistantRecoveryState, bool) {
+func (s *AssistantRootStore) recoveryOf(sessionID string) (cursorAssistantRecoveryState, bool) {
 	if s == nil {
-		return AssistantRecoveryState{}, false
+		return cursorAssistantRecoveryState{}, false
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return AssistantRecoveryState{}, false
+		return cursorAssistantRecoveryState{}, false
 	}
 	s.mu.Lock()
 	st, ok := s.recovery[sessionID]
 	s.mu.Unlock()
-	return st, ok && st.Active()
+	return st, ok && st.active()
 }
 
-func (s *AssistantRootStore) ClearRecovery(sessionID string) {
+func (s *AssistantRootStore) clearRecovery(sessionID string) {
 	if s == nil {
 		return
 	}
@@ -589,8 +584,8 @@ func (s *AssistantRootStore) Restore(host AssistantRestoreHost) {
 			changed = true
 			sid := strings.TrimSpace(rec.SessionID)
 			if reason != "worker_not_alive" && reason != "assistant_disabled" && host.IsAuthoritativeCursorAssistantSession(sid) {
-				msg, canClose := AssistantRecoveryMessage(reason, rec.PID)
-				s.SetRecovery(sid, AssistantRecoveryState{
+				msg, canClose := cursorAssistantRecoveryMessage(reason, rec.PID)
+				s.setRecovery(sid, cursorAssistantRecoveryState{
 					Reason:         reason,
 					Message:        msg,
 					StalePID:       rec.PID,
@@ -633,9 +628,9 @@ func (s *AssistantRootStore) Restore(host AssistantRestoreHost) {
 	}
 }
 
-// ReclaimAdopted safely terminates a verified post-exec cursor-agent assistant worker holding
+// reclaimAdopted safely terminates a verified post-exec cursor-agent assistant worker holding
 // store.db so ACPBridge can cold-reload the same session via ACP session/load.
-func (s *AssistantRootStore) ReclaimAdopted(host AssistantRestoreHost, sessionID string, extPID int) (bool, string) {
+func (s *AssistantRootStore) reclaimAdopted(host AssistantRestoreHost, sessionID string, extPID int) (bool, string) {
 	if s == nil || host == nil || !host.CursorACPEnabled() {
 		return false, "assistant_disabled"
 	}
@@ -665,23 +660,23 @@ func (s *AssistantRootStore) ReclaimAdopted(host AssistantRestoreHost, sessionID
 	canonicalStart, reason, ok := s.verifyRecord(host, rec, s.parentPIDFunc(), selfPID)
 	if !ok {
 		if reason == "worker_not_alive" {
-			s.Unregister(host, extPID)
+			s.unregister(host, extPID)
 			return true, ""
 		}
-		s.Unregister(host, extPID)
+		s.unregister(host, extPID)
 		return false, reason
 	}
 
 	if err := s.terminatePID(extPID, canonicalStart); err != nil {
 		return false, "reclaim_failed"
 	}
-	s.Unregister(host, extPID)
-	s.ClearRecovery(sessionID)
+	s.unregister(host, extPID)
+	s.clearRecovery(sessionID)
 	return true, ""
 }
 
-// CloseAdopted terminates any verified adopted worker roots belonging to sessionID.
-func (s *AssistantRootStore) CloseAdopted(host AssistantRestoreHost, sessionID string) {
+// closeAdopted terminates any verified adopted worker roots belonging to sessionID.
+func (s *AssistantRootStore) closeAdopted(host AssistantRestoreHost, sessionID string) {
 	if s == nil {
 		return
 	}
@@ -698,14 +693,14 @@ func (s *AssistantRootStore) CloseAdopted(host AssistantRestoreHost, sessionID s
 	}
 	s.mu.Unlock()
 	for _, pid := range pids {
-		_, _ = s.ReclaimAdopted(host, sessionID, pid)
+		_, _ = s.reclaimAdopted(host, sessionID, pid)
 	}
 }
 
-// VerifyReadonlyReportBound authoritatively verifies whether a live Cursor ACP worker is a
+// verifyReadonlyReportBound authoritatively verifies whether a live Cursor ACP worker is a
 // Node-bound read-only Persona session eligible for narrow auto-approval of pure internal
 // completion/handoff reports in plan mode. Every branch fails closed.
-func VerifyReadonlyReportBound(host ReadonlyReportHost, sessionID, assistantSessionID string, workerPID int, dispatchReadonly bool) bool {
+func verifyReadonlyReportBound(host readonlyReportHost, sessionID, assistantSessionID string, workerPID int, dispatchReadonly bool) bool {
 	if host == nil {
 		return false
 	}

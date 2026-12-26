@@ -7,12 +7,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.test.core.app.ApplicationProvider
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodes
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -20,6 +28,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.semantics.Role
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
@@ -59,6 +68,7 @@ import persona.core.contracts.api.TaskTrustKind
 import persona.core.designsystem.AppStyle
 import persona.core.designsystem.LocalManagerRoster
 import persona.core.designsystem.PersonaTheme
+import persona.feature.assistant.R
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35], qualifiers = "en-w411dp-h900dp")
@@ -617,6 +627,41 @@ class AssistantGovernanceTest {
         rule.onNodeWithTag("governance-cleanup-card").assertIsDisplayed()
         rule.onNodeWithTag("governance-delivery-gate").assertDoesNotExist()
         rule.onNodeWithText("Task governance").assertDoesNotExist()
+    }
+
+    @Test fun unknownReplyWakeModeIsShownWithoutCoercingToImmediate() {
+        val hub = FakeGovernanceManagement().apply {
+            config = config.copy(agentReplyWakeDefault = "future_wake_mode")
+        }
+        val roster = ManagerRoster(listOf(HubManager("assistant", "Persona", online = true, isDefault = true)), "assistant")
+
+        rule.setContent {
+            PersonaTheme(darkTheme = false, reduceMotion = true, style = AppStyle.Glass) {
+                CompositionLocalProvider(LocalManagerRoster provides roster) {
+                    AssistantSettingsScreen(management = hub, machines = emptyList(), onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("governance-reply-wake-default"))
+        rule.onNodeWithTag("governance-reply-wake-default").assertIsDisplayed()
+        // The unknown wire value stays visible as its own state, and no known segment is selected.
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val hasTabRole = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+        rule.onNodeWithText("future_wake_mode").assertIsDisplayed()
+        val immediateLabel = context.getString(R.string.assistant_governance_reply_wake_immediate)
+        val noneLabel = context.getString(R.string.assistant_governance_reply_wake_none)
+        val immediate = rule.onAllNodes(
+            hasTabRole and hasAnyAncestor(hasTestTag("governance-reply-wake-default")) and
+                hasText(immediateLabel),
+        )
+        immediate.assertCountEquals(1)
+        immediate.onFirst().assertIsNotSelected()
+        rule.onNode(
+            hasTabRole and hasAnyAncestor(hasTestTag("governance-reply-wake-default")) and
+                hasText(noneLabel),
+        ).assertIsNotSelected()
     }
 
     @Test fun legacyHubWithOtherTaskControlsStillHidesCompletionGateCard() {

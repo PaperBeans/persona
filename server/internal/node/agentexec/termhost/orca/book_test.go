@@ -343,3 +343,75 @@ func TestChatOf(t *testing.T) {
 		}
 	}
 }
+
+// ClosedRow carries bot {id, name, home} for bot chats and omits it for non-bot chats. The book preserves BotID, Name
+// and Home across refreshes before the bots' list runs, follows Home to a new Home Chat on reset, updates Name on
+// rename, and keeps the last mark across restarts while Orca is away (#42034).
+func TestBookAndClosedRowBotMarks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "chats.json")
+	b := OpenBook(path)
+	now := time.Unix(1_700_000_000, 0)
+
+	// Non-bot chat has no bot mark.
+	b.Note(Entry{Orca: "plain-1", Agent: "claude", Cwd: "/w/app", Space: "repo::/w/app", Title: "Refactor"}, now)
+	if row := ClosedRow(mustEntry(t, b, "plain-1")); row.Bot != nil {
+		t.Fatalf("non-bot row unexpectedly carried bot: %+v", row.Bot)
+	}
+
+	// Bot Home Chat and side chat carry their marks.
+	home := Entry{Orca: "home-1", Agent: "claude", Cwd: "/home/example/.orca/bots/bot", Space: "folder:b1",
+		SpaceName: "Helper", Title: "Home", BotID: "bot-1", Bot: "Helper", Home: true}
+	side := Entry{Orca: "side-1", Agent: "claude", Cwd: "/home/example/.orca/bots/bot", Space: "folder:b1",
+		SpaceName: "Helper", Title: "Fix bug", BotID: "bot-1", Bot: "Helper", Home: false}
+	b.Note(home, now)
+	b.Note(side, now)
+
+	// Before the bots' list runs again, worktree.ps may supply only the name without BotID (even on a renamed Home Chat).
+	b.Note(Entry{Orca: "home-1", Agent: "claude", Cwd: home.Cwd, Space: home.Space, Title: "Operations", Bot: "Helper"}, now.Add(time.Second))
+	if row := ClosedRow(mustEntry(t, b, "home-1")); row.Bot == nil || *row.Bot != (orcawire.BotRef{ID: "bot-1", Name: "Helper", Home: true}) {
+		t.Fatalf("home mark lost before bots read: %+v", row.Bot)
+	}
+
+	// Between reads when neither name nor id is supplied, the previous mark stands.
+	b.Note(Entry{Orca: "side-1", Agent: "claude", Cwd: side.Cwd, Space: side.Space, Title: "Fix bug"}, now.Add(2*time.Second))
+	if row := ClosedRow(mustEntry(t, b, "side-1")); row.Bot == nil || *row.Bot != (orcawire.BotRef{ID: "bot-1", Name: "Helper", Home: false}) {
+		t.Fatalf("side mark lost between reads: %+v", row.Bot)
+	}
+
+	// Bot rename updates Name while keeping BotID and Home.
+	b.Note(Entry{Orca: "home-1", Agent: "claude", Cwd: home.Cwd, Space: home.Space, Title: "Home", BotID: "bot-1", Bot: "Reviewer", Home: true}, now.Add(3*time.Second))
+	if row := ClosedRow(mustEntry(t, b, "home-1")); row.Bot == nil || *row.Bot != (orcawire.BotRef{ID: "bot-1", Name: "Reviewer", Home: true}) {
+		t.Fatalf("renamed bot mark: %+v", row.Bot)
+	}
+
+	// New Home Chat clears Home on the previous Home Chat while keeping its bot identity.
+	b.Note(Entry{Orca: "home-2", Agent: "claude", Cwd: home.Cwd, Space: home.Space, Title: "Home", BotID: "bot-1", Bot: "Reviewer", Home: true}, now.Add(4*time.Second))
+	if row := ClosedRow(mustEntry(t, b, "home-1")); row.Bot == nil || *row.Bot != (orcawire.BotRef{ID: "bot-1", Name: "Reviewer", Home: false}) {
+		t.Fatalf("old home after reset: %+v", row.Bot)
+	}
+	if row := ClosedRow(mustEntry(t, b, "home-2")); row.Bot == nil || *row.Bot != (orcawire.BotRef{ID: "bot-1", Name: "Reviewer", Home: true}) {
+		t.Fatalf("new home after reset: %+v", row.Bot)
+	}
+
+	// Flush and reload (Orca stopped / node restarted): the last marks stand.
+	b.Flush(now.Add(5*time.Second), true)
+	reloaded := OpenBook(path)
+	if row := ClosedRow(mustEntry(t, reloaded, "home-2")); row.Bot == nil || *row.Bot != (orcawire.BotRef{ID: "bot-1", Name: "Reviewer", Home: true}) {
+		t.Fatalf("reloaded home mark: %+v", row.Bot)
+	}
+	if row := ClosedRow(mustEntry(t, reloaded, "home-1")); row.Bot == nil || *row.Bot != (orcawire.BotRef{ID: "bot-1", Name: "Reviewer", Home: false}) {
+		t.Fatalf("reloaded old home mark: %+v", row.Bot)
+	}
+	if row := ClosedRow(mustEntry(t, reloaded, "plain-1")); row.Bot != nil {
+		t.Fatalf("reloaded non-bot row carried bot: %+v", row.Bot)
+	}
+}
+
+func mustEntry(t *testing.T, b *Book, orca string) Entry {
+	t.Helper()
+	e, ok := b.Entry(orca)
+	if !ok {
+		t.Fatalf("entry %q missing from book", orca)
+	}
+	return e
+}

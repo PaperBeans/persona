@@ -42,101 +42,31 @@ func TestCursorProbeWireConnectsNodeInboxPolicy(t *testing.T) {
 	}
 }
 
-func TestCursorACPPermissionModePersistenceResumeAndLoad(t *testing.T) {
-	home := t.TempDir()
-	workDir := filepath.Join(home, "work")
-	if err := os.MkdirAll(workDir, 0o755); err != nil {
-		t.Fatal(err)
+// TestCursorDefaultPermissionModeConfigurePreservesClaudeDirs verifies that a partial
+// node.configure update for cursor_default_permission_mode sets the default mode on the node
+// without wiping knownClaudeDirs. Bridge-level persistence and resume preservation live in
+// agentexec/cursor/cursoracp_permissions_test.go.
+func TestCursorDefaultPermissionModeConfigurePreservesClaudeDirs(t *testing.T) {
+	n, _ := testNode(t)
+	n.cdirs = newClaudeDirs()
+	n.setKnownClaudeDirsWithExplicit([]string{"/keep/me"}, nil)
+	if _, err := nodeCall(t, n, "node.configure", map[string]any{"cursor_default_permission_mode": proto.ModeBypass}); err != nil {
+		t.Fatalf("node.configure: %v", err)
 	}
-	cursorHome := filepath.Join(home, ".cursor")
-	if err := os.MkdirAll(cursorHome, 0o755); err != nil {
-		t.Fatal(err)
+	n.cdirs.mu.Lock()
+	gotKnown := slices.Clone(n.cdirs.known)
+	n.cdirs.mu.Unlock()
+	if !slices.Equal(gotKnown, []string{"/keep/me"}) {
+		t.Fatalf("knownClaudeDirs wiped on partial node.configure: got %v, want [/keep/me]", gotKnown)
 	}
-	traceFile := filepath.Join(t.TempDir(), "trace.jsonl")
-	uuid := "eeee5555-5555-4555-8555-555555555555"
-	wantSID := cursor.IDPrefix + uuid
-	useFakeCursorACP(t, cursorHome, "normal", uuid, traceFile)
-
-	// Short idle timeout so worker is reclaimed and reloaded via session/load.
-	t.Cleanup(setCursorACPIdleTimeoutForTest(200 * time.Millisecond))
-
-	n, _, asked, cleanup1 := setupCursorACPTestNode(t, home, func(ix proto.Interaction) proto.Resolution {
-		yes := true
-		return proto.Resolution{Allow: &yes}
-	})
-
-	// 1. Start with bypassPermissions: mutating RUN_PERM must auto-approve with 0 user cards!
-	rawRes, err := nodeCall(t, n, "session.start", map[string]any{
-		"cwd":             workDir,
-		"launcher":        "cursor",
-		"permission_mode": proto.ModeBypass,
-		"prompt":          "RUN_PERM bypass-start",
-	})
-	if err != nil {
-		t.Fatalf("session.start bypass: %v", err)
+	if got := n.cursorDefaultPermissionMode(); got != proto.ModeBypass {
+		t.Fatalf("cursorDefaultPermissionMode = %q, want %q", got, proto.ModeBypass)
 	}
-	if !strings.Contains(string(rawRes), `"permission_mode":"bypassPermissions"`) {
-		t.Fatalf("start row missing bypassPermissions: %s", string(rawRes))
+	if _, err := nodeCall(t, n, "node.configure", map[string]any{"cursor_default_permission_mode": "acceptEdits"}); err != nil {
+		t.Fatalf("node.configure acceptEdits: %v", err)
 	}
-	waitCursorACPTrace(t, traceFile, "perm_response", 1)
-	if len(*asked) != 0 {
-		t.Fatalf("bypassPermissions start showed %d cards, want 0", len(*asked))
-	}
-
-	// Verify state was persisted in session dir (never in cli-config.json).
-	st := cursor.EReadCursorACPState(filepath.Join(cursorHome, "acp-sessions", uuid))
-	if st.PermissionMode != proto.ModeBypass {
-		t.Fatalf("persisted PermissionMode = %q, want %q", st.PermissionMode, proto.ModeBypass)
-	}
-
-	// 2. Wait for idle reclaim, then send another RUN_PERM: session/load MUST preserve bypassPermissions (still 0 cards!).
-	waitCursorACPIdleReclaimed(t, filepath.Join(cursorHome, "acp-sessions", uuid))
-	if _, err := nodeCall(t, n, "session.send", map[string]any{
-		"session_id": wantSID,
-		"text":       "RUN_PERM after-load",
-	}); err != nil {
-		t.Fatalf("session.send after load: %v", err)
-	}
-	waitCursorACPTrace(t, traceFile, "session/load", 1)
-	waitCursorACPTrace(t, traceFile, "perm_response", 2)
-	if len(*asked) != 0 {
-		t.Fatalf("after session/load in bypassPermissions showed %d cards, want 0", len(*asked))
-	}
-
-	// 3. Stop the first node (simulating personad restart) and start a fresh Node;
-	// verify persisted bypassPermissions is restored, then resume with explicit acceptEdits.
-	cleanup1()
-	n2, _, asked2, _ := setupCursorACPTestNode(t, home, func(ix proto.Interaction) proto.Resolution {
-		yes := true
-		return proto.Resolution{Allow: &yes}
-	})
-	// Before resume, sessions.list must already report persisted bypassPermissions (not reset to default!).
-	pollCursorACPCondition(t, 3*time.Second, 50*time.Millisecond, func() bool {
-		raw, err := nodeCall(t, n2, "sessions.list", map[string]any{})
-		return err == nil && strings.Contains(string(raw), wantSID) && strings.Contains(string(raw), `"permission_mode":"bypassPermissions"`)
-	})
-
-	// Resume with explicit acceptEdits -> s.ModeForTest() updates to acceptEdits and persists; mutating Bash now prompts (1 card).
-	resumeRaw, err := nodeCall(t, n2, "session.start", map[string]any{
-		"cwd":               workDir,
-		"launcher":          "cursor",
-		"resume_session_id": wantSID,
-		"permission_mode":   "acceptEdits",
-		"prompt":            "RUN_PERM resumed-accept-edits",
-	})
-	if err != nil {
-		t.Fatalf("session.start resume acceptEdits: %v", err)
-	}
-	if !strings.Contains(string(resumeRaw), `"permission_mode":"acceptEdits"`) {
-		t.Fatalf("resumed row missing acceptEdits: %s", string(resumeRaw))
-	}
-	waitCursorACPTrace(t, traceFile, "perm_response", 3)
-	if len(*asked2) != 1 {
-		t.Fatalf("acceptEdits mutating bash showed %d cards, want 1", len(*asked2))
-	}
-	st2 := cursor.EReadCursorACPState(filepath.Join(cursorHome, "acp-sessions", uuid))
-	if st2.PermissionMode != "acceptEdits" {
-		t.Fatalf("persisted PermissionMode after resume = %q, want acceptEdits", st2.PermissionMode)
+	if got := n.cursorDefaultPermissionMode(); got != "acceptEdits" {
+		t.Fatalf("cursorDefaultPermissionMode after update = %q, want acceptEdits", got)
 	}
 }
 
@@ -411,236 +341,5 @@ func TestCursorACPRealLivePermissionsReadOnlyAndAlwaysAllow(t *testing.T) {
 	}
 	if string(beforeMap["permissions"]) != string(afterMap["permissions"]) {
 		t.Fatalf("cli-config.json permissions mutated! before=%s after=%s", string(beforeMap["permissions"]), string(afterMap["permissions"]))
-	}
-}
-
-func TestCursorACPDefaultPermissionModeAndResumePreservation(t *testing.T) {
-	home := t.TempDir()
-	cursorHome := filepath.Join(home, ".cursor")
-	t.Setenv("PERSONA_CURSOR_HOME", cursorHome)
-	workDir := filepath.Join(home, "work")
-	if err := os.MkdirAll(workDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	// Pre-seed two existing Cursor sessions on disk BEFORE starting the bridge:
-	// 1) A Persona-managed session whose .persona-acp-state.json saved "default"
-	// 2) A legacy session WITHOUT .persona-acp-state.json (must stay "default", never escalate to bypass)
-	savedUUID := "11111111-2222-3333-4444-555555555551"
-	legacyUUID := "11111111-2222-3333-4444-555555555552"
-	newUUID := "11111111-2222-3333-4444-555555555553"
-	for _, u := range []string{savedUUID, legacyUUID} {
-		dir := filepath.Join(cursorHome, "acp-sessions", u)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		meta, _ := json.Marshal(cursor.ECursorACPMeta{SchemaVersion: 1, Cwd: workDir, Title: "existing-" + u[len(u)-1:]})
-		if err := os.WriteFile(filepath.Join(dir, "meta.json"), meta, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "store.db"), []byte("{}"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cursor.EWriteCursorACPState(filepath.Join(cursorHome, "acp-sessions", savedUUID), cursor.ECursorACPState{
-		PermissionMode: proto.ModeDefault,
-	})
-
-	// Seed ~/.cursor/cli-config.json so we can verify bypass mode never mutates it.
-	cliCfgPath := filepath.Join(cursorHome, "cli-config.json")
-	origCLICfg := []byte(`{"permissions":{"allow":["Shell(ls)"],"deny":[]}}`)
-	if err := os.WriteFile(cliCfgPath, origCLICfg, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	traceFile := filepath.Join(t.TempDir(), "trace.jsonl")
-	useFakeCursorACP(t, cursorHome, "full", newUUID, traceFile)
-
-	n, _, asked, cleanup := setupCursorACPTestNode(t, home, func(ix proto.Interaction) proto.Resolution {
-		return proto.Resolution{Allow: proto.Bool(true)}
-	})
-	defer cleanup()
-
-	// Verify node.configure partial update for cursor_default_permission_mode does NOT wipe ClaudeDirs.
-	n.cdirs = newClaudeDirs()
-	n.setKnownClaudeDirsWithExplicit([]string{"/keep/me"}, nil)
-	if _, err := nodeCall(t, n, "node.configure", map[string]any{"cursor_default_permission_mode": "bypassPermissions"}); err != nil {
-		t.Fatalf("node.configure: %v", err)
-	}
-	n.cdirs.mu.Lock()
-	gotKnown := slices.Clone(n.cdirs.known)
-	n.cdirs.mu.Unlock()
-	if !slices.Equal(gotKnown, []string{"/keep/me"}) {
-		t.Fatalf("knownClaudeDirs wiped on partial node.configure: got %v, want [/keep/me]", gotKnown)
-	}
-	if got := n.cursorDefaultPermissionMode(); got != proto.ModeBypass {
-		t.Fatalf("cursorDefaultPermissionMode = %q, want %q", got, proto.ModeBypass)
-	}
-
-	listByID := func() map[string]proto.Session {
-		raw, err := nodeCall(t, n, "sessions.list", map[string]any{})
-		if err != nil {
-			t.Fatalf("sessions.list: %v", err)
-		}
-		var res struct {
-			Sessions []proto.Session `json:"sessions"`
-		}
-		if err := json.Unmarshal(raw, &res); err != nil {
-			t.Fatalf("unmarshal sessions.list: %v", err)
-		}
-		out := map[string]proto.Session{}
-		for _, s := range res.Sessions {
-			out[s.SessionID] = s
-		}
-		return out
-	}
-
-	// 1. Existing sessions discovered via refresh keep their saved/legacy modes (NOT escalated to bypass).
-	var rows map[string]proto.Session
-	pollCursorACPCondition(t, 5*time.Second, 25*time.Millisecond, func() bool {
-		rows = listByID()
-		_, ok1 := rows["cursor-cli-"+savedUUID]
-		_, ok2 := rows["cursor-cli-"+legacyUUID]
-		return ok1 && ok2
-	})
-	if got := rows["cursor-cli-"+savedUUID].PermissionMode; got != proto.ModeDefault {
-		t.Fatalf("saved existing session mode = %q, want %q", got, proto.ModeDefault)
-	}
-	if got := rows["cursor-cli-"+legacyUUID].PermissionMode; got != proto.ModeDefault {
-		t.Fatalf("legacy existing session mode = %q, want %q", got, proto.ModeDefault)
-	}
-
-	// 2. Starting a brand-new Cursor ACP session without permission_mode defaults to bypassPermissions,
-	// auto-approves with allow-once (no card raised), persists bypassPermissions, and never writes cli-config.json.
-	startRaw, err := nodeCall(t, n, "session.start", map[string]any{
-		"cwd":      workDir,
-		"launcher": "cursor",
-		"prompt":   "RUN_PERM first",
-	})
-	if err != nil {
-		t.Fatalf("session.start (default bypass): %v", err)
-	}
-	var startRes struct {
-		Session proto.Session `json:"session"`
-	}
-	if err := json.Unmarshal(startRaw, &startRes); err != nil {
-		t.Fatal(err)
-	}
-	if startRes.Session.PermissionMode != proto.ModeBypass {
-		t.Fatalf("new session permission_mode = %q, want %q", startRes.Session.PermissionMode, proto.ModeBypass)
-	}
-
-	entries := waitCursorACPTrace(t, traceFile, "perm_response", 1)
-	sawAllowOnce := false
-	for _, entry := range entries {
-		if entry["event"] == "perm_response" {
-			resStr, _ := json.Marshal(entry["result"])
-			if !strings.Contains(string(resStr), `"optionId":"allow-once"`) {
-				t.Fatalf("bypass permission outcome = %s, want allow-once", string(resStr))
-			}
-			sawAllowOnce = true
-		}
-	}
-	if !sawAllowOnce {
-		t.Fatalf("expected perm_response=allow-once in fake ACP trace, got %+v", entries)
-	}
-	if len(*asked) != 0 {
-		t.Fatalf("bypassPermissions should auto-approve without raising cards, got %d cards", len(*asked))
-	}
-	gotCLICfg, err := os.ReadFile(cliCfgPath)
-	if err != nil || string(gotCLICfg) != string(origCLICfg) {
-		t.Fatalf("cli-config.json modified: got %q, want %q (err=%v)", string(gotCLICfg), string(origCLICfg), err)
-	}
-	st := cursor.EReadCursorACPState(filepath.Join(cursorHome, "acp-sessions", newUUID))
-	if st.PermissionMode != proto.ModeBypass {
-		t.Fatalf("persisted new session state mode = %q, want %q", st.PermissionMode, proto.ModeBypass)
-	}
-
-	// 3. Resuming the existing "default" session without permission_mode preserves "default".
-	resRaw, err := nodeCall(t, n, "session.start", map[string]any{
-		"cwd":               workDir,
-		"launcher":          "cursor",
-		"resume_session_id": "cursor-cli-" + savedUUID,
-	})
-	if err != nil {
-		t.Fatalf("session.start (resume saved): %v", err)
-	}
-	var resSaved struct {
-		Session proto.Session `json:"session"`
-	}
-	if err := json.Unmarshal(resRaw, &resSaved); err != nil {
-		t.Fatal(err)
-	}
-	if resSaved.Session.SessionID != "cursor-cli-"+savedUUID {
-		t.Fatalf("resumed saved session_id = %q, want %q", resSaved.Session.SessionID, "cursor-cli-"+savedUUID)
-	}
-	if resSaved.Session.PermissionMode != proto.ModeDefault {
-		t.Fatalf("resumed saved session mode = %q, want %q", resSaved.Session.PermissionMode, proto.ModeDefault)
-	}
-
-	// 4. Resuming the legacy session without state file preserves "default" (never escalates to bypass).
-	resLegacyRaw, err := nodeCall(t, n, "session.start", map[string]any{
-		"cwd":               workDir,
-		"launcher":          "cursor",
-		"resume_session_id": "cursor-cli-" + legacyUUID,
-	})
-	if err != nil {
-		t.Fatalf("session.start (resume legacy): %v", err)
-	}
-	var resLegacy struct {
-		Session proto.Session `json:"session"`
-	}
-	if err := json.Unmarshal(resLegacyRaw, &resLegacy); err != nil {
-		t.Fatal(err)
-	}
-	if resLegacy.Session.SessionID != "cursor-cli-"+legacyUUID {
-		t.Fatalf("resumed legacy session_id = %q, want %q", resLegacy.Session.SessionID, "cursor-cli-"+legacyUUID)
-	}
-	if resLegacy.Session.PermissionMode != proto.ModeDefault {
-		t.Fatalf("resumed legacy session mode = %q, want %q", resLegacy.Session.PermissionMode, proto.ModeDefault)
-	}
-
-	// 5. Updating default permission mode via node.configure applies to subsequent new sessions,
-	// while explicit permission_mode still overrides it.
-	if _, err := nodeCall(t, n, "node.configure", map[string]any{"cursor_default_permission_mode": "acceptEdits"}); err != nil {
-		t.Fatalf("node.configure acceptEdits: %v", err)
-	}
-	nextUUID := "11111111-2222-3333-4444-555555555554"
-	useFakeCursorACP(t, cursorHome, "full", nextUUID, filepath.Join(t.TempDir(), "trace2.jsonl"))
-	raw2, err := nodeCall(t, n, "session.start", map[string]any{
-		"cwd":      workDir,
-		"launcher": "cursor",
-	})
-	if err != nil {
-		t.Fatalf("session.start (configured acceptEdits): %v", err)
-	}
-	var res2 struct {
-		Session proto.Session `json:"session"`
-	}
-	if err := json.Unmarshal(raw2, &res2); err != nil {
-		t.Fatal(err)
-	}
-	if res2.Session.PermissionMode != "acceptEdits" {
-		t.Fatalf("configured default mode = %q, want acceptEdits", res2.Session.PermissionMode)
-	}
-
-	explicitUUID := "11111111-2222-3333-4444-555555555555"
-	useFakeCursorACP(t, cursorHome, "full", explicitUUID, filepath.Join(t.TempDir(), "trace3.jsonl"))
-	raw3, err := nodeCall(t, n, "session.start", map[string]any{
-		"cwd":             workDir,
-		"launcher":        "cursor",
-		"permission_mode": proto.ModeDefault,
-	})
-	if err != nil {
-		t.Fatalf("session.start (explicit default): %v", err)
-	}
-	var res3 struct {
-		Session proto.Session `json:"session"`
-	}
-	if err := json.Unmarshal(raw3, &res3); err != nil {
-		t.Fatal(err)
-	}
-	if res3.Session.PermissionMode != proto.ModeDefault {
-		t.Fatalf("explicit mode = %q, want %q", res3.Session.PermissionMode, proto.ModeDefault)
 	}
 }

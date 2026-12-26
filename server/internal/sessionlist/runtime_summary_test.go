@@ -466,6 +466,28 @@ func TestRuntimeSummaryKeepsAwaitingFirstMessage(t *testing.T) {
 	}
 }
 
+func TestRuntimeSummaryKeepsBotMark(t *testing.T) {
+	home := proto.Session{SessionID: "home"}
+	home.SetBot(&proto.BotRef{ID: "bot-1", Name: "Helper", Home: true})
+	rawHome, err := json.Marshal(RuntimeSummary(home))
+	if err != nil || !strings.Contains(string(rawHome), `"bot":{"id":"bot-1","name":"Helper","home":true}`) {
+		t.Fatalf("home summary = %s, %v", rawHome, err)
+	}
+
+	side := proto.Session{SessionID: "side"}
+	side.SetBot(&proto.BotRef{ID: "bot-1", Name: "Helper", Home: false})
+	rawSide, err := json.Marshal(RuntimeSummary(side))
+	if err != nil || !strings.Contains(string(rawSide), `"bot":{"id":"bot-1","name":"Helper","home":false}`) {
+		t.Fatalf("side summary = %s, %v", rawSide, err)
+	}
+
+	plain := proto.Session{SessionID: "plain"}
+	rawPlain, err := json.Marshal(RuntimeSummary(plain))
+	if err != nil || strings.Contains(string(rawPlain), `"bot"`) {
+		t.Fatalf("non-bot summary should omit bot: %s, %v", rawPlain, err)
+	}
+}
+
 // Every field of proto.Session must be explicitly classified as either kept or intentionally omitted by
 // RuntimeSummary so newly added Session fields cannot be silently dropped on summary rows (#38511).
 func TestRuntimeSummaryClassifiesEverySessionField(t *testing.T) {

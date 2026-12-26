@@ -83,6 +83,26 @@ marks.
   waits for a person. The group's name says why the number leaves it out, so no other state word is added for it. Any
   other mark, such as a muted agent's look, stays as it is elsewhere.
 
+### Bot chats (#42034)
+
+A session row that belongs to an Orca bot carries `bot: {"id", "name", "home"}` (omitted for every non-bot session;
+`docs/integrations/orca.md`, "Bots found on a computer (#16891)"). Because a bot talks continuously on its own schedules,
+monitors, and runs, its chat follows quieter state and reminder rules than an Agent's session:
+
+- **No automatic Unread or `unseen_result`**: `fleetstate.ResultSeen` treats a bot chat's finished turns as seen, so a
+  finished turn settles to `idle` rather than `unread`, and `fleetstate.PendingUnseenResult` stays `false`.
+- **Needs you comes only from cards or `blocked`**: `state` becomes `needs_you` only when pending interactions
+  (item questions, approvals, or prompts) wait on the owner or the host reports `status: "blocked"`.
+- **No `asks` or `awaits_reply`**: bot prose never triggers question extraction or reply reminders — the node suppresses
+  `asks` (`orcahost`, `runtimereg.LastText`, `transcripttail.QuietAsks`), `fleetstate.AwaitsReply` returns `false`,
+  `fleetstate.DecorateAwaits` clears `asks` and `awaits_reply`, and `fleetstate.AwaitingReplyRows` / `MayAsk` exclude
+  bot chats.
+- **Manual unread marks still stand**: an explicit user mark (`runtime_marked_unread`, such as marking unread or setting
+  a reminder in Orca) still makes a non-archived, non-quiet finished bot chat `unread` while leaving `awaits_reply` false.
+- **Owner-prompted finished pushes only**: finished-turn push notifications (`donealert.TurnSeen` and
+  `donealert.BotTurnOwnerPrompted` through `turnread.OwnerPrompted`) fire for a bot chat only when the owner's own
+  message began that turn (failing closed when turn history cannot be read); item/card pushes are unchanged.
+
 ### Awaiting your reply (#5096)
 
 "Seen" only says the user looked; it does not say whether the agent still waits on them. A turn that stops on a question

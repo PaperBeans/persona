@@ -62,9 +62,16 @@ func (h handlerHost) EndedLark(ix proto.Interaction, how string, inChat bool) {
 func (h handlerHost) EndedChannel(ix proto.Interaction, inChat bool) {
 	h.s.channelInteractionEnded(ix, inChat)
 }
-func (h handlerHost) BoardChanged()                { h.s.boardChanged() }
-func (h handlerHost) Canonical(m string) string    { return h.s.canonical(m) }
-func (h handlerHost) SameMachine(a, b string) bool { return h.s.sameMachine(a, b) }
+func (h handlerHost) BoardChanged()             { h.s.boardChanged() }
+func (h handlerHost) Canonical(m string) string { return h.s.canonical(m) }
+func (h handlerHost) SessionRestricted(ctx context.Context, m, sid string) bool {
+	notOwner, known := h.s.notOwnerSession(ctx, m, sid)
+	if !known || notOwner {
+		return true
+	}
+	_, guest, err := h.s.guestOf(ctx, m, sid)
+	return err != nil || guest
+}
 func (h handlerHost) ReadNodeSession(m, sid string) (bool, bool, bool) {
 	row, found, err := h.s.readNodeSession(m, sid)
 	return row.StartedByPersona, found, err != nil
@@ -99,22 +106,12 @@ func (h handlerHost) NodeOwnedFallback(m, sid string) bool {
 	defer h.s.chans.mu.Unlock()
 	return h.s.chans.mem.NodeOwned(m, sid)
 }
-func (h handlerHost) PersonaCardsActive(ctx context.Context) bool {
-	f, ready := h.s.chat().Features(ctx)
-	return ready && f.Cards && f.PersonaCards && !f.AllCards
+func (s *Service) noteNodeSessionsOwned(m string, list []proto.Session) []string {
+	s.chans.mu.Lock()
+	s.chans.mem.UpdateNodeOwned(s.canonical(m), list)
+	s.chans.mu.Unlock()
+	return channelpace.StartedSessionIDs(list)
 }
-func (h handlerHost) ObserveSessionsOwned(m string, list []proto.Session) []proto.Interaction {
-	h.s.chans.mu.Lock()
-	defer h.s.chans.mu.Unlock()
-	h.s.chans.mem.UpdateNodeOwned(h.s.canonical(m), list)
-	return h.s.chans.mem.TakeOwnershipCandidatesForSessions(m, list, h.s.sameMachine)
-}
-func (h handlerHost) TakeOwnershipSession(m, sid string) []proto.Interaction {
-	h.s.chans.mu.Lock()
-	defer h.s.chans.mu.Unlock()
-	return h.s.chans.mem.TakeOwnershipCandidatesForSession(m, sid, h.s.sameMachine)
-}
-func (h handlerHost) ReannounceLark(ix proto.Interaction) { go h.s.larkModule().AskAnnounced(ix) }
 
 func (s *Service) ChannelUnbound(_ context.Context, p ChannelUnbound) error {
 	if p.Channel == "" {

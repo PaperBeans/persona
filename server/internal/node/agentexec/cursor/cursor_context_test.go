@@ -85,8 +85,8 @@ func TestCursorContextConcurrentAccess(t *testing.T) {
 	if proto.ContextNearlyFullShare != 0.85 {
 		t.Fatalf("ContextNearlyFullShare = %v, want 0.85", proto.ContextNearlyFullShare)
 	}
-	if ContextWarnShare != 0.75 {
-		t.Fatalf("ContextWarnShare = %v, want 0.75", ContextWarnShare)
+	if contextWarnShare != 0.75 {
+		t.Fatalf("contextWarnShare = %v, want 0.75", contextWarnShare)
 	}
 
 	dir := t.TempDir()
@@ -104,7 +104,7 @@ func TestCursorContextConcurrentAccess(t *testing.T) {
 				store.Record(path, in.Conversation(), in.PreCompactReport(), time.Now(), nil)
 			}
 			_, _ = store.Get(path, conv)
-			store.SetCalibration(path, conv, 1.25)
+			store.setCalibration(path, conv, 1.25)
 		}(i)
 	}
 	wg.Wait()
@@ -118,17 +118,17 @@ func TestCursorContextConcurrentAccess(t *testing.T) {
 func TestCursorContextWindowResolution(t *testing.T) {
 	lookup1M := func(string, int, int) int { return 1_000_000 }
 	lookupZero := func(string, int, int) int { return 0 }
-	if w := ResolveContextWindow(lookup1M, "claude-opus-4-6", "200k", 128_000, 0); w != 128_000 {
+	if w := resolveContextWindow(lookup1M, "claude-opus-4-6", "200k", 128_000, 0); w != 128_000 {
 		t.Fatalf("preCompact window priority failed: got %d, want 128000", w)
 	}
-	if w := ResolveContextWindow(nil, "auto", "256k", 0, 0); w != 256_000 {
+	if w := resolveContextWindow(nil, "auto", "256k", 0, 0); w != 256_000 {
 		t.Fatalf("ACP config window priority failed: got %d, want 256000", w)
 	}
-	if w := ResolveContextWindow(lookup1M, "claude-opus-4-6", "", 0, 0); w != 1_000_000 {
+	if w := resolveContextWindow(lookup1M, "claude-opus-4-6", "", 0, 0); w != 1_000_000 {
 		t.Fatalf("model lookup priority failed: got %d, want 1000000", w)
 	}
-	if w := ResolveContextWindow(lookupZero, "auto", "", 0, 0); w != DefaultContextWindow {
-		t.Fatalf("default fallback failed: got %d, want %d", w, DefaultContextWindow)
+	if w := resolveContextWindow(lookupZero, "auto", "", 0, 0); w != defaultContextWindow {
+		t.Fatalf("default fallback failed: got %d, want %d", w, defaultContextWindow)
 	}
 }
 
@@ -186,8 +186,8 @@ func TestCursorACPPreCompactRoutesToLiveSessionCalibratesAndResetsWarning(t *tes
 	if proto.ContextNearlyFullShare != 0.85 {
 		t.Fatalf("ContextNearlyFullShare = %v, want 0.85", proto.ContextNearlyFullShare)
 	}
-	if ContextWarnShare != 0.75 {
-		t.Fatalf("ContextWarnShare = %v, want 0.75", ContextWarnShare)
+	if contextWarnShare != 0.75 {
+		t.Fatalf("contextWarnShare = %v, want 0.75", contextWarnShare)
 	}
 
 	dir := t.TempDir()

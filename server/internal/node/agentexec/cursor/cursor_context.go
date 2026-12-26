@@ -18,23 +18,23 @@ import (
 // of the context window and fires the PreCompact hook only when compaction actually starts.
 // Persona therefore estimates Cursor ACP context usage from the session's items, calibrates the
 // estimator whenever PreCompact reports ground-truth tokens/window, emits a one-shot early warning
-// at ContextWarnShare (0.75) telling the user Cursor will auto-summarize around 90%, and resets
+// at contextWarnShare (0.75) telling the user Cursor will auto-summarize around 90%, and resets
 // the warning gate after compaction or in a new session.
 
 const (
-	// ContextWarnShare is the early-warning threshold for Cursor ACP sessions.
+	// contextWarnShare is the early-warning threshold for Cursor ACP sessions.
 	// Kept independent of proto.ContextNearlyFullShare (0.85) so Claude/Codex compaction is unaffected.
-	ContextWarnShare = 0.75
+	contextWarnShare = 0.75
 
-	// DefaultContextWindow is the conservative fallback window when neither PreCompact,
+	// defaultContextWindow is the conservative fallback window when neither PreCompact,
 	// ACP configOptions, nor model lookup yields a context window (e.g. Cursor's "auto" model).
-	DefaultContextWindow = 200_000
+	defaultContextWindow = 200_000
 
 	cursorItemEnvelopeTokens      = 16
 	cursorImageTokensEstimate     = 1600
 	cursorCalibrationMinRawTokens = 1000
-	CalibrationMinRatio           = 0.5
-	CalibrationMaxRatio           = 4.0
+	calibrationMinRatio           = 0.5
+	calibrationMaxRatio           = 4.0
 )
 
 // PreCompactSnapshot holds the latest observed PreCompact ground truth for one Cursor conversation UUID.
@@ -52,8 +52,8 @@ type PreCompactSnapshot struct {
 	observedAt          time.Time
 }
 
-// NewPreCompactSnapshot builds an immutable PreCompactSnapshot value for bridge consumption.
-func NewPreCompactSnapshot(
+// newPreCompactSnapshot builds an immutable PreCompactSnapshot value for bridge consumption.
+func newPreCompactSnapshot(
 	conversationID, trigger string,
 	contextUsagePercent float64,
 	contextTokens, contextWindowSize, messageCount, messagesToCompact int,
@@ -145,9 +145,9 @@ func parseCursorContextOption(raw string) int {
 	return 0
 }
 
-// ResolveContextWindow returns the best-known context window for a Cursor ACP session:
+// resolveContextWindow returns the best-known context window for a Cursor ACP session:
 // PreCompact ground truth > ACP context config option > known model window > conservative default.
-func ResolveContextWindow(lookup func(model string, recorded, used int) int, model, acpContext string, recordedWindow, used int) int {
+func resolveContextWindow(lookup func(model string, recorded, used int) int, model, acpContext string, recordedWindow, used int) int {
 	if recordedWindow > 0 {
 		return recordedWindow
 	}
@@ -159,12 +159,12 @@ func ResolveContextWindow(lookup func(model string, recorded, used int) int, mod
 			return w
 		}
 	}
-	return DefaultContextWindow
+	return defaultContextWindow
 }
 
 // cursorContextShouldWarn reports whether estimated context usage has reached the 75% early-warning share.
 func cursorContextShouldWarn(used, window int) bool {
-	return window > 0 && used > 0 && float64(used) >= ContextWarnShare*float64(window)
+	return window > 0 && used > 0 && float64(used) >= contextWarnShare*float64(window)
 }
 
 // cursorCalibrationFactor computes a bounded multiplier aligning raw item estimates with PreCompact ground truth.
@@ -173,11 +173,11 @@ func cursorCalibrationFactor(actualTokens, rawEstimate int) float64 {
 		return 0
 	}
 	ratio := float64(actualTokens) / float64(rawEstimate)
-	if ratio < CalibrationMinRatio {
-		return CalibrationMinRatio
+	if ratio < calibrationMinRatio {
+		return calibrationMinRatio
 	}
-	if ratio > CalibrationMaxRatio {
-		return CalibrationMaxRatio
+	if ratio > calibrationMaxRatio {
+		return calibrationMaxRatio
 	}
 	return ratio
 }
@@ -271,7 +271,7 @@ func (s *cursorACPSession) syncPreCompactSnapshotLocked(snap PreCompactSnapshot)
 	if snap.compactions > s.compactions {
 		s.compactions = snap.compactions
 	}
-	if snap.calibrationRatio >= CalibrationMinRatio && snap.calibrationRatio <= CalibrationMaxRatio {
+	if snap.calibrationRatio >= calibrationMinRatio && snap.calibrationRatio <= calibrationMaxRatio {
 		s.calibrationRatio = snap.calibrationRatio
 	}
 	cp := snap
@@ -295,14 +295,14 @@ func (s *cursorACPSession) updateContextUsageLocked(lookup func(model string, re
 		}
 		return 0, s.contextWindow
 	}
-	window = ResolveContextWindow(lookup, s.model, s.acpContext, s.recordedWindow, used)
+	window = resolveContextWindow(lookup, s.model, s.acpContext, s.recordedWindow, used)
 	s.contextTokens = used
 	s.contextWindow = window
 	return used, window
 }
 
 // maybeEmitContextWarningLocked updates estimated context usage and, if usage crosses
-// ContextWarnShare (0.75) for the first time since session start or last compaction,
+// contextWarnShare (0.75) for the first time since session start or last compaction,
 // appends a one-shot system notice to s.items and returns it for live push. s.mu is held.
 func (s *cursorACPSession) maybeEmitContextWarningLocked(lookup func(model string, recorded, used int) int) (proto.Item, bool) {
 	used, window := s.updateContextUsageLocked(lookup)
@@ -314,11 +314,11 @@ func (s *cursorACPSession) maybeEmitContextWarningLocked(lookup func(model strin
 	return notice, true
 }
 
-// HandlePreCompact routes a node-level PreCompact hook observation to the live Cursor ACP session
+// handlePreCompact routes a node-level PreCompact hook observation to the live Cursor ACP session
 // matching conv (lowercase UUID). It calibrates the estimator from ground-truth tokens, advances the
 // post-compaction anchor, resets the 75% warning gate, appends a compaction notice, and pushes updates.
 // Returns the newly computed calibration ratio (> 0) when calibrated, or 0 otherwise.
-func (b *cursorACPBridge) HandlePreCompact(conv string, snap PreCompactSnapshot) float64 {
+func (b *cursorACPBridge) handlePreCompact(conv string, snap PreCompactSnapshot) float64 {
 	if b == nil {
 		return 0
 	}
@@ -347,7 +347,7 @@ func (b *cursorACPBridge) HandlePreCompact(conv string, snap PreCompactSnapshot)
 	cp := snap
 	s.lastPreCompact = &cp
 	s.compactedItemIdx = len(s.items)
-	window := ResolveContextWindow(b.contextWindowLookup, s.model, s.acpContext, s.recordedWindow, snap.contextTokens)
+	window := resolveContextWindow(b.contextWindowLookup, s.model, s.acpContext, s.recordedWindow, snap.contextTokens)
 	s.postCompactBase = cursorPostCompactTokens(snap.contextTokens, window, snap.messageCount, snap.messagesToCompact)
 	s.contextWarned = false
 	s.contextTokens = s.postCompactBase

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost/orcaisotest"
@@ -222,6 +223,12 @@ func TestOrcaIsolatedBots(t *testing.T) {
 	within("Home Chat of each bot under its name", func() bool {
 		return n.chat(helperName).SpaceName == helperName && n.chat(checkerName).SpaceName == checkerName
 	})
+	wantHelperBot := orcawire.BotRef{ID: helperID, Name: helperName, Home: true}
+	wantCheckerBot := orcawire.BotRef{ID: checkerID, Name: checkerName, Home: true}
+	within("bot mark on each Home Chat", func() bool {
+		hb, cb := n.chat(helperName).Bot, n.chat(checkerName).Bot
+		return hb != nil && *hb == wantHelperBot && cb != nil && *cb == wantCheckerBot
+	})
 	helperChat, checkerChat := string(n.chat(helperName).SessionID), string(n.chat(checkerName).SessionID)
 
 	call := func(method string, params map[string]any, out any) {
@@ -292,6 +299,47 @@ func TestOrcaIsolatedBots(t *testing.T) {
 	}
 	if !ran || !printed || !said {
 		t.Errorf("the chat has the command: %v, what it printed: %v, the answer: %v", ran, printed, said)
+	}
+
+	// A bot's Home Chat whose last words are a plain question still asks nothing (#42034):
+	// no Asks on the row, no automatic StateUnread, and no AwaitsReply when decoded into proto.Session.
+	send(helperChat, "Check the release branch.")
+	got(helper, "Check the release branch.")
+	helper.Reply(t, "The branch is clean. Should I merge it today?")
+	within("question reply on Home Chat at rest", func() bool {
+		row := n.chat(helperName)
+		return row.Status == proto.StatusDone && strings.Contains(row.LastText, "Should I merge it today?")
+	})
+	questionRow := n.chat(helperName)
+	if questionRow.Bot == nil || *questionRow.Bot != wantHelperBot {
+		t.Fatalf("question turn bot mark = %+v, want %+v", questionRow.Bot, wantHelperBot)
+	}
+	if questionRow.Asks != "" {
+		t.Fatalf("bot Home Chat row leaked Asks = %q", questionRow.Asks)
+	}
+	rawRow, err := json.Marshal(questionRow)
+	if err != nil {
+		t.Fatalf("marshal question row: %v", err)
+	}
+	if !strings.Contains(string(rawRow), `"bot":{"id":"`+helperID+`","name":"`+helperName+`","home":true}`) {
+		t.Fatalf("wire row missing exact bot object: %s", rawRow)
+	}
+	var sess proto.Session
+	if err := json.Unmarshal(rawRow, &sess); err != nil {
+		t.Fatalf("unmarshal question row into proto.Session: %v", err)
+	}
+	if b := sess.Bot(); b == nil || *b != (proto.BotRef{ID: helperID, Name: helperName, Home: true}) {
+		t.Fatalf("decoded proto.Session.Bot() = %+v", b)
+	}
+	sess.State = fleetstate.AgentState(sess, time.Time{})
+	fleetstate.DecorateAwaits(&sess, fleetstate.AskTextFunc(func(_, lastText string) string { return lastText }))
+	withCard := sess
+	withCard.PendingInteractions = 1
+	if sess.State != proto.StateIdle || sess.AwaitsReply || sess.Asks != "" ||
+		fleetstate.AgentState(withCard, time.Time{}) != proto.StateNeedsYou ||
+		fleetstate.PendingUnseenResult(&withCard, false, false) ||
+		len(fleetstate.AwaitingReplyRows([]proto.Session{sess})) != 0 {
+		t.Fatalf("bot Home Chat with question settled wrong: state=%q awaits=%v asks=%q", sess.State, sess.AwaitsReply, sess.Asks)
 	}
 
 	// A turn with nothing to say, of a paused bot, written in pieces while its chat is open (session.watch, #41424).

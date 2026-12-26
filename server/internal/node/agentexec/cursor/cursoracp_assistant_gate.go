@@ -15,7 +15,7 @@ var errCursorAssistantDisabled = errors.New("cursor assistant mode is disabled o
 // The node shares these with the bridge: the same error value and the same pending-id prefix.
 const AssistantPendingPrefix = cursorAssistantPendingPrefix
 
-var ErrAssistantDisabled = errCursorAssistantDisabled
+var errAssistantDisabled = errCursorAssistantDisabled
 
 func randHex(n int) string {
 	b := make([]byte, n)

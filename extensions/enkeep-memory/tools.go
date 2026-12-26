@@ -979,33 +979,60 @@ func (a *app) markWrongTool(ctx context.Context, raw json.RawMessage) (string, e
 	}
 
 	marked, missing, l0Changed := a.markWrongAndSyncLineageLocked(ids, "assistant", reason)
+	missingSet := make(map[string]bool, len(missing))
+	for _, mid := range missing {
+		missingSet[mid] = true
+	}
+	var appliedEvs []store.LiveDeltaEvent
+	allAppendedPersisted := true
+	for _, ev := range appended {
+		evPersisted := len(ev.TargetIDs) > 0
+		for _, tid := range ev.TargetIDs {
+			if missingSet[stripMemoryIDPrefix(tid)] {
+				evPersisted = false
+				break
+			}
+		}
+		if evPersisted {
+			appliedEvs = append(appliedEvs, ev)
+		} else {
+			allAppendedPersisted = false
+		}
+	}
 	var maxSeq uint64
-	if len(appended) > 0 {
+	if len(appliedEvs) > 0 {
 		if a.c.St.S.AppliedLiveDelta == nil {
 			a.c.St.S.AppliedLiveDelta = map[string]string{}
 		}
-		for _, ev := range appended {
+		for _, ev := range appliedEvs {
 			a.c.St.S.AppliedLiveDelta[ev.EventID] = ev.At
-			if ev.Seq > maxSeq {
+			if allAppendedPersisted && ev.Seq > maxSeq {
 				maxSeq = ev.Seq
 			}
 		}
 	}
-	drainSeq, _, _ := a.c.DrainLiveDeltaLocked()
-	if drainSeq > maxSeq {
-		maxSeq = drainSeq
+	// Only drain and truncate when every newly appended event was durably persisted.
+	// Unpersisted IDs stay in LiveDelta (never marked applied or truncated) so
+	// they cannot be silently dropped.
+	if allAppendedPersisted {
+		drainSeq, _, _ := a.c.DrainLiveDeltaLocked()
+		if drainSeq > maxSeq {
+			maxSeq = drainSeq
+		}
 	}
 	if l0Changed {
 		a.withdraw(ctx)
 	}
-	if l0Changed || maxSeq > 0 {
+	if l0Changed || len(appliedEvs) > 0 || maxSeq > 0 {
 		if err := a.c.St.SaveReleasingLock(); err != nil {
 			unlock()
 			return "", err
 		}
 		a.c.Publish()
-		if err := a.c.TruncateLiveDeltaAfterPublish(maxSeq); err != nil {
-			a.logf("enkeep-memory: mark_wrong live-delta truncate: %v", err)
+		if allAppendedPersisted && maxSeq > 0 {
+			if err := a.c.TruncateLiveDeltaAfterPublish(maxSeq); err != nil {
+				a.logf("enkeep-memory: mark_wrong live-delta truncate: %v", err)
+			}
 		}
 	}
 	unlock()
@@ -1013,6 +1040,9 @@ func (a *app) markWrongTool(ctx context.Context, raw json.RawMessage) (string, e
 	if len(marked) > 0 {
 		a.invalidateMemoryCaches("mark_wrong")
 		a.warmMemoryPoolAsync()
+	}
+	if len(marked) == 0 && len(missing) > 0 {
+		return "", fmt.Errorf("mark_wrong: unsupported or unknown id(s): %s", strings.Join(missing, ", "))
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Marked wrong: %d entr(ies)", len(marked))

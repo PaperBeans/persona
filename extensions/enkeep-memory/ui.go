@@ -687,6 +687,8 @@ func (a *app) homeAction(ctx context.Context, r *ext.UIRequest) (*wire.ActionRes
 			reason := "restore"
 			if mark == curate.ActWrong {
 				reason = "mark_wrong"
+			} else {
+				a.noteRecallRestoredToolIDs(memID)
 			}
 			a.invalidateMemoryCaches(reason)
 		}

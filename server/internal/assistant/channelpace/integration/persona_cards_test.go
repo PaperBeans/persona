@@ -312,3 +312,92 @@ func TestFeishuPersonaCardsEndToEndScopeAndDelayedOwnership(t *testing.T) {
 		t.Fatalf("total posts = %d, want 5", got)
 	}
 }
+
+func TestFeishuPersonaCardsRejectsRestrictedVisitorWithPositiveOwnershipSignals(t *testing.T) {
+	ctx := t.Context()
+	t0 := time.Date(2026, 12, 26, 3, 0, 0, 0, time.UTC)
+	st := &personaScopeStore{MemStore: &platformtest.MemStore{}}
+	// Seed a restricted Lark DM full-session visitor origin (Visitor=true, DM=<id>), a narrow
+	// Lark DM guest record, and a visitor-spawned child agent whose custody points to the
+	// visitor session, all carrying durable ResolvedLaunch records and node StartedByPersona=true.
+	_ = st.PutSetting(ctx, "assistant.origins", map[string]map[string]any{
+		"vis-dm": {
+			"machine_id": "mac",
+			"origin":     "channel",
+			"ref":        "larkx",
+			"by":         "start",
+			"at":         t0,
+			"visitor":    true,
+			"dm":         "vis-dm",
+		},
+	})
+	_ = st.PutSetting(ctx, "assistant.guests", map[string]map[string]any{
+		"vis-narrow-guest": {
+			"machine_id": "mac",
+			"kind":       "larkx_dm",
+			"larkx_dm":   "ou_visitor_1",
+			"tools":      []string{"larkx_guest_reply"},
+		},
+	})
+	resolvedRaw, _ := json.Marshal(assistantwire.ResolvedLaunchWire{Runtime: "claude", Machine: "mac"})
+	for _, sid := range []string{"vis-dm", "vis-narrow-guest", "owner-sentinel"} {
+		_ = st.PutCustody(ctx, db.CustodyRow{
+			ChildMachine: "mac", ChildSession: sid,
+			ParentKind: db.CustodyParentConversation, ParentSession: "main-conv",
+			Origin: "assistant_start", ResolvedLaunch: resolvedRaw,
+		})
+	}
+	_ = st.PutCustody(ctx, db.CustodyRow{
+		ChildMachine: "mac", ChildSession: "vis-child-agent",
+		ParentKind: db.CustodyParentConversation, ParentMachine: "mac", ParentSession: "vis-dm",
+		Origin: "dispatch", ResolvedLaunch: resolvedRaw,
+	})
+
+	h := newPersonaScopeHub(assistantwire.FeishuFeatures{Main: true, Cards: true, PersonaCards: true, AllCards: false})
+	s := newPersonaScopeService(t, h, st)
+	s.SessionsChanged(ctx, assistant.DeviceSessions{
+		MachineID: "mac",
+		Connected: t0,
+		Sessions: []proto.Session{
+			{SessionID: "vis-dm", StartedByPersona: true},
+			{SessionID: "vis-narrow-guest", StartedByPersona: true},
+			{SessionID: "vis-child-agent", StartedByPersona: true},
+			{SessionID: "owner-sentinel", StartedByPersona: true},
+		},
+	})
+
+	h.drainStatus()
+	for i, sid := range []string{"vis-dm", "vis-narrow-guest", "vis-child-agent"} {
+		s.InteractionAnnounced(ctx, assistant.InteractionAnnounced{Interaction: proto.Interaction{
+			ID: fmt.Sprintf("ix_vis_%d", i), Kind: proto.IxPermission, MachineID: "mac", SessionID: sid,
+			ToolName: "Bash", Summary: "echo guest", CreatedAt: t0.Add(time.Duration(i+1) * time.Second),
+		}})
+		h.waitStatus(t, sid)
+	}
+
+	// Delayed node update must also keep restricted visitor sessions out of owner Feishu DM.
+	s.SessionsChanged(ctx, assistant.DeviceSessions{
+		MachineID: "mac",
+		Connected: t0.Add(4 * time.Second),
+		Sessions: []proto.Session{
+			{SessionID: "vis-dm", StartedByPersona: true},
+			{SessionID: "vis-narrow-guest", StartedByPersona: true},
+			{SessionID: "vis-child-agent", StartedByPersona: true},
+			{SessionID: "owner-sentinel", StartedByPersona: true},
+		},
+	})
+
+	// Announce an owner Persona-launched sentinel card and wait for it to land, then confirm
+	// zero visitor cards were posted.
+	s.InteractionAnnounced(ctx, assistant.InteractionAnnounced{Interaction: proto.Interaction{
+		ID: "ix_owner_sentinel", Kind: proto.IxPermission, MachineID: "mac", SessionID: "owner-sentinel",
+		ToolName: "Bash", Summary: "echo owner", CreatedAt: t0.Add(5 * time.Second),
+	}})
+	sentinel := h.waitPost(t, "ix_owner_sentinel")
+	if cardJSON, _ := sentinel["card"].(string); !strings.Contains(cardJSON, "ix_owner_sentinel") {
+		t.Fatalf("unexpected non-sentinel card posted before owner sentinel: %s", cardJSON)
+	}
+	if got := h.postCount(); got != 1 {
+		t.Fatalf("total posts = %d, want 1 (owner sentinel only; visitor sessions must not post)", got)
+	}
+}

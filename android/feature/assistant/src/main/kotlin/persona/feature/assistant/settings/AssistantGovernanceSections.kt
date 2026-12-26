@@ -7,6 +7,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
@@ -238,14 +239,29 @@ internal fun LazyListScope.assistantGovernanceSections(
         config.agentReplyWakeDefault?.let { mode ->
             item("governance-reply-wake-default") {
                 val modes = AssistantGovernanceBounds.REPLY_WAKE_DEFAULTS
-                val selected = modes.indexOf(mode).coerceAtLeast(0)
+                // Keep an unknown future hub value visible as itself instead of coercing it to "immediate".
+                val selected = modes.indexOf(mode)
                 Spacer(Modifier.height(Tokens.Space.s))
                 JCard(Modifier.testTag("governance-reply-wake-default")) {
-                    Text(
-                        stringResource(R.string.assistant_governance_reply_wake_default),
-                        style = PersonaTheme.type.label,
-                        color = PersonaTheme.palette.ink,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(R.string.assistant_governance_reply_wake_default),
+                            style = PersonaTheme.type.label,
+                            color = PersonaTheme.palette.ink,
+                        )
+                        if (selected < 0) {
+                            Text(
+                                mode,
+                                modifier = Modifier.testTag("governance-reply-wake-default-current"),
+                                style = PersonaTheme.type.caption,
+                                color = PersonaTheme.palette.ink3,
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(Tokens.Space.s))
                     JSegmented(
                         options = listOf(

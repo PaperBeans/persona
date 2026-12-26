@@ -93,6 +93,7 @@ func TestCursorACPInjectsPersonaMCPServersAndPublishesSessionPIDs(t *testing.T) 
 	}
 	traceFile := filepath.Join(t.TempDir(), "trace.jsonl")
 	useFakeCursorACP(t, cursorHome, "normal", "aaaaaaaa-1111-4222-8333-444444444444", traceFile)
+	t.Cleanup(cursor.ESetCursorACPExternalOpen(func(string, int) (int, bool) { return 0, false }))
 
 	n, _, _, _ := setupCursorACPTestNode(t, home, nil)
 	n.bin = "/usr/local/bin/personad-test"
@@ -380,7 +381,7 @@ func TestCursorACPRealLiveMCPAndToolAttribution(t *testing.T) {
 	})
 
 	pollCursorACPCondition(t, 5*time.Second, 15*time.Millisecond, func() bool {
-		return n.runtimes.connected(cursor.ECursorACPRuntimeID)
+		return n.runtimes.connected(cursor.ACPRuntimeID)
 	})
 
 	liveCall := func(method string, params any) (json.RawMessage, error) {

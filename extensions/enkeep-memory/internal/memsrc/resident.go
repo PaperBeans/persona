@@ -553,6 +553,7 @@ type ResidentOptions struct {
 	// candidates pre-excluded as NoSend (deduplicated by ID) so StandingEntriesWith
 	// reports complete NoSend counts/IDs/reasons alongside standingItems.
 	wirePreExcludeAudit *WireApplicabilityAudit
+	ExitQuarantine      *entry.ExitQuarantine
 }
 
 type polarityTextKey struct {
@@ -1151,6 +1152,15 @@ func ResidentWithinWithOptions(cands []Candidate, total, most int, opts Resident
 }
 
 func residentWithinWithTrace(cands []Candidate, total, most int, wantTrace bool, opts ResidentOptions) ([]Candidate, []entry.ExitTraceItem) {
+	if opts.ExitQuarantine != nil {
+		filtered := make([]Candidate, 0, len(cands))
+		for _, c := range cands {
+			if !opts.ExitQuarantine.Has(c.ID) {
+				filtered = append(filtered, c)
+			}
+		}
+		cands = filtered
+	}
 	if total <= 0 {
 		total = ResidentBytes
 	}

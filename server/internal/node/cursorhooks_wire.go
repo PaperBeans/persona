@@ -2,27 +2,21 @@ package node
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 )
 
 func (n *Node) cursorHooksFile() string {
-	return filepath.Join(cursor.Root(n.home), "hooks.json")
+	return cursor.HooksFile(n.home)
 }
 
 func (n *Node) cursorInstalled() bool {
-	if st, err := os.Stat(cursor.Root(n.home)); err == nil && st.IsDir() {
-		return true
-	}
-	_, err := exec.LookPath("cursor-agent")
-	return err == nil
+	return cursor.Installed(n.home)
 }
 
 func (n *Node) cursorHooksOptedOut() bool {
-	_, err := os.Stat(filepath.Join(n.dir, cursor.ECursorHooksOffFile))
-	return err == nil
+	return cursor.HooksOptedOut(n.dir)
 }
 
 func (n *Node) hasCursorLauncher() bool {

@@ -222,6 +222,51 @@ type SessionHierarchy struct {
 	CurrentWorktree string `json:"current_worktree,omitempty"`
 	// CurrentBranch is the branch checked out at CurrentCwd ("" when detached or unknown).
 	CurrentBranch string `json:"current_branch,omitempty"`
+	// Bot marks a session owned by an autonomous bot runtime: its opaque bot id, display name, and whether this row is
+	// the bot's open Home Chat (docs/protocol/protocol.md, #42034). Absent on every non-bot session. Stored here so
+	// ordinary Session rows stay inside their 1,536-byte allocation size class; encoded as top-level "bot".
+	Bot *BotRef `json:"bot,omitempty"`
+}
+
+// BotID is the opaque identifier a host runtime gives one of its bots (SessionHierarchy.Bot).
+type BotID string
+
+// BotRef identifies the bot a session belongs to on the wire: {"id": string, "name": string, "home": bool}.
+// Home is true for the bot's open Home Chat and false for its side chats, runs, and earlier Home Chats.
+type BotRef struct {
+	ID   BotID  `json:"id"`
+	Name string `json:"name"`
+	Home bool   `json:"home"`
+}
+
+// Clone returns an independent copy of b, or nil when b is nil.
+func (b *BotRef) Clone() *BotRef {
+	if b == nil {
+		return nil
+	}
+	cp := *b
+	return &cp
+}
+
+// Equal reports whether b and other describe the same bot mark.
+func (b *BotRef) Equal(other *BotRef) bool {
+	if b == nil || other == nil {
+		return b == other
+	}
+	return *b == *other
+}
+
+// Sanitized returns a trimmed copy of b, or nil when b carries neither an id nor a name.
+func (b *BotRef) Sanitized() *BotRef {
+	if b == nil {
+		return nil
+	}
+	id := BotID(strings.TrimSpace(string(b.ID)))
+	name := strings.TrimSpace(b.Name)
+	if id == "" && name == "" {
+		return nil
+	}
+	return &BotRef{ID: id, Name: name, Home: b.Home}
 }
 
 // ConversationTopicSummary is the lightweight Conversation Topics rollup attached to an assistant conversation row
@@ -370,7 +415,8 @@ func (h *SessionHierarchy) empty() bool {
 		len(h.BackgroundEnded) == 0 && h.ContextBreakdown == nil && h.OutputTokens == 0 && len(h.QueuedUnconfirmed) == 0 && len(h.WithdrawnQueuedIDs) == 0 && !h.Deleted && h.View == nil && !h.BotmuxExternalTrigger &&
 		h.BotmuxExternalTriggerReason == "" && h.PromptCache == nil && h.ContextSampleAt.IsZero() && len(h.Routes) == 0 && h.RouteLease == nil && !h.ExternalTurn && !h.GoalTurn && h.ArchiveSource == nil && !h.AgentIntroduced && !h.ListedInAgents && !h.HiddenInAgents && !h.ScheduledRun && !h.RuntimeDispatch && !h.RuntimeFollowup && !h.QuietEnd && h.SaidAt.IsZero() && h.BackgroundUnread == BoolUnset && h.TopicSummary == nil && h.ExecutionMachineID == "" &&
 		h.ActivitySummary == "" && h.ActivityOriginal == "" &&
-		h.CurrentCwd == "" && h.CurrentWorktree == "" && h.CurrentBranch == ""
+		h.CurrentCwd == "" && h.CurrentWorktree == "" && h.CurrentBranch == "" &&
+		h.Bot == nil
 }
 
 // OutputTokensValue is the cumulative generated output recorded for the row.
@@ -559,6 +605,7 @@ func (s *Session) hierarchy() SessionHierarchy {
 	h.RouteLease = h.RouteLease.Clone()
 	h.ArchiveSource = h.ArchiveSource.Clone()
 	h.TopicSummary = h.TopicSummary.Clone()
+	h.Bot = h.Bot.Clone()
 	return h
 }
 
@@ -1136,5 +1183,35 @@ func (s *Session) SetWithdrawnQueuedIDs(ids []wireids.ClientMsgID) {
 	} else {
 		h.WithdrawnQueuedIDs = slices.Clone(ids)
 	}
+	s.setHierarchy(h)
+}
+
+// Bot returns the bot mark for a bot's session, or nil for every session that is no bot's (including an empty struct
+// carrying neither an id nor a name). Shared with the row's other copies: do not mutate in place.
+func (s *Session) Bot() *BotRef {
+	if s == nil || s.Hierarchy == nil || s.Hierarchy.Bot == nil {
+		return nil
+	}
+	if s.Hierarchy.Bot.ID == "" && s.Hierarchy.Bot.Name == "" {
+		return nil
+	}
+	return s.Hierarchy.Bot
+}
+
+// IsBot reports whether s belongs to a bot (Session.Bot() != nil).
+func (s *Session) IsBot() bool { return s.Bot() != nil }
+
+// SetBot replaces the sparse bot mark copy-on-write (nil or empty id+name clears it and releases an empty Hierarchy).
+func (s *Session) SetBot(bot *BotRef) {
+	clean := bot.Sanitized()
+	var cur *BotRef
+	if s.Hierarchy != nil {
+		cur = s.Hierarchy.Bot
+	}
+	if cur.Equal(clean) {
+		return
+	}
+	h := s.hierarchy()
+	h.Bot = clean
 	s.setHierarchy(h)
 }

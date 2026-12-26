@@ -45,9 +45,69 @@ var (
 	errCursorACPHandshakeFailed = errors.New("cursor-agent acp handshake failed")
 	errCursorACPAuthRequired    = errors.New("cursor-agent authentication required; run 'cursor-agent login'")
 
-	// cursorACPBins overrides the executable lookup in tests.
+	// cursorACPCommand overrides the executable lookup in tests.
 	cursorACPCommand = defaultCursorACPCommand
+
+	// openCursorACPTransport opens the transport backing a cursorACPProc.
+	// Defaults to spawning cursor-agent acp via cursorACPCommand; package unit
+	// tests substitute an in-process pipe transport without branching in start/wait/stop.
+	openCursorACPTransport = openExecCursorACPTransport
 )
+
+type cursorACPTransport struct {
+	stdin  io.WriteCloser
+	stdout io.Reader
+	stderr io.Reader
+	pid    int
+	wait   func() error
+	stop   func(force bool)
+}
+
+func openExecCursorACPTransport(ctx context.Context, cwd, model string, extraEnv map[string]string) (cursorACPTransport, error) {
+	cmd, err := cursorACPCommand(ctx, model)
+	if err != nil {
+		return cursorACPTransport{}, err
+	}
+	if cwd != "" {
+		cmd.Dir = cwd
+	}
+	cmd.Env = cursorACPEnvWithExtras(cmd.Env, extraEnv)
+	cmd.SysProcAttr = osproc.GroupAttr()
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return cursorACPTransport{}, fmt.Errorf("%w: stdin pipe: %v", errCursorACPHandshakeFailed, err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		return cursorACPTransport{}, fmt.Errorf("%w: stdout pipe: %v", errCursorACPHandshakeFailed, err)
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		_ = stdin.Close()
+		_ = stdout.Close()
+		return cursorACPTransport{}, fmt.Errorf("%w: stderr pipe: %v", errCursorACPHandshakeFailed, err)
+	}
+	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		if errors.Is(err, exec.ErrNotFound) || os.IsNotExist(err) {
+			return cursorACPTransport{}, fmt.Errorf("%w: %v", errCursorACPUnavailable, err)
+		}
+		return cursorACPTransport{}, fmt.Errorf("%w: start: %v", errCursorACPHandshakeFailed, err)
+	}
+	pid := cmd.Process.Pid
+	return cursorACPTransport{
+		stdin:  stdin,
+		stdout: stdout,
+		stderr: stderr,
+		pid:    pid,
+		wait:   cmd.Wait,
+		stop: func(force bool) {
+			_ = osproc.StopGroup(pid, force)
+		},
+	}, nil
+}
 
 func defaultCursorACPCommand(ctx context.Context, model string) (*exec.Cmd, error) {
 	bin := findCursorAgentExecutable()
@@ -350,10 +410,11 @@ type acpPlanPhase struct {
 }
 
 type cursorACPProc struct {
-	cmd    *exec.Cmd
 	cancel context.CancelFunc
 	stdin  io.WriteCloser
 	pid    int
+	wait   func() error
+	stop   func(force bool)
 
 	writeMu sync.Mutex
 	nextID  atomic.Int64
@@ -383,49 +444,18 @@ func startCursorACPProc(
 	onExit func(err error),
 ) (*cursorACPProc, acpInitializeResult, error) {
 	procCtx, cancel := context.WithCancel(context.Background())
-	cmd, err := cursorACPCommand(procCtx, model)
+	tr, err := openCursorACPTransport(procCtx, cwd, model, extraEnv)
 	if err != nil {
 		cancel()
 		return nil, acpInitializeResult{}, err
 	}
-	if cwd != "" {
-		cmd.Dir = cwd
-	}
-	cmd.Env = cursorACPEnvWithExtras(cmd.Env, extraEnv)
-	cmd.SysProcAttr = osproc.GroupAttr()
-
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		cancel()
-		return nil, acpInitializeResult{}, fmt.Errorf("%w: stdin pipe: %v", errCursorACPHandshakeFailed, err)
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = stdin.Close()
-		cancel()
-		return nil, acpInitializeResult{}, fmt.Errorf("%w: stdout pipe: %v", errCursorACPHandshakeFailed, err)
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		_ = stdin.Close()
-		_ = stdout.Close()
-		cancel()
-		return nil, acpInitializeResult{}, fmt.Errorf("%w: stderr pipe: %v", errCursorACPHandshakeFailed, err)
-	}
-	if err := cmd.Start(); err != nil {
-		_ = stdin.Close()
-		cancel()
-		if errors.Is(err, exec.ErrNotFound) || os.IsNotExist(err) {
-			return nil, acpInitializeResult{}, fmt.Errorf("%w: %v", errCursorACPUnavailable, err)
-		}
-		return nil, acpInitializeResult{}, fmt.Errorf("%w: start: %v", errCursorACPHandshakeFailed, err)
-	}
 
 	p := &cursorACPProc{
-		cmd:        cmd,
 		cancel:     cancel,
-		stdin:      stdin,
-		pid:        cmd.Process.Pid,
+		stdin:      tr.stdin,
+		pid:        tr.pid,
+		wait:       tr.wait,
+		stop:       tr.stop,
 		pending:    make(map[int64]chan acpRPCMessage),
 		onNotify:   onNotify,
 		onRequest:  onRequest,
@@ -434,8 +464,8 @@ func startCursorACPProc(
 		done:       make(chan struct{}),
 	}
 
-	go p.readStderr(stderr)
-	go p.readLoop(procCtx, stdout)
+	go p.readStderr(tr.stderr)
+	go p.readLoop(procCtx, tr.stdout)
 
 	initCtx := parent
 	if _, hasDeadline := parent.Deadline(); !hasDeadline {
@@ -556,7 +586,7 @@ func (p *cursorACPProc) readLoop(ctx context.Context, stdout io.Reader) {
 		}
 	}
 	<-p.stderrDone
-	waitErr := p.cmd.Wait()
+	waitErr := p.wait()
 	scanErr := sc.Err()
 	exitErr := waitErr
 	if exitErr == nil {
@@ -702,9 +732,7 @@ func (p *cursorACPProc) Close() {
 		return
 	case <-time.After(300 * time.Millisecond):
 	}
-	if p.cmd != nil && p.cmd.Process != nil {
-		_ = osproc.StopGroup(p.cmd.Process.Pid, false)
-	}
+	p.stop(false)
 	select {
 	case <-p.done:
 		p.cancel()
@@ -712,8 +740,6 @@ func (p *cursorACPProc) Close() {
 	case <-time.After(cursorACPStopGrace):
 	}
 	p.cancel()
-	if p.cmd != nil && p.cmd.Process != nil {
-		_ = osproc.StopGroup(p.cmd.Process.Pid, true)
-	}
+	p.stop(true)
 	<-p.done
 }

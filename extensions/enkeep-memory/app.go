@@ -230,10 +230,20 @@ type app struct {
 	wirePlaces wirePlacesState
 	// tensionBrief holds lock-free lazy read-only snapshots and concurrency bounds for memory.tension_brief.
 	tensionBrief tensionBriefState
+	// exitQuarantine holds a temporary throttled read-only loader for exit-quarantine.json.
+	exitQuarantineMu  sync.Mutex
+	exitQuarantineDir string
+	exitQuarantine    *entry.ExitQuarantineLoader
 	// recallIndex is the bounded value-free hot projection backing memory.recall.
 	// It is rebuilt after Publish and swapped atomically; nil before the first build.
-	recallIndex   atomic.Pointer[memsrc.RecallIndex]
-	recallDerived atomic.Pointer[recallSnapshotDerived]
+	recallIndex           atomic.Pointer[memsrc.RecallIndex]
+	recallIndexSnapSeq    uint64 // guarded by memCacheMu; monotonic snapshot seq of stored recallIndex
+	recallIndexDeltaGen   uint64 // guarded by memCacheMu; monotonic LiveDelta gen of stored recallIndex
+	recallIndexBuildGen   uint64 // guarded by memCacheMu; monotonic memCache.gen captured before build
+	recallDerived         atomic.Pointer[recallSnapshotDerived]
+	recallRestoredToolMu  sync.Mutex
+	recallRestoredToolIDs []string // bounded FIFO of recently restored/confirmed entry IDs for tool_error before index rebuild
+	recallRestoredToolSeq uint64   // snapshot seq when recallRestoredToolIDs was last updated
 	// recallSessMu guards recallSess (per-session anti-repeat / tool-error budget).
 	recallSessMu sync.Mutex
 	recallSess   map[string]*recallSessionState
@@ -247,10 +257,12 @@ type app struct {
 	claimsLogMu     sync.Mutex
 	claimsLogHealth claimsLogHealthSnapshot
 	// Optional test hooks (nil in production).
-	statCorrectionLog      func(string) (os.FileInfo, error)
-	onAfterClaimsSnapshot  func()
-	convergeAfterStartupFn func()
-	stateSplitMigrateOpts  func() store.SplitMigrateOptions
+	statCorrectionLog          func(string) (os.FileInfo, error)
+	onAfterClaimsSnapshot      func()
+	onBeforeStoreRecallIndex   func()
+	onBeforeStoreRecallDerived func()
+	convergeAfterStartupFn     func()
+	stateSplitMigrateOpts      func() store.SplitMigrateOptions
 	// Async first-time split migration lifecycle: decoupled from init() readiness so cold starts never
 	// block on migrating a large single-file state.json, while deferring memguard.ConvergeAfterStartup()
 	// until the migration finishes (success, fallback, or cancellation).
@@ -4003,8 +4015,9 @@ type tombstoneHealthSummary struct {
 
 func stripMemoryIDPrefix(id string) string {
 	id = strings.TrimSpace(id)
-	id = strings.TrimPrefix(id, "memory-extension:")
-	id = strings.TrimPrefix(id, "id:")
+	for _, pre := range []string{"memory-extension:", "id:", "pt:", "led:", "st:", "ov:", "graph:", "ledger:", "portrait:"} {
+		id = strings.TrimPrefix(id, pre)
+	}
 	return strings.TrimSpace(id)
 }
 
@@ -4212,6 +4225,9 @@ func (a *app) markWrongAndSyncLineageLocked(ids []string, markedBy, reason strin
 						ref = strings.TrimSpace(e.LedgerRef)
 					}
 				}
+				if !slices.Contains(evIDs, cl.ID) {
+					evIDs = append(evIDs, cl.ID)
+				}
 				specs = append(specs, lineageSpec{
 					LedgerRef:   ref,
 					EvidenceIDs: evIDs,
@@ -4219,6 +4235,60 @@ func (a *app) markWrongAndSyncLineageLocked(ids []string, markedBy, reason strin
 					OriginID:    cl.ID,
 				})
 				markedLabels = append(markedLabels, fmt.Sprintf("%s (%s)", cl.ID, cut(cl.Shown(), 60)))
+				continue
+			}
+		}
+		if a.ov != nil {
+			if ovSnap := a.ov.Snapshot(); ovSnap != nil {
+				if p := ovSnap.Patterns[id]; p != nil && p.Used() && p.Withdrawn == "" {
+					evIDs := slices.Clone(p.EvidenceIDs)
+					if !slices.Contains(evIDs, p.ID) {
+						evIDs = append(evIDs, p.ID)
+					}
+					txt := overviewPatternText(p)
+					specs = append(specs, lineageSpec{
+						LedgerRef:   p.ID,
+						EvidenceIDs: evIDs,
+						Text:        txt,
+						OriginID:    p.ID,
+					})
+					markedLabels = append(markedLabels, fmt.Sprintf("%s (%s)", p.ID, cut(txt, 60)))
+					continue
+				}
+			}
+		}
+		if a.c != nil {
+			if views, _ := a.c.StancesSnapshot(); len(views) > 0 {
+				var matchedStance *entry.StanceExportView
+				for i := range views {
+					if views[i].ID == id {
+						matchedStance = &views[i]
+						break
+					}
+				}
+				if matchedStance != nil {
+					txt := strings.TrimSpace(matchedStance.Text)
+					specs = append(specs, lineageSpec{
+						LedgerRef:   matchedStance.ID,
+						EvidenceIDs: []string{matchedStance.ID},
+						Text:        txt,
+						OriginID:    matchedStance.ID,
+					})
+					markedLabels = append(markedLabels, fmt.Sprintf("%s (%s)", matchedStance.ID, cut(txt, 60)))
+					continue
+				}
+			}
+		}
+		if a.c.St.S.Graph != nil {
+			if ga := a.c.St.S.Graph.Assertions[id]; ga != nil && ga.Status == "active" && strings.TrimSpace(ga.ValidTo) == "" {
+				txt := strings.TrimSpace(ga.P)
+				specs = append(specs, lineageSpec{
+					LedgerRef:   ga.ID,
+					EvidenceIDs: []string{ga.ID},
+					Text:        txt,
+					OriginID:    ga.ID,
+				})
+				markedLabels = append(markedLabels, fmt.Sprintf("%s (%s)", ga.ID, cut(txt, 60)))
 				continue
 			}
 		}

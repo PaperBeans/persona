@@ -219,7 +219,7 @@ func TestCursorACPBridgeReadonlyChildReportEndToEnd(t *testing.T) {
 	b := newCursorBridgeForTest(home, bridgePeer)
 	go bridgePeer.Serve(t.Context(), bridgeEnd)
 	b.verifyReadonlyReportCaller = func(sessionID, assistantSessionID string, workerPID int, dispatchReadonly bool) bool {
-		return VerifyReadonlyReportBound(roHost, sessionID, assistantSessionID, workerPID, dispatchReadonly)
+		return verifyReadonlyReportBound(roHost, sessionID, assistantSessionID, workerPID, dispatchReadonly)
 	}
 
 	newSess := func(id, uuid, mode string, dispatchReadonly bool, pid int, assistantSID string, assistantRootPID int) *cursorACPSession {

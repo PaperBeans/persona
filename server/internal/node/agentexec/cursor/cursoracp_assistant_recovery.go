@@ -33,11 +33,6 @@ func (r cursorAssistantRecoveryState) wireMap() agentjson.Object {
 	return m
 }
 
-// AssistantRecoveryState is shared with the node, which owns the recovery table.
-type AssistantRecoveryState = cursorAssistantRecoveryState
-
-func (r cursorAssistantRecoveryState) Active() bool { return r.active() }
-
 func cursorAssistantRecoveryMessage(reason string, pid int) (msg string, canCloseReload bool) {
 	switch reason {
 	case "start_mark_mismatch":
@@ -53,8 +48,4 @@ func cursorAssistantRecoveryMessage(reason string, pid int) (msg string, canClos
 	default:
 		return "Cursor assistant binding could not be safely verified after restart. Close the session to cold-reload, or start a new chat.", false
 	}
-}
-
-func AssistantRecoveryMessage(reason string, pid int) (msg string, canCloseReload bool) {
-	return cursorAssistantRecoveryMessage(reason, pid)
 }

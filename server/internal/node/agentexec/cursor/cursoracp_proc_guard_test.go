@@ -2,7 +2,12 @@ package cursor
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net"
+	"os"
+	"os/exec"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -114,4 +119,38 @@ func TestCursorACPNilProcGuardNoPanic(t *testing.T) {
 		t.Fatalf("dead proc session assistant error items = %d, want 1", deadErrCount)
 	}
 	deadSession.mu.Unlock()
+}
+
+func TestOpenExecCursorACPTransportClosesStdoutOnStderrPipeError(t *testing.T) {
+	var captured *exec.Cmd
+	restore := SetACPCommandForTest(func(ctx context.Context, _ string) (*exec.Cmd, error) {
+		cmd := exec.CommandContext(ctx, "cursor-agent-never-started")
+		// Pre-populating Stderr forces cmd.StderrPipe() to fail after StdinPipe() and StdoutPipe() succeed.
+		cmd.Stderr = io.Discard
+		captured = cmd
+		return cmd, nil
+	})
+	defer restore()
+
+	_, err := openExecCursorACPTransport(context.Background(), "", "", nil)
+	if !errors.Is(err, errCursorACPHandshakeFailed) || !strings.Contains(err.Error(), "stderr pipe") {
+		t.Fatalf("openExecCursorACPTransport err = %v, want wrapped errCursorACPHandshakeFailed (stderr pipe)", err)
+	}
+	if captured == nil {
+		t.Fatal("expected cursorACPCommand to be called")
+	}
+	stdoutW, ok := captured.Stdout.(*os.File)
+	if !ok || stdoutW == nil {
+		t.Fatalf("captured.Stdout = %T, want *os.File pipe writer", captured.Stdout)
+	}
+	defer stdoutW.Close()
+	if stdinR, ok := captured.Stdin.(*os.File); ok && stdinR != nil {
+		defer stdinR.Close()
+	}
+
+	// If openExecCursorACPTransport closed the read end returned by cmd.StdoutPipe(),
+	// writing to the child write end fails immediately with EPIPE / broken pipe.
+	if _, writeErr := stdoutW.Write([]byte("x")); writeErr == nil {
+		t.Fatal("stdout write succeeded after StderrPipe failure; stdout pipe reader was leaked")
+	}
 }

@@ -106,6 +106,16 @@ func TestRecoverySubstituteKeepsTheManagedProfile(t *testing.T) {
 	if _, _, err := finish("side"); !errors.As(err, &refusal) || refusal.Key != "assistant-start.launcher_no_substitute" {
 		t.Fatalf("with no substitute configured: %v, want the refusal it gives today", err)
 	}
+	// Refused on a launcher of its own, a conversation is told to choose in its own model panel; a new one has none yet.
+	for sid, key := range map[string]string{"side": "assistant-start.launcher_no_substitute_own", "": "assistant-start.launcher_no_substitute"} {
+		for _, fallbacks := range [][]string{nil, {"missing"}} {
+			f.hello.Models.LauncherRecovery = map[string]assistantwire.LauncherRecovery{"server": {WaitSeconds: 1, Fallbacks: map[string][]string{"gw-key": fallbacks}}}
+			err := s.FinishAndCheckSendModel(t.Context(), "server", sid, PurposeMain, map[string]any{"launcher": "gw-key"}, true, false)
+			if !errors.As(err, &refusal) || refusal.Key != key {
+				t.Fatalf("%q with %v: %v, want %s", sid, fallbacks, err, key)
+			}
+		}
+	}
 }
 
 // What a relayed message is checked against is what ApplyModel would put on it, not only the purpose's own binding: the

@@ -255,7 +255,7 @@ func (c *Component) recoverSegmentLauncher(ctx context.Context, t segmentTurn) (
 		args["to"] = left
 		return nil, i18n.Err("assistant-start.launcher_substitute_leaves_profile", args)
 	}
-	return nil, i18n.Err("assistant-start.launcher_no_substitute", args)
+	return nil, noSubstitute(args, !t.follows)
 }
 
 // substituteInstead is t's message on launcher to in place of the segment's: with the message's or the segment's model

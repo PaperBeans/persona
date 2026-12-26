@@ -116,7 +116,7 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 	if ok && !sess.Assistant && sess.Status != proto.StatusWorking && !sess.QuietEnd() { // a turn with nothing to say came to nothing
 		s.kbAgentDone(machine, sess)
 	}
-	start, seen := s.turnsBook().StartOf(machine+"/"+id), sess.Archived || sess.QuietEnd() || agentState(sess, s.seenAt(machine, id)) == proto.StateIdle
+	start, seen := s.turnsBook().StartOf(machine+"/"+id), sess.QuietEnd() || donealert.TurnSeen(sess, s.seenAt(machine, id))
 	if ok && !donealert.CompletionChild(sess) {
 		receiptSuppressed := s.muted(machine, id) || seen || s.quietSession(machine, id) || s.meetingHooks().JustMeNow(machine, id) ||
 			s.isInboxAgent(id) || s.channelAnsweredPush(id) || s.isAside(context.Background(), id) || chatBridgeFinish(sess) ||
@@ -145,7 +145,7 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 	s.fleet.mu.Lock()
 	pushed := time.Since(s.fleet.notified[id]) < 3*time.Minute // the assistant already pushed what matters (notify_user)
 	s.fleet.mu.Unlock()
-	verdict, took := s.turnsBook().Settle(machine+"/"+id, gen, sess, sess.Archived || agentState(sess, s.seenAt(machine, id)) == proto.StateIdle, s.muted(machine, id), pushed, time.Now(), t.backgroundHold())
+	verdict, took := s.turnsBook().Settle(machine+"/"+id, gen, sess, donealert.TurnSeen(sess, s.seenAt(machine, id)), s.muted(machine, id), pushed, time.Now(), t.backgroundHold())
 	if verdict == donealert.FinishHold {
 		s.autopull.HoldQuietTurn(s.autopullCanonMachine(machine), id)
 		return // background work still running: its mark waits for how it ends
@@ -213,7 +213,7 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 	if assistantwire.SupervisedFinish(sess, !end.hold.At.IsZero()) {
 		return
 	}
-	if s.conversationAttention().SilentReaction(context.Background(), machine, sess) || s.quietBackgroundReply(machine, sess) {
+	if s.conversationAttention().SilentReaction(context.Background(), machine, sess) || s.quietBackgroundReply(machine, sess) || !donealert.BotTurnOwnerPrompted(sess, machine, s.call) {
 		return
 	}
 	if s.fleet.stopSigs.FinishedDuplicate(machine, sess) {

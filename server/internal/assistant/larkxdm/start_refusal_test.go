@@ -40,6 +40,7 @@ func TestARefusedStartIsToldInTheVisitorsLanguage(t *testing.T) {
 		{refusedAs(codeVisitorUnsupported, private), "_launcher"},
 		{&rpc.Error{Code: proto.CodeLauncherIncompatible, Message: private}, "_launcher"},
 		{i18n.Err("assistant-start.launcher_no_substitute", i18n.Args{"launcher": "my-launcher", "machine": "studio-mac"}), "_launcher"},
+		{i18n.Err("assistant-start.launcher_no_substitute_own", i18n.Args{"launcher": "my-launcher", "machine": "studio-mac"}), "_launcher"},
 		{i18n.Err("assistant-start.launcher_not_main_chat", i18n.Args{"launcher": "my-launcher", "machine": "studio-mac"}), "_launcher"},
 		{i18n.Err("assistant-start.launcher_not_main_chat_instead", i18n.Args{"launcher": "my-launcher", "machine": "studio-mac", "instead": "my-chat"}), "_launcher"},
 		{fmt.Errorf("pick: %w", i18n.Err("external-adapter.scope_required")), "_launcher"},

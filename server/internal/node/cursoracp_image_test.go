@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -33,7 +32,10 @@ func makeTestPNG(t *testing.T, w, h int) string {
 	return base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 
-func TestCursorACPImageOnlyAndTextImagePersistenceAndReplay(t *testing.T) {
+// TestCursorACPImagePreviewRoutesThroughNode verifies that session.image with a preview size
+// routes through the node's thumbnail generator (session_image.go) for a Cursor ACP image item.
+// Full image persistence and replay coverage lives in agentexec/cursor/cursoracp_image_test.go.
+func TestCursorACPImagePreviewRoutesThroughNode(t *testing.T) {
 	home := t.TempDir()
 	cursorHome := filepath.Join(home, ".cursor")
 	t.Setenv("PERSONA_CURSOR_HOME", cursorHome)
@@ -51,7 +53,6 @@ func TestCursorACPImageOnlyAndTextImagePersistenceAndReplay(t *testing.T) {
 	n, _, _, _ := setupCursorACPTestNode(t, home, nil)
 	pngB64 := makeTestPNG(t, 48, 32)
 
-	// 1. Start with an image-only prompt (no text) -> must still create a user image item!
 	raw, err := nodeCall(t, n, "session.start", map[string]any{
 		"cwd":             workDir,
 		"launcher":        "cursor",
@@ -71,7 +72,17 @@ func TestCursorACPImageOnlyAndTextImagePersistenceAndReplay(t *testing.T) {
 
 	var imageItem proto.Item
 	waitCursorACPCondition(t, 5*time.Second, func() bool {
-		for _, it := range fetchCursorACPSessionItems(t, n, sid) {
+		itemsRaw, err := nodeCall(t, n, "session.items", map[string]any{"session_id": sid})
+		if err != nil {
+			return false
+		}
+		var res struct {
+			Items []proto.Item `json:"items"`
+		}
+		if json.Unmarshal(itemsRaw, &res) != nil {
+			return false
+		}
+		for _, it := range res.Items {
 			if it.Role == "user" && it.Kind == proto.KindImage {
 				imageItem = it
 				return true
@@ -79,30 +90,7 @@ func TestCursorACPImageOnlyAndTextImagePersistenceAndReplay(t *testing.T) {
 		}
 		return false
 	})
-	if imageItem.Image == nil || !imageItem.Image.Lazy || imageItem.Image.Data != "" {
-		t.Fatalf("image item should carry lazy placeholder without inline data, got %+v", imageItem.Image)
-	}
-	if imageItem.Image.Width != 48 || imageItem.Image.Height != 32 || imageItem.Image.Version == "" {
-		t.Fatalf("image placeholder metadata = %+v, want 48x32 with version", imageItem.Image)
-	}
 
-	// 2. Fetch full original image via session.image.
-	fullRaw, err := nodeCall(t, n, "session.image", map[string]any{
-		"session_id": sid,
-		"item_id":    imageItem.ID,
-	})
-	if err != nil {
-		t.Fatalf("session.image full failed: %v", err)
-	}
-	var fullImg proto.Image
-	if err := json.Unmarshal(fullRaw, &fullImg); err != nil {
-		t.Fatalf("unmarshal full image: %v", err)
-	}
-	if fullImg.Data != pngB64 || fullImg.Mime != "image/png" {
-		t.Fatalf("session.image full mismatch: mime=%q len(data)=%d want len=%d", fullImg.Mime, len(fullImg.Data), len(pngB64))
-	}
-
-	// 3. Fetch thumbnail preview via session.image (routed through session_image.go).
 	prevRaw, err := nodeCall(t, n, "session.image", map[string]any{
 		"session_id": sid,
 		"item_id":    imageItem.ID,
@@ -117,93 +105,5 @@ func TestCursorACPImageOnlyAndTextImagePersistenceAndReplay(t *testing.T) {
 	}
 	if prevImg.Preview != 16 || prevImg.Data == "" || prevImg.Version == "" {
 		t.Fatalf("unexpected preview image: %+v", prevImg)
-	}
-
-	// 4. Send a text+image follow-up and verify both items exist and disk persistence works even after clearing in-memory cache.
-	pngB64Second := makeTestPNG(t, 24, 24)
-	if _, err := nodeCall(t, n, "session.send", map[string]any{
-		"session_id": sid,
-		"text":       "describe this screenshot",
-		"images":     []proto.Image{{Mime: "image/png", Data: pngB64Second}},
-	}); err != nil {
-		t.Fatalf("session.send text+image failed: %v", err)
-	}
-
-	var secondImgItem proto.Item
-	waitCursorACPCondition(t, 5*time.Second, func() bool {
-		items := fetchCursorACPSessionItems(t, n, sid)
-		hasText := false
-		for _, it := range items {
-			if it.Role == "user" && it.Kind == "text" && it.Text == "describe this screenshot" {
-				hasText = true
-			}
-			if it.Role == "user" && it.Kind == proto.KindImage && it.ID != imageItem.ID {
-				secondImgItem = it
-			}
-		}
-		return hasText && secondImgItem.ID != ""
-	})
-
-	// Verify persisted image files exist on disk under .persona-acp-images.
-	// runOnePrompt appends the user item under s.mu before persisting the image
-	// file synchronously, so poll for the file rather than racing on os.Stat.
-	firstImgFile := filepath.Join(cursor.ECursorACPSessionsRoot(home), uuid, ".persona-acp-images", imageItem.Image.Version+".json")
-	waitCursorACPCondition(t, 5*time.Second, func() bool {
-		_, err := os.Stat(firstImgFile)
-		return err == nil
-	})
-	imgFile := filepath.Join(cursor.ECursorACPSessionsRoot(home), uuid, ".persona-acp-images", secondImgItem.Image.Version+".json")
-	waitCursorACPCondition(t, 5*time.Second, func() bool {
-		_, err := os.Stat(imgFile)
-		return err == nil
-	})
-
-	// Wait for both prompts to finish on the fake ACP subprocess so store.db is
-	// completely persisted before closing n1 and replaying on n2.
-	waitCursorACPCondition(t, 5*time.Second, func() bool {
-		row := findCursorACPSessionRow(t, n, sid)
-		if row == nil || row.Status != proto.StatusDone {
-			return false
-		}
-		for _, it := range fetchCursorACPSessionItems(t, n, sid) {
-			if it.Role == "assistant" && it.Kind == "text" && it.Text == "echo:describe this screenshot" {
-				return true
-			}
-		}
-		return false
-	})
-
-	// 5. Close session on n1 to release its lock, then simulate restart / session/load replay on a fresh Node:
-	// replayed user_message_chunk image blocks must reconstruct KindImage items and serve session.image.
-	if _, err := nodeCall(t, n, "session.close", map[string]any{"session_id": sid}); err != nil {
-		t.Fatalf("session.close on n1 failed: %v", err)
-	}
-	n2, _, _, _ := setupCursorACPTestNode(t, home, nil)
-	waitCursorACPCondition(t, 5*time.Second, func() bool {
-		return findCursorACPSessionRow(t, n2, sid) != nil
-	})
-	var replayedImg proto.Item
-	waitCursorACPCondition(t, 5*time.Second, func() bool {
-		for _, it := range fetchCursorACPSessionItems(t, n2, sid) {
-			if it.Role == "user" && it.Kind == proto.KindImage {
-				replayedImg = it
-				return true
-			}
-		}
-		return false
-	})
-	replayFullRaw, err := nodeCall(t, n2, "session.image", map[string]any{
-		"session_id": sid,
-		"item_id":    replayedImg.ID,
-	})
-	if err != nil {
-		t.Fatalf("replayed session.image failed: %v", err)
-	}
-	var replayFull proto.Image
-	if err := json.Unmarshal(replayFullRaw, &replayFull); err != nil {
-		t.Fatalf("unmarshal replay image: %v", err)
-	}
-	if replayFull.Data != pngB64 {
-		t.Fatalf("replayed image data mismatch: got %d bytes want %d", len(replayFull.Data), len(pngB64))
 	}
 }

@@ -33,8 +33,8 @@ type PreCompactReport struct {
 	isFirstCompaction   *bool
 }
 
-// NewPreCompactReport constructs a PreCompactReport value.
-func NewPreCompactReport(
+// newPreCompactReport constructs a PreCompactReport value.
+func newPreCompactReport(
 	trigger string,
 	contextUsagePercent *float64,
 	contextTokens, contextWindowSize, messageCount, messagesToCompact int,
@@ -121,7 +121,7 @@ type preCompactDiskRecord struct {
 }
 
 func (r preCompactDiskRecord) toSnapshot() PreCompactSnapshot {
-	return NewPreCompactSnapshot(
+	return newPreCompactSnapshot(
 		r.ConversationID,
 		r.Trigger,
 		r.ContextUsagePercent,
@@ -240,8 +240,8 @@ func (s *PreCompactStore) Record(path, conv string, rep PreCompactReport, now ti
 	s.persist(path, all)
 	snap := rec.toSnapshot()
 	if bridge != nil {
-		if ratio := bridge.HandlePreCompact(conv, snap); ratio > 0 {
-			s.SetCalibration(path, conv, ratio)
+		if ratio := bridge.handlePreCompact(conv, snap); ratio > 0 {
+			s.setCalibration(path, conv, ratio)
 			rec.CalibrationRatio = ratio
 			snap = rec.toSnapshot()
 		}
@@ -249,9 +249,9 @@ func (s *PreCompactStore) Record(path, conv string, rep PreCompactReport, now ti
 	return snap
 }
 
-// SetCalibration persists a bounded calibration ratio for conv.
-func (s *PreCompactStore) SetCalibration(path, conv string, ratio float64) {
-	if ratio < CalibrationMinRatio || ratio > CalibrationMaxRatio || math.IsNaN(ratio) || math.IsInf(ratio, 0) {
+// setCalibration persists a bounded calibration ratio for conv.
+func (s *PreCompactStore) setCalibration(path, conv string, ratio float64) {
+	if ratio < calibrationMinRatio || ratio > calibrationMaxRatio || math.IsNaN(ratio) || math.IsInf(ratio, 0) {
 		return
 	}
 	conv = strings.ToLower(strings.TrimSpace(conv))

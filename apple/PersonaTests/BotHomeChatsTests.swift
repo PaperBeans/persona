@@ -293,6 +293,26 @@ struct BotHomeChatsTests {
         }
     }
 
+    /// What is folded under a bot's Home Chat stays folded when that chat stands with the bots and not in this list.
+    @Test func runsFoldedUnderAListedBotHomeAreNoRowsOfTheirOwn() throws {
+        let regular = try session("regular", state: "working")
+        let botHome = try session("bot-home", bot: botJSON("b1", name: "Research bot", home: true))
+        var side = try session("side-run", state: "unread", bot: botJSON("b1", name: "Research bot", home: false))
+        side.foldedUnder = botHome.sessionID
+        side.foldedAs = SideFold.side
+        var child = try session("child-run", state: "working")
+        child.foldedUnder = botHome.sessionID
+        for shown in [true, false] {
+            var settings = AgentListProjection.Settings()
+            settings.sideFold = [""]
+            settings.botsShown = shown
+            settings.listedBotChats = [botHome.key]
+            let projected = AgentListProjection.build(input([regular, botHome, side, child], settings: settings))
+            let expected: Set<SessionKey> = shown ? [regular.key] : [regular.key, botHome.key]
+            #expect(Set(projected.base.map(\.key)) == expected, "bots shown: \(shown)")
+        }
+    }
+
     @Test func workspaceWithRemainingNonHomeOrRegularSessionStaysVisibleWhileArchivedSiblingDoesNotKeepEmptyBotFolder() throws {
         let machine = Machine(id: "studio", name: "Studio", kind: "local", online: true)
         let sharedHome = try session("shared-home", state: "working", cwd: "/code/shared", spaceID: "ws-shared", spaceName: "Shared",

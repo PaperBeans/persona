@@ -266,7 +266,7 @@ describe("OverviewDigest", () => {
   });
 
   it("hides the entire cluster section when all axes are ungrouped, keeping the quiet priority list", async () => {
-    fetchMock.mockResolvedValue(ungrouped satisfies DigestData);
+    fetchMock.mockResolvedValue(ungrouped as DigestData);
     act(() => root.render(<OverviewDigest />));
     await flush();
 

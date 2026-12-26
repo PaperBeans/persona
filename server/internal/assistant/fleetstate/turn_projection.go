@@ -75,10 +75,12 @@ func PendingUnseenResult(sess *proto.Session, quietHolds, quietRunHolds bool) bo
 // AwaitsReply reports whether a stopped (Unread or Seen) session sits on a
 // question to the user the triage or its closing words ask, with nothing else to
 // answer it: no card (that is Needs You), no model error, no background work or
-// /loop. A done turn the triage found asks nothing; a blocked card the user put
-// off (Deferred) is not an await.
+// /loop. A bot's chat waits on the owner only through explicit cards or items,
+// never inferred from its closing words or triage (#42034). A done turn the
+// triage found asks nothing; a blocked card the user put off (Deferred) is not
+// an await.
 func AwaitsReply(sess proto.Session) bool {
-	if sess.Assistant || sess.State != proto.StateUnread && sess.State != proto.StateIdle || sess.PendingInteractions > 0 ||
+	if sess.Assistant || sess.IsBot() || sess.State != proto.StateUnread && sess.State != proto.StateIdle || sess.PendingInteractions > 0 ||
 		sess.TurnError != "" || sess.Loop != nil || todoruntime.BackgroundRunning(sess) {
 		return false
 	}
@@ -106,8 +108,13 @@ func (f AskTextFunc) Of(sessionID, lastText string) string { return f(sessionID,
 
 // DecorateAwaits fills Session.Asks from the node's last words when the node sent
 // no asks (older node) and sets AwaitsReply. A node that read the reply and found
-// no question (or found it answered) is taken at its word.
+// no question (or found it answered) is taken at its word. Bot sessions never
+// infer questions from prose, so any ask text is cleared and AwaitsReply is false.
 func DecorateAwaits(sess *proto.Session, asks AskTextProvider) {
+	if sess.IsBot() {
+		sess.Asks, sess.AsksRead, sess.AwaitsReply = "", true, false
+		return
+	}
 	if !sess.AsksRead && sess.Asks == "" && sess.LastText != "" && !strings.HasSuffix(sess.LastText, "…") {
 		sess.Asks = asks.Of(sess.SessionID, sess.LastText)
 	}

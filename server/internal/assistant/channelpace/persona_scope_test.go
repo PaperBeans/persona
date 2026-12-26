@@ -2,15 +2,16 @@ package channelpace_test
 
 import (
 	"context"
+	"slices"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-type fakeOwnershipHost struct {
+type fakeProvenanceHost struct {
 	canonical       map[string]string
+	restricted      map[[2]string]bool
 	nodeSessions    map[[2]string]proto.Session
 	nodeErr         map[[2]string]bool
 	subagentLaunch  map[[2]string]bool
@@ -22,23 +23,25 @@ type fakeOwnershipHost struct {
 	originVisitor   map[string]bool
 	originMachine   map[string]string
 	starting        map[[2]string]bool
-	personaCardsOn  bool
 	ledger          channelpace.Ledger
-	reannounced     []proto.Interaction
 }
 
-func (f *fakeOwnershipHost) Canonical(m string) string {
+func (f *fakeProvenanceHost) Canonical(m string) string {
 	if c, ok := f.canonical[m]; ok {
 		return c
 	}
 	return m
 }
 
-func (f *fakeOwnershipHost) SameMachine(a, b string) bool {
+func (f *fakeProvenanceHost) sameMachine(a, b string) bool {
 	return f.Canonical(a) == f.Canonical(b)
 }
 
-func (f *fakeOwnershipHost) ReadNodeSession(machine, session string) (startedByPersona, found, failed bool) {
+func (f *fakeProvenanceHost) SessionRestricted(_ context.Context, machine, session string) bool {
+	return f.restricted[[2]string{f.Canonical(machine), session}]
+}
+
+func (f *fakeProvenanceHost) ReadNodeSession(machine, session string) (startedByPersona, found, failed bool) {
 	key := [2]string{f.Canonical(machine), session}
 	if f.nodeErr[key] {
 		return false, false, true
@@ -47,52 +50,35 @@ func (f *fakeOwnershipHost) ReadNodeSession(machine, session string) (startedByP
 	return row.StartedByPersona, ok, false
 }
 
-func (f *fakeOwnershipHost) HasSubagentLaunch(_ context.Context, machine, session string) bool {
+func (f *fakeProvenanceHost) HasSubagentLaunch(_ context.Context, machine, session string) bool {
 	return f.subagentLaunch[[2]string{f.Canonical(machine), session}]
 }
 
-func (f *fakeOwnershipHost) ReadCustodyLaunch(_ context.Context, machine, session string) (found, hasResolvedLaunch bool, origin string) {
+func (f *fakeProvenanceHost) ReadCustodyLaunch(_ context.Context, machine, session string) (found, hasResolvedLaunch bool, origin string) {
 	key := [2]string{f.Canonical(machine), session}
 	return f.custodyFound[key], f.custodyResolved[key], f.custodyOrigin[key]
 }
 
-func (f *fakeOwnershipHost) ReadStartOrigin(_ context.Context, machine, session string) (found, byStart, visitor, machineMatches bool) {
+func (f *fakeProvenanceHost) ReadStartOrigin(_ context.Context, machine, session string) (found, byStart, visitor, machineMatches bool) {
 	if !f.originFound[session] {
 		return false, false, false, false
 	}
 	om := f.originMachine[session]
-	return true, f.originByStart[session], f.originVisitor[session], om == "" || f.SameMachine(machine, om)
+	return true, f.originByStart[session], f.originVisitor[session], om == "" || f.sameMachine(machine, om)
 }
 
-func (f *fakeOwnershipHost) StartingAssistant(machine, session string) bool {
+func (f *fakeProvenanceHost) StartingAssistant(machine, session string) bool {
 	return f.starting[[2]string{f.Canonical(machine), session}]
 }
 
-func (f *fakeOwnershipHost) NodeOwnedFallback(machine, session string) bool {
+func (f *fakeProvenanceHost) NodeOwnedFallback(machine, session string) bool {
 	return f.ledger.NodeOwned(f.Canonical(machine), session)
 }
 
-func (f *fakeOwnershipHost) PersonaCardsActive(_ context.Context) bool {
-	return f.personaCardsOn
-}
-
-func (f *fakeOwnershipHost) ObserveSessionsOwned(machine string, sessions []proto.Session) []proto.Interaction {
-	canon := f.Canonical(machine)
-	f.ledger.UpdateNodeOwned(canon, sessions)
-	return f.ledger.TakeOwnershipCandidatesForSessions(canon, sessions, f.SameMachine)
-}
-
-func (f *fakeOwnershipHost) TakeOwnershipSession(machine, session string) []proto.Interaction {
-	return f.ledger.TakeOwnershipCandidatesForSession(f.Canonical(machine), session, f.SameMachine)
-}
-
-func (f *fakeOwnershipHost) ReannounceLark(ix proto.Interaction) {
-	f.reannounced = append(f.reannounced, ix)
-}
-
 func TestPersonaStartedFailClosedAndLaunchSources(t *testing.T) {
-	base := func() *fakeOwnershipHost {
-		return &fakeOwnershipHost{
+	base := func() *fakeProvenanceHost {
+		return &fakeProvenanceHost{
+			restricted:      map[[2]string]bool{},
 			nodeSessions:    map[[2]string]proto.Session{},
 			nodeErr:         map[[2]string]bool{},
 			subagentLaunch:  map[[2]string]bool{},
@@ -107,21 +93,22 @@ func TestPersonaStartedFailClosedAndLaunchSources(t *testing.T) {
 		}
 	}
 
-	ix := proto.Interaction{ID: "ix_1", MachineID: "mac", SessionID: "s1", Kind: proto.IxPermission}
-
 	t.Run("missing session or machine fails closed", func(t *testing.T) {
 		h := base()
-		if channelpace.PersonaStarted(context.Background(), h, proto.Interaction{ID: "ix_0", MachineID: "mac"}) {
+		if channelpace.PersonaStarted(context.Background(), h, "mac", "") {
 			t.Fatal("empty session_id must fail closed")
 		}
-		if channelpace.PersonaStarted(context.Background(), h, proto.Interaction{ID: "ix_0", SessionID: "s1"}) {
+		if channelpace.PersonaStarted(context.Background(), h, "", "s1") {
 			t.Fatal("empty machine_id must fail closed")
+		}
+		if channelpace.PersonaStarted(context.Background(), nil, "mac", "s1") {
+			t.Fatal("nil host must fail closed")
 		}
 	})
 
 	t.Run("unverified session stays out of scope", func(t *testing.T) {
 		h := base()
-		if channelpace.PersonaStarted(context.Background(), h, ix) {
+		if channelpace.PersonaStarted(context.Background(), h, "mac", "s1") {
 			t.Fatal("unverified session must fail closed")
 		}
 	})
@@ -130,10 +117,10 @@ func TestPersonaStartedFailClosedAndLaunchSources(t *testing.T) {
 		h := base()
 		h.nodeSessions[[2]string{"mac", "s_persona"}] = proto.Session{SessionID: "s_persona", StartedByPersona: true}
 		h.nodeSessions[[2]string{"mac", "s1"}] = proto.Session{SessionID: "s1", StartedByPersona: false}
-		if !channelpace.PersonaStarted(context.Background(), h, proto.Interaction{ID: "ix_p", MachineID: "mac", SessionID: "s_persona"}) {
+		if !channelpace.PersonaStarted(context.Background(), h, "mac", "s_persona") {
 			t.Fatal("node StartedByPersona=true should be admitted")
 		}
-		if channelpace.PersonaStarted(context.Background(), h, ix) {
+		if channelpace.PersonaStarted(context.Background(), h, "mac", "s1") {
 			t.Fatal("independent desktop session with StartedByPersona=false must be excluded")
 		}
 	})
@@ -143,7 +130,7 @@ func TestPersonaStartedFailClosedAndLaunchSources(t *testing.T) {
 		h.nodeSessions[[2]string{"mac", "s1"}] = proto.Session{SessionID: "s1", StartedByPersona: false}
 		h.custodyFound[[2]string{"mac", "s1"}] = true
 		h.custodyOrigin[[2]string{"mac", "s1"}] = "todo"
-		if channelpace.PersonaStarted(context.Background(), h, ix) {
+		if channelpace.PersonaStarted(context.Background(), h, "mac", "s1") {
 			t.Fatal("todo-only custody without resolved launch must not admit a manually linked desktop session")
 		}
 	})
@@ -151,7 +138,7 @@ func TestPersonaStartedFailClosedAndLaunchSources(t *testing.T) {
 	t.Run("manager subagent launch record admits before node list catches up", func(t *testing.T) {
 		h := base()
 		h.subagentLaunch[[2]string{"mac", "s1"}] = true
-		if !channelpace.PersonaStarted(context.Background(), h, ix) {
+		if !channelpace.PersonaStarted(context.Background(), h, "mac", "s1") {
 			t.Fatal("manager subagent launch record must admit Persona-started agent")
 		}
 	})
@@ -161,13 +148,13 @@ func TestPersonaStartedFailClosedAndLaunchSources(t *testing.T) {
 		h.custodyFound[[2]string{"mac", "s1"}] = true
 		h.custodyResolved[[2]string{"mac", "s1"}] = true
 		h.custodyOrigin[[2]string{"mac", "s1"}] = "todo"
-		if !channelpace.PersonaStarted(context.Background(), h, ix) {
+		if !channelpace.PersonaStarted(context.Background(), h, "mac", "s1") {
 			t.Fatal("durable custody with ResolvedLaunch must admit")
 		}
 		h2 := base()
 		h2.custodyFound[[2]string{"mac", "s1"}] = true
 		h2.custodyOrigin[[2]string{"mac", "s1"}] = "dispatch"
-		if !channelpace.PersonaStarted(context.Background(), h2, ix) {
+		if !channelpace.PersonaStarted(context.Background(), h2, "mac", "s1") {
 			t.Fatal("durable custody with launch origin must admit")
 		}
 	})
@@ -177,7 +164,7 @@ func TestPersonaStartedFailClosedAndLaunchSources(t *testing.T) {
 		h.originFound["s1"] = true
 		h.originByStart["s1"] = true
 		h.originMachine["s1"] = "mac"
-		if !channelpace.PersonaStarted(context.Background(), h, ix) {
+		if !channelpace.PersonaStarted(context.Background(), h, "mac", "s1") {
 			t.Fatal("originByStart owner conversation must admit")
 		}
 
@@ -185,7 +172,7 @@ func TestPersonaStartedFailClosedAndLaunchSources(t *testing.T) {
 		hBackfill.originFound["s1"] = true
 		hBackfill.originByStart["s1"] = false
 		hBackfill.originMachine["s1"] = "mac"
-		if channelpace.PersonaStarted(context.Background(), hBackfill, ix) {
+		if channelpace.PersonaStarted(context.Background(), hBackfill, "mac", "s1") {
 			t.Fatal("backfill origin must fail closed")
 		}
 
@@ -194,8 +181,90 @@ func TestPersonaStartedFailClosedAndLaunchSources(t *testing.T) {
 		hVisitor.originByStart["s1"] = true
 		hVisitor.originVisitor["s1"] = true
 		hVisitor.originMachine["s1"] = "mac"
-		if channelpace.PersonaStarted(context.Background(), hVisitor, ix) {
+		if channelpace.PersonaStarted(context.Background(), hVisitor, "mac", "s1") {
 			t.Fatal("visitor conversation must not enter owner Persona-started scope")
+		}
+	})
+
+	t.Run("visitor or restricted session fails closed before every positive ownership signal", func(t *testing.T) {
+		for _, markKind := range []struct {
+			name string
+			mark func(h *fakeProvenanceHost)
+		}{
+			{
+				name: "origin Visitor flag",
+				mark: func(h *fakeProvenanceHost) {
+					h.originFound["s1"] = true
+					h.originByStart["s1"] = true
+					h.originVisitor["s1"] = true
+					h.originMachine["s1"] = "mac"
+				},
+			},
+			{
+				name: "restricted visitor or guest book",
+				mark: func(h *fakeProvenanceHost) {
+					h.restricted[[2]string{"mac", "s1"}] = true
+				},
+			},
+		} {
+			for _, tc := range []struct {
+				name  string
+				setup func(h *fakeProvenanceHost)
+			}{
+				{
+					name: "node StartedByPersona",
+					setup: func(h *fakeProvenanceHost) {
+						h.nodeSessions[[2]string{"mac", "s1"}] = proto.Session{SessionID: "s1", StartedByPersona: true}
+					},
+				},
+				{
+					name: "node owned fallback",
+					setup: func(h *fakeProvenanceHost) {
+						h.ledger.UpdateNodeOwned("mac", []proto.Session{{SessionID: "s1", StartedByPersona: true}})
+					},
+				},
+				{
+					name: "subagent launch record",
+					setup: func(h *fakeProvenanceHost) {
+						h.subagentLaunch[[2]string{"mac", "s1"}] = true
+					},
+				},
+				{
+					name: "durable custody launch",
+					setup: func(h *fakeProvenanceHost) {
+						h.custodyFound[[2]string{"mac", "s1"}] = true
+						h.custodyResolved[[2]string{"mac", "s1"}] = true
+						h.custodyOrigin[[2]string{"mac", "s1"}] = "assistant_start"
+					},
+				},
+				{
+					name: "in-flight starting assistant",
+					setup: func(h *fakeProvenanceHost) {
+						h.starting[[2]string{"mac", "s1"}] = true
+					},
+				},
+				{
+					name: "all positive signals combined",
+					setup: func(h *fakeProvenanceHost) {
+						h.nodeSessions[[2]string{"mac", "s1"}] = proto.Session{SessionID: "s1", StartedByPersona: true}
+						h.ledger.UpdateNodeOwned("mac", []proto.Session{{SessionID: "s1", StartedByPersona: true}})
+						h.subagentLaunch[[2]string{"mac", "s1"}] = true
+						h.custodyFound[[2]string{"mac", "s1"}] = true
+						h.custodyResolved[[2]string{"mac", "s1"}] = true
+						h.custodyOrigin[[2]string{"mac", "s1"}] = "assistant_start"
+						h.starting[[2]string{"mac", "s1"}] = true
+					},
+				},
+			} {
+				t.Run(markKind.name+"/"+tc.name, func(t *testing.T) {
+					h := base()
+					markKind.mark(h)
+					tc.setup(h)
+					if channelpace.PersonaStarted(context.Background(), h, "mac", "s1") {
+						t.Fatalf("%s + %s: restricted/visitor session must fail closed", markKind.name, tc.name)
+					}
+				})
+			}
 		}
 	})
 
@@ -203,65 +272,34 @@ func TestPersonaStartedFailClosedAndLaunchSources(t *testing.T) {
 		h := base()
 		h.ledger.UpdateNodeOwned("mac", []proto.Session{{SessionID: "s1", StartedByPersona: true}})
 		h.nodeErr[[2]string{"mac", "s1"}] = true
-		if channelpace.PersonaStarted(context.Background(), h, ix) {
+		if channelpace.PersonaStarted(context.Background(), h, "mac", "s1") {
 			t.Fatal("node lookup error without manager launch record must fail closed")
 		}
 	})
 }
 
-func TestDelayedOwnershipUpdateReannouncesOnceAndRespectsEndedAndToggle(t *testing.T) {
-	t0 := time.Date(2026, 12, 26, 2, 0, 0, 0, time.UTC)
-	h := &fakeOwnershipHost{personaCardsOn: true}
-	ixPersona := proto.Interaction{ID: "ix_p", MachineID: "mac", SessionID: "s_persona", Kind: proto.IxQuestion, CreatedAt: t0}
-	ixDesktop := proto.Interaction{ID: "ix_d", MachineID: "mac", SessionID: "s_desktop", Kind: proto.IxPermission, CreatedAt: t0}
-	ixEnded := proto.Interaction{ID: "ix_e", MachineID: "mac", SessionID: "s_ended", Kind: proto.IxPlan, CreatedAt: t0}
-	ixPrivate := proto.Interaction{ID: "ix_priv", MachineID: "mac", SessionID: "s_persona", Kind: proto.IxQuestion, Private: true, CreatedAt: t0}
-
-	for _, ix := range []proto.Interaction{ixPersona, ixDesktop, ixEnded, ixPrivate} {
-		if !h.ledger.AcceptAnnouncement(ix) {
-			t.Fatalf("expected accept for %s", ix.ID)
-		}
-	}
-	h.ledger.ApplyEnded(ixEnded, t0.Add(time.Second))
-
-	// First update reports desktop and persona sessions before ownership is verified -> nothing reannounced.
-	channelpace.RecheckOwnershipSessions(context.Background(), h, "mac", []proto.Session{
-		{SessionID: "s_persona", StartedByPersona: false},
-		{SessionID: "s_desktop", StartedByPersona: false},
-		{SessionID: "s_ended", StartedByPersona: true},
+func TestStartedSessionIDsAndNodeOwnedSnapshot(t *testing.T) {
+	var l channelpace.Ledger
+	ids := channelpace.StartedSessionIDs([]proto.Session{
+		{SessionID: "", StartedByPersona: true},
+		{SessionID: "desktop", StartedByPersona: false},
+		{SessionID: "p1", StartedByPersona: true},
+		{SessionID: "p1", StartedByPersona: true},
+		{SessionID: "p2", StartedByPersona: true},
 	})
-	if len(h.reannounced) != 0 {
-		t.Fatalf("unverified or ended interactions must not reannounce: %+v", h.reannounced)
+	if !slices.Equal(ids, []string{"p1", "p2"}) {
+		t.Fatalf("StartedSessionIDs = %v, want [p1 p2]", ids)
 	}
 
-	// Delayed ownership update marks s_persona as StartedByPersona=true -> ix_p reannounced once; private and desktop stay excluded.
-	channelpace.RecheckOwnershipSessions(context.Background(), h, "mac", []proto.Session{
-		{SessionID: "s_persona", StartedByPersona: true},
-		{SessionID: "s_desktop", StartedByPersona: false},
+	l.UpdateNodeOwned("mac", []proto.Session{
+		{SessionID: "p1", StartedByPersona: true},
+		{SessionID: "desktop", StartedByPersona: false},
 	})
-	if len(h.reannounced) != 1 || h.reannounced[0].ID != "ix_p" {
-		t.Fatalf("reannounced = %+v, want only ix_p", h.reannounced)
+	if !l.NodeOwned("mac", "p1") || l.NodeOwned("mac", "desktop") || l.NodeOwned("other", "p1") {
+		t.Fatal("unexpected NodeOwned state after first snapshot")
 	}
-
-	// Repeated ownership updates must never duplicate the card.
-	channelpace.RecheckOwnershipSessions(context.Background(), h, "mac", []proto.Session{
-		{SessionID: "s_persona", StartedByPersona: true},
-		{SessionID: "s_desktop", StartedByPersona: false},
-	})
-	if len(h.reannounced) != 1 {
-		t.Fatalf("repeated ownership update duplicated card: %+v", h.reannounced)
-	}
-
-	// Turning persona_cards off prevents reannouncement of newly announced interactions on delayed updates.
-	h.personaCardsOn = false
-	ixLater := proto.Interaction{ID: "ix_later", MachineID: "mac", SessionID: "s_later", Kind: proto.IxPermission, CreatedAt: t0.Add(2 * time.Second)}
-	if !h.ledger.AcceptAnnouncement(ixLater) {
-		t.Fatal("expected accept for ix_later")
-	}
-	channelpace.RecheckOwnershipSessions(context.Background(), h, "mac", []proto.Session{
-		{SessionID: "s_later", StartedByPersona: true},
-	})
-	if len(h.reannounced) != 1 {
-		t.Fatalf("reannounced while persona_cards disabled: %+v", h.reannounced)
+	l.UpdateNodeOwned("mac", []proto.Session{{SessionID: "desktop", StartedByPersona: false}})
+	if l.NodeOwned("mac", "p1") {
+		t.Fatal("NodeOwned should clear sessions no longer listed as StartedByPersona=true")
 	}
 }

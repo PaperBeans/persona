@@ -56,26 +56,47 @@ func bookEntry(orca, agent, provider string, tree Worktree, updated int64) orcaw
 		SpaceName: spaceName(tree), Branch: tree.Branch, Parent: parent(tree.WorktreeID, tree.ParentWorktreeID), Updated: updated}
 }
 
-// nameSpaces gives the closed chats' rows the names their workspaces have now, where Orca still has the workspace: the
-// book has the one from when a chat was last open, or none.
-func nameSpaces(rows []*orcawire.SessionRow, trees []Worktree) {
+// nameSpaces gives the closed chats' rows the names their workspaces (and bots) have now, where Orca still has the
+// workspace: the book has the one from when a chat was last open, or none.
+func nameSpaces(rows []*orcawire.SessionRow, trees []Worktree, meta *botChatMeta) {
 	now := make(map[orcawire.SpaceID]string, len(trees))
+	botNow := make(map[orcawire.SpaceID]string, len(trees))
 	for _, w := range trees {
 		if localWorkspace(w) {
-			now[orcawire.SpaceID(w.WorktreeID)] = spaceName(w)
+			id := orcawire.SpaceID(w.WorktreeID)
+			now[id] = spaceName(w)
+			if name := strings.TrimSpace(w.Bot); w.BotHome && name != "" {
+				botNow[id] = name
+			}
 		}
 	}
 	for _, row := range rows {
 		if name := now[row.SpaceID]; name != "" {
 			row.SpaceName = name
 		}
+		if row.Bot != nil {
+			cp := *row.Bot
+			if fid, fname, ok := meta.folderBot(row.Cwd); ok {
+				if cp.ID == "" && fid != "" {
+					cp.ID = orcawire.BotID(fid)
+				}
+				if fname != "" {
+					cp.Name = fname
+				}
+			}
+			if name := botNow[row.SpaceID]; name != "" {
+				cp.Name = name
+			}
+			row.Bot = &cp
+		}
 	}
 }
 
 // chatName is what Orca has for an open chat's name: its own title ("" for none), the name somebody gave its tab, the
-// bot whose chat it is, and whether it is that bot's Home Chat.
+// bot whose chat it is (id and name), and whether it is that bot's Home Chat.
 type chatName struct {
 	title, named, bot string
+	botID             orcawire.BotID
 	home              bool
 }
 
@@ -88,7 +109,7 @@ func chatNames(chats []orcaChat, tabTitles, customTitles map[string]string, meta
 	for _, c := range chats {
 		n := chatName{title: resolveChatTitle(c, tabTitles[c.orca], customTitles[c.orca], meta),
 			named: strings.TrimSpace(customTitles[c.orca])}
-		n.bot, _ = c.bot(meta)
+		n.botID, n.bot, _ = c.botInfo(meta)
 		names[c.orca] = n
 		_, known := meta.botNameFor(c.orca)
 		space := c.tree.WorktreeID
@@ -98,17 +119,35 @@ func chatNames(chats []orcaChat, tabTitles, customTitles map[string]string, meta
 	}
 	for _, orca := range homes {
 		n := names[orca]
-		n.home = n.bot != ""
+		n.home = n.bot != "" || n.botID != ""
 		names[orca] = n
 	}
 	return names
 }
 
+// botInfo is the bot whose chat c is (id and name): the bots' list (meta, by chat or home folder) supplies the id and
+// known name, while Orca's mark on the bot's home folder supplies the name immediately before the list is read and
+// right after a rename.
+func (chat orcaChat) botInfo(meta *botChatMeta) (orcawire.BotID, string, bool) {
+	id := orcawire.BotID(meta.botIDFor(chat.orca))
+	name, _ := meta.botNameFor(chat.orca)
+	if fid, fname, ok := meta.folderBot(chat.tree.Path); ok {
+		if id == "" {
+			id = orcawire.BotID(fid)
+		}
+		if name == "" {
+			name = fname
+		}
+	}
+	if treeName := strings.TrimSpace(chat.tree.Bot); chat.tree.BotHome && treeName != "" {
+		name = treeName
+	}
+	return id, name, id != "" || name != ""
+}
+
 // bot is the bot whose chat c is, by the bot's name: Orca's mark on the bot's home folder, there before the bots' list
 // (meta) is read and right at once after a rename, else the list's.
 func (chat orcaChat) bot(meta *botChatMeta) (string, bool) {
-	if name := strings.TrimSpace(chat.tree.Bot); chat.tree.BotHome && name != "" {
-		return name, true
-	}
-	return meta.botNameFor(chat.orca)
+	_, name, ok := chat.botInfo(meta)
+	return name, ok && name != ""
 }

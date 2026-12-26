@@ -51,10 +51,15 @@ func AgentState(sess proto.Session, seenAt time.Time) string {
 }
 
 // ResultSeen reports whether the user has seen what a finished session has to show: its last turn's end, which is its
-// updated_at (the transcript stops changing when the turn ends). A turn that ended with nothing to say (QuietEnd) shows
-// nothing: what counts then is what the agent said before it, read here or in the runtime's own app (RuntimeReadAt),
-// and there is nothing to see when that is not known.
+// updated_at (the transcript stops changing when the turn ends). A bot's chat never turns unread on a finished turn by
+// itself (only explicit runtime reminders, RuntimeMarkedUnread, or pending cards/items surface it, #42034), so its
+// result counts as seen. A turn that ended with nothing to say (QuietEnd) shows nothing: what counts then is what the
+// agent said before it, read here or in the runtime's own app (RuntimeReadAt), and there is nothing to see when that is
+// not known.
 func ResultSeen(sess *proto.Session, seenAt time.Time) bool {
+	if sess.IsBot() {
+		return true
+	}
 	if !sess.QuietEnd() {
 		return SeenFinishedTurn(sess.UpdatedAt, seenAt)
 	}

@@ -346,6 +346,13 @@ func SelectRecall(req RecallRequest, idx *RecallIndex, injected map[string]struc
 // unfiltered corpus DF statistics (when available from live lookup) so hot
 // index and live candidates share the exact same IDF weights.
 func SelectRecallWithStats(req RecallRequest, idx *RecallIndex, extras []RecallItem, stats *RecallCorpusStats, injected map[string]struct{}, now time.Time) RecallResponse {
+	return SelectRecallWithFilter(req, idx, nil, extras, stats, injected, now)
+}
+
+// SelectRecallWithFilter runs SelectRecallWithStats after passing hot-index
+// candidates through filterHot (when non-nil) before domain gating, ranking,
+// explicit expansion, and O(1) tool_error selection.
+func SelectRecallWithFilter(req RecallRequest, idx *RecallIndex, filterHot func(RecallItem) (RecallItem, bool), extras []RecallItem, stats *RecallCorpusStats, injected map[string]struct{}, now time.Time) RecallResponse {
 	start := time.Now()
 	resp := RecallResponse{Items: []RecallItem{}, Warnings: []string{}}
 	tr := &RecallTrace{Trigger: req.Trigger, RuleOnly: true, RejectReasons: map[string]int{}}
@@ -365,6 +372,9 @@ func SelectRecallWithStats(req RecallRequest, idx *RecallIndex, extras []RecallI
 	var baseItems []RecallItem
 	if idx != nil {
 		baseItems = idx.ItemsView()
+		if filterHot != nil && len(baseItems) > 0 {
+			baseItems = filterHotRecallItems(baseItems, filterHot)
+		}
 	}
 	pool := baseItems
 	if len(extras) > 0 {
@@ -412,7 +422,7 @@ func SelectRecallWithStats(req RecallRequest, idx *RecallIndex, extras []RecallI
 	var candidates []RecallItem
 	switch trigger {
 	case RecallTriggerToolError:
-		candidates = selectToolErrorO1(req, idx, eligible, tr)
+		candidates = selectToolErrorO1(req, idx, eligible, extras, tr)
 	case RecallTriggerPhaseShift:
 		candidates = rankRecallCandidates(req, eligible, dfCorpus, stats, injected, 12, tr)
 	case RecallTriggerMissRetry:
@@ -478,6 +488,9 @@ func filterRecallDomain(items []RecallItem, req RecallRequest) []RecallItem {
 	allowLife := RecallRequestAllowsLife(req)
 	out := make([]RecallItem, 0, len(items))
 	for _, it := range items {
+		if req.ExitQuarantine.Has(it.ID) {
+			continue
+		}
 		spBuf := [1]string{it.OriginSpace}
 		var spaces []string
 		if it.OriginSpace != "" {
@@ -504,10 +517,34 @@ func filterRecallDomain(items []RecallItem, req RecallRequest) []RecallItem {
 	return out
 }
 
+func filterHotRecallItems(items []RecallItem, filterHot func(RecallItem) (RecallItem, bool)) []RecallItem {
+	var out []RecallItem
+	for i, it := range items {
+		next, ok := filterHot(it)
+		if ok && next.Domain == it.Domain && next.OriginSpace == it.OriginSpace {
+			if out != nil {
+				out = append(out, next)
+			}
+			continue
+		}
+		if out == nil {
+			out = make([]RecallItem, i, len(items))
+			copy(out, items[:i])
+		}
+		if ok {
+			out = append(out, next)
+		}
+	}
+	if out != nil {
+		return out
+	}
+	return items
+}
+
 // selectToolErrorO1 performs bounded O(1) inverted-index lookups and then
 // applies the domain wall to every candidate before choosing the best one. It
 // never falls back to fuzzy scanning.
-func selectToolErrorO1(req RecallRequest, idx *RecallIndex, eligible []RecallItem, tr *RecallTrace) []RecallItem {
+func selectToolErrorO1(req RecallRequest, idx *RecallIndex, eligible, extras []RecallItem, tr *RecallTrace) []RecallItem {
 	scope := normalizeToolScope(req.ToolScopes)
 	sig := NormalizeErrorSignature(req.ErrorSig)
 	if scope == "" || sig == "" {
@@ -522,13 +559,16 @@ func selectToolErrorO1(req RecallRequest, idx *RecallIndex, eligible []RecallIte
 		eligibleByID[it.ID] = it
 	}
 	cands := idx.LookupToolErrorCandidates(scope, sig)
+	if len(extras) > 0 {
+		cands = appendMatchingToolErrorExtras(cands, extras, scope, sig)
+	}
 	var best RecallItem
 	bestScore := -1
 	found := false
 	for _, hit := range cands {
 		it, ok := eligibleByID[hit.ID]
 		if !ok {
-			continue // domain wall excluded this candidate
+			continue // domain wall or live validation excluded this candidate
 		}
 		score := 0
 		if it.Verified {
@@ -545,6 +585,64 @@ func selectToolErrorO1(req RecallRequest, idx *RecallIndex, eligible []RecallIte
 		return nil
 	}
 	return []RecallItem{best}
+}
+
+func appendMatchingToolErrorExtras(cands, extras []RecallItem, scope, sig string) []RecallItem {
+	reqPrefs := signaturePrefixes(sig)
+	matchesSig := func(itemSig string) bool {
+		esg := NormalizeErrorSignature(itemSig)
+		if esg == "" {
+			return false
+		}
+		if esg == sig {
+			return true
+		}
+		for _, p := range reqPrefs {
+			if p == esg {
+				return true
+			}
+		}
+		for _, p := range signaturePrefixes(esg) {
+			if p == sig {
+				return true
+			}
+		}
+		return false
+	}
+	hasID := func(id string) bool {
+		for _, c := range cands {
+			if c.ID == id {
+				return true
+			}
+		}
+		return false
+	}
+	for _, it := range extras {
+		if NormalizeRecallKind(it.Kind) != RecallKindToolPitfall || it.Triggers == nil || hasID(it.ID) {
+			continue
+		}
+		scopeOK := false
+		for _, sc := range it.Triggers.ToolScopes {
+			if normalizeToolScope([]string{sc}) == scope {
+				scopeOK = true
+				break
+			}
+		}
+		if !scopeOK {
+			continue
+		}
+		sigOK := false
+		for _, es := range it.Triggers.ErrorSigs {
+			if matchesSig(es) {
+				sigOK = true
+				break
+			}
+		}
+		if sigOK {
+			cands = append(cands, it)
+		}
+	}
+	return cands
 }
 
 // rankRecallCandidates applies deterministic IDF relevance scoring and returns

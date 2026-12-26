@@ -541,6 +541,7 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 		classifyCache:               &classifyCache,
 		wireBackingFn:               opts.wireBackingFn,
 		wirePreExcludeAudit:         opts.wirePreExcludeAudit,
+		ExitQuarantine:              opts.ExitQuarantine,
 	}
 	if effOpts.AllocMode == "" {
 		effOpts.AllocMode = views.allocMode

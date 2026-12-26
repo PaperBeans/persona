@@ -82,32 +82,32 @@ func TestAssistantRootStoreRegisterPromoteUnregisterAndConflict(t *testing.T) {
 
 	// Disabled host fails closed.
 	host.enabled = false
-	if err := store.Register(host, 6001, pending, dir, func() bool { return true }); !errors.Is(err, ErrAssistantDisabled) {
-		t.Fatalf("Register disabled = %v, want ErrAssistantDisabled", err)
+	if err := store.register(host, 6001, pending, dir, func() bool { return true }); !errors.Is(err, errAssistantDisabled) {
+		t.Fatalf("register disabled = %v, want errAssistantDisabled", err)
 	}
 	host.enabled = true
 
 	// Dead/invalid PID fails closed.
-	if err := store.Register(host, 6001, pending, dir, func() bool { return false }); !errors.Is(err, ErrAssistantInvalid) {
-		t.Fatalf("Register dead = %v, want ErrAssistantInvalid", err)
+	if err := store.register(host, 6001, pending, dir, func() bool { return false }); !errors.Is(err, errAssistantInvalid) {
+		t.Fatalf("register dead = %v, want errAssistantInvalid", err)
 	}
 
 	// Register pending root does not persist yet.
-	if err := store.Register(host, 6001, pending, dir, func() bool { return true }); err != nil {
-		t.Fatalf("Register pending: %v", err)
+	if err := store.register(host, 6001, pending, dir, func() bool { return true }); err != nil {
+		t.Fatalf("register pending: %v", err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("pending root must not be persisted to %s", path)
 	}
 
 	// Conflicting live session on same PID fails closed.
-	if err := store.Register(host, 6001, IDPrefix+"99999999-2222-4333-8444-555555555555", dir, func() bool { return true }); err == nil {
+	if err := store.register(host, 6001, IDPrefix+"99999999-2222-4333-8444-555555555555", dir, func() bool { return true }); err == nil {
 		t.Fatal("expected conflict error when re-binding live PID to another session")
 	}
 
 	// Promote pending -> real SID persists atomically.
-	if err := store.Promote(host, 6001, pending, sid); err != nil {
-		t.Fatalf("Promote: %v", err)
+	if err := store.promote(host, 6001, pending, sid); err != nil {
+		t.Fatalf("promote: %v", err)
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("promoted root should persist to %s: %v", path, err)
@@ -130,7 +130,7 @@ func TestAssistantRootStoreRegisterPromoteUnregisterAndConflict(t *testing.T) {
 	}
 
 	// Unregister removes binding and disk file.
-	store.Unregister(host, 6001)
+	store.unregister(host, 6001)
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("Unregister should remove empty roots file %s", path)
 	}
@@ -204,15 +204,15 @@ func TestAssistantRootStoreRebindVerificationMatrix(t *testing.T) {
 		t.Fatalf("Restore before authorityReady must preserve %s: %v", path, err)
 	}
 
-	// Once authority is ready, Restore adopts the verified root and ReclaimAdopted terminates it cleanly.
+	// Once authority is ready, Restore adopts the verified root and reclaimAdopted terminates it cleanly.
 	store.SetAuthorityReady(true)
 	store.Restore(host)
-	if _, hasRec := store.RecoveryOf(sid); hasRec {
+	if _, hasRec := store.recoveryOf(sid); hasRec {
 		t.Fatal("valid adopted root should have no recovery error")
 	}
-	ok, reason := store.ReclaimAdopted(host, sid, workerPID)
+	ok, reason := store.reclaimAdopted(host, sid, workerPID)
 	if !ok || reason != "" || killedPID != workerPID {
-		t.Fatalf("ReclaimAdopted = (%v, %q, killed=%d), want (true, '', %d)", ok, reason, killedPID, workerPID)
+		t.Fatalf("reclaimAdopted = (%v, %q, killed=%d), want (true, '', %d)", ok, reason, killedPID, workerPID)
 	}
 
 	// 2. PID reuse (start-mark mismatch) fails closed and records start_mark_mismatch recovery state.
@@ -224,7 +224,7 @@ func TestAssistantRootStoreRebindVerificationMatrix(t *testing.T) {
 	}
 	storeMismatch.SetAuthorityReady(true)
 	storeMismatch.Restore(host)
-	st, has := storeMismatch.RecoveryOf(sid)
+	st, has := storeMismatch.recoveryOf(sid)
 	if !has || st.Reason != "start_mark_mismatch" || st.CanCloseReload {
 		t.Fatalf("PID reuse recovery = (%+v, %v), want start_mark_mismatch canClose=false", st, has)
 	}
@@ -238,7 +238,7 @@ func TestAssistantRootStoreRebindVerificationMatrix(t *testing.T) {
 	}
 	storeLineage.SetAuthorityReady(true)
 	storeLineage.Restore(host)
-	st, has = storeLineage.RecoveryOf(sid)
+	st, has = storeLineage.recoveryOf(sid)
 	if !has || st.Reason != "lineage_mismatch" || st.CanCloseReload {
 		t.Fatalf("lineage mismatch recovery = (%+v, %v), want lineage_mismatch canClose=false", st, has)
 	}
@@ -270,7 +270,7 @@ func TestAssistantRootStoreRebindVerificationMatrix(t *testing.T) {
 	}
 	storeCwd.SetAuthorityReady(true)
 	storeCwd.Restore(host)
-	st, has = storeCwd.RecoveryOf(sid)
+	st, has = storeCwd.recoveryOf(sid)
 	if !has || st.Reason != "cwd_mismatch" || !st.CanCloseReload {
 		t.Fatalf("cwd mismatch recovery = (%+v, %v), want cwd_mismatch canClose=true", st, has)
 	}
@@ -295,32 +295,32 @@ func TestVerifyReadonlyReportBoundMatrix(t *testing.T) {
 	}
 
 	// Non-readonly fails closed.
-	if VerifyReadonlyReportBound(&fakeReadonlyHost{enabled: true, runtimePIDSession: map[int]string{7002: sid}}, sid, "", 7002, false) {
+	if verifyReadonlyReportBound(&fakeReadonlyHost{enabled: true, runtimePIDSession: map[int]string{7002: sid}}, sid, "", 7002, false) {
 		t.Fatal("non-readonly session must fail closed")
 	}
 	// Bound assistant exact match passes; spoofed SID or disabled cursor-acp fails closed.
-	if !VerifyReadonlyReportBound(host, asstSID, asstSID, 7001, false) {
+	if !verifyReadonlyReportBound(host, asstSID, asstSID, 7001, false) {
 		t.Fatal("bound readonly assistant should verify")
 	}
-	if VerifyReadonlyReportBound(host, asstSID, "forged-sid", 7001, true) {
+	if verifyReadonlyReportBound(host, asstSID, "forged-sid", 7001, true) {
 		t.Fatal("spoofed assistantSessionID must fail closed")
 	}
 	host.enabled = false
-	if VerifyReadonlyReportBound(host, asstSID, asstSID, 7001, true) {
+	if verifyReadonlyReportBound(host, asstSID, asstSID, 7001, true) {
 		t.Fatal("disabled cursor-acp assistant must fail closed")
 	}
 	host.enabled = true
 
 	// Assistant session cannot bypass mcpAssistantOf via empty assistantSessionID.
-	if VerifyReadonlyReportBound(host, asstSID, "", 7002, true) {
+	if verifyReadonlyReportBound(host, asstSID, "", 7002, true) {
 		t.Fatal("assistant session must not bypass assistant lineage check via empty assistantSessionID")
 	}
 
 	// Dispatched child session verified by runtime PID ownership; wrong PID fails closed.
-	if !VerifyReadonlyReportBound(host, sid, "", 7002, false) {
+	if !verifyReadonlyReportBound(host, sid, "", 7002, false) {
 		t.Fatal("bound readonly dispatched child should verify")
 	}
-	if VerifyReadonlyReportBound(host, sid, "", 9999, true) {
+	if verifyReadonlyReportBound(host, sid, "", 9999, true) {
 		t.Fatal("wrong worker PID must fail closed")
 	}
 }

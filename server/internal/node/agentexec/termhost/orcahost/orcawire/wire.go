@@ -17,6 +17,16 @@ type SessionID string
 // SpaceID is a worktree/space id on the wire.
 type SpaceID string
 
+// BotID is the opaque identifier Orca gives one of its bots on the wire.
+type BotID string
+
+// BotRef marks a session row belonging to an Orca bot: its id, its display name, and whether it is the bot's open Home Chat.
+type BotRef struct {
+	ID   BotID  `json:"id"`
+	Name string `json:"name"`
+	Home bool   `json:"home"`
+}
+
 // CapOffer says whether a session row withdraws one of the capabilities the Orca bridge declared in runtime.hello.
 // It is a closed two-state wire enum: the zero value (CapOfferInherit) omits the JSON field so the runtime's declared
 // capability stands, and CapNotOffered writes an explicit JSON false so the node takes that action away from this row.
@@ -91,6 +101,7 @@ type SessionRow struct {
 	AgentLabel          string       `json:"agent_label,omitempty"`
 	Asks                string       `json:"asks,omitempty"`
 	AsksRead            bool         `json:"asks_read,omitempty"`
+	Bot                 *BotRef      `json:"bot,omitempty"`
 	BypassAvailable     bool         `json:"bypass_available,omitempty"`
 	Capabilities        *SessionCaps `json:"capabilities,omitempty"`
 	CodexThread         string       `json:"codex_thread,omitempty"`
@@ -144,6 +155,7 @@ type BookEntry struct {
 	// (orcahost.ChatTitle): Bot is the bot whose chat it is, Home whether it is that bot's open Home Chat, and Named the
 	// name somebody last gave the chat, as far as Persona was told.
 	Title string `json:"title,omitempty"`
+	BotID BotID  `json:"bot_id,omitempty"`
 	Bot   string `json:"bot,omitempty"`
 	Home  bool   `json:"home,omitempty"`
 	Named string `json:"named,omitempty"`

@@ -175,16 +175,16 @@ func TestSwitchedConversationWithoutItsLauncher(t *testing.T) {
 		"a substitute has the asked model":   {segmentCase: segmentCase{listed: []string{"same"}, def: "same", model: "m-gone", asked: "m-kept", substitutes: []string{"same"}}, want: "same", model: "m-kept", note: "same"},
 		"the default is another agent":       {segmentCase: segmentCase{listed: []string{"other", "same"}, def: "other", model: "m-kept", substitutes: []string{"same"}}, want: "same", model: "m-kept", note: "same"},
 		"substitutes that can't go on":       {segmentCase: segmentCase{listed: []string{"other", "adapter", "same"}, def: "same", model: "m-kept", substitutes: []string{"own", "missing", "other", "adapter", "same"}}, want: "same", model: "m-kept", note: "same"},
-		"only substitutes that can't go on":  {segmentCase: segmentCase{listed: []string{"other", "adapter", "same"}, def: "same", model: "m", substitutes: []string{"other", "adapter"}}, refusal: "assistant-start.launcher_no_substitute"},
-		"none configured":                    {segmentCase: segmentCase{listed: []string{"same"}, def: "same", model: "m"}, refusal: "assistant-start.launcher_no_substitute"},
-		"none configured, a model asked":     {segmentCase: segmentCase{listed: []string{"same"}, def: "same", model: "m", asked: "m-kept"}, refusal: "assistant-start.launcher_no_substitute"},
-		"none configured, no model pinned":   {segmentCase: segmentCase{listed: []string{"same"}, def: "same"}, refusal: "assistant-start.launcher_no_substitute"},
-		"none, the default another agent":    {segmentCase: segmentCase{listed: []string{"other"}, def: "other", model: "m"}, refusal: "assistant-start.launcher_no_substitute"},
+		"only substitutes that can't go on":  {segmentCase: segmentCase{listed: []string{"other", "adapter", "same"}, def: "same", model: "m", substitutes: []string{"other", "adapter"}}, refusal: "assistant-start.launcher_no_substitute_own"},
+		"none configured":                    {segmentCase: segmentCase{listed: []string{"same"}, def: "same", model: "m"}, refusal: "assistant-start.launcher_no_substitute_own"},
+		"none configured, a model asked":     {segmentCase: segmentCase{listed: []string{"same"}, def: "same", model: "m", asked: "m-kept"}, refusal: "assistant-start.launcher_no_substitute_own"},
+		"none configured, no model pinned":   {segmentCase: segmentCase{listed: []string{"same"}, def: "same"}, refusal: "assistant-start.launcher_no_substitute_own"},
+		"none, the default another agent":    {segmentCase: segmentCase{listed: []string{"other"}, def: "other", model: "m"}, refusal: "assistant-start.launcher_no_substitute_own"},
 		"the managed launchers unread":       {segmentCase: segmentCase{listed: []string{"same"}, managed: []string{"own"}, def: "same", model: "m", substitutes: []string{"same"}, unread: true}, want: "own"},
 		"there, but can't run the assistant": {segmentCase: segmentCase{listed: []string{"own", "same"}, def: "other", model: "m-kept", substitutes: []string{"same"}, unfit: true}, want: "same", model: "m-kept", note: "same"},
 		"the same without a substitute":      {segmentCase: segmentCase{listed: []string{"own", "same"}, def: "same", model: "m", unfit: true}, want: "own"},  // the send refuses it itself
 		"a switch is on its way":             {segmentCase: segmentCase{listed: []string{"same"}, def: "same", model: "m", moving: "preparing"}, want: "own"}, // it waits in the queue
-		"a switch is done":                   {segmentCase: segmentCase{listed: []string{"same"}, def: "same", model: "m", moving: "active"}, refusal: "assistant-start.launcher_no_substitute"},
+		"a switch is done":                   {segmentCase: segmentCase{listed: []string{"same"}, def: "same", model: "m", moving: "active"}, refusal: "assistant-start.launcher_no_substitute_own"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, note := WithLauncherNote(t.Context())
@@ -275,8 +275,12 @@ func TestSwitchedConversationTakesWhatStandsInForTheDefault(t *testing.T) {
 			got, p, err := tc.send(ctx, tc.component(t))
 			if tc.want == "" {
 				var refusal *i18n.Message
-				if !errors.As(err, &refusal) || refusal.Key != "assistant-start.launcher_no_substitute" {
-					t.Fatalf("on %q with %v (%v), want a refusal", got, p, err)
+				key := "assistant-start.launcher_no_substitute"
+				if !tc.follows || tc.pinned || tc.model != "" {
+					key = "assistant-start.launcher_no_substitute_own"
+				}
+				if !errors.As(err, &refusal) || refusal.Key != key {
+					t.Fatalf("on %q with %v (%v), want the refusal %s", got, p, err, key)
 				}
 				return
 			}
@@ -451,8 +455,12 @@ func TestSwitchedConversationRunsOnlyOnWhatTheOwnerChose(t *testing.T) {
 		got, p, err := tc.send(t.Context(), tc.component(t))
 		if want == "" {
 			var refusal *i18n.Message
-			if !errors.As(err, &refusal) || refusal.Key != "assistant-start.launcher_no_substitute" {
-				rt.Fatalf("%+v: on %q with %v (%v), want a refusal", tc, got, p, err)
+			key := "assistant-start.launcher_no_substitute_own"
+			if follows {
+				key = "assistant-start.launcher_no_substitute"
+			}
+			if !errors.As(err, &refusal) || refusal.Key != key {
+				rt.Fatalf("%+v: on %q with %v (%v), want the refusal %s", tc, got, p, err, key)
 			}
 		} else if err != nil || got != want || p["launcher"] != want {
 			rt.Fatalf("%+v: on %q with %v (%v), want %s", tc, got, p, err, want)

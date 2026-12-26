@@ -1,11 +1,16 @@
+/// <reference types="node" />
 // @vitest-environment jsdom
 // What a bot's row says and opens (#41197): the hub's states in the words every page uses, and the bot's own chat when
 // the hub names it.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { initI18n } from "../i18n";
-import { agentRoute, agentRowOpen, botLine, botSourcesReady, isOmittedBotHome, listedBotHomeKeys, omitListedBotHomes, takeDraftAlong } from "./agent-bot";
+import { agentRoute, agentRowOpen, botLine, botRowKeys, botSourcesReady, isOmittedBotHome, listedBotHomeKeys, omitListedBotHomes, takeDraftAlong } from "./agent-bot";
+import { awaitsReply } from "./agent-groups";
 import { personalAgentDraftKey, type AgentBot, type AgentSession, type AgentSourceStatus } from "./agents";
-import type { Session } from "./types";
+import { activityOf, viewOf } from "./format";
+import type { Session, SessionBot } from "./types";
 import { clearConversationDeletions, rememberConversationDeleted } from "./conversation-deleted";
 import { storedPageDraft, storePageDraft } from "./drafts";
 import { href } from "./router";
@@ -224,5 +229,63 @@ describe("bot Home Chat omission rule (#42034)", () => {
         }
       }
     }
+  });
+});
+
+describe("shared bot-sessions contract (spec/fixtures/bot-sessions/cases.json)", () => {
+  interface BotSessionCase {
+    name: string;
+    input: { row: Record<string, unknown>; seen_at: string };
+    expected: {
+      state: NonNullable<Session["state"]>;
+      awaits_reply: boolean;
+      unseen_result: boolean;
+      asks: string;
+      bot: Required<SessionBot> | null;
+    };
+  }
+  const { cases } = JSON.parse(
+    readFileSync(resolve(__dirname, "../../../spec/fixtures/bot-sessions/cases.json"), "utf8"),
+  ) as { version: number; cases: BotSessionCase[] };
+
+  it("loads cases covering bot home, bot side, and plain session rows", () => {
+    expect(cases.length).toBeGreaterThan(0);
+    expect(cases.some((c) => c.expected.bot?.home === true)).toBe(true);
+    expect(cases.some((c) => c.expected.bot?.home === false)).toBe(true);
+    expect(cases.some((c) => c.expected.bot === null)).toBe(true);
+  });
+
+  it.each(cases)("$name decodes bot fields and takes state and awaits_reply as given", ({ input, expected }) => {
+    // Assemble the hub wire row from input.row + expected, omitting false/empty/null fields as the Go encoder does.
+    const wire: Record<string, unknown> = { ...input.row, state: expected.state };
+    if (input.seen_at) wire.seen_at = input.seen_at;
+    else delete wire.seen_at;
+    if (expected.awaits_reply) wire.awaits_reply = true;
+    else delete wire.awaits_reply;
+    if (expected.unseen_result) wire.unseen_result = true;
+    else delete wire.unseen_result;
+    if (expected.asks) wire.asks = expected.asks;
+    else delete wire.asks;
+    if (expected.bot) wire.bot = expected.bot;
+    else delete wire.bot;
+
+    const decoded = JSON.parse(JSON.stringify(wire)) as Session;
+    if (expected.bot) {
+      expect(decoded.bot).toEqual(expected.bot);
+      expect(decoded.bot?.id).toBe(expected.bot.id);
+      expect(decoded.bot?.name).toBe(expected.bot.name);
+      expect(decoded.bot?.home).toBe(expected.bot.home);
+    } else {
+      expect(decoded.bot).toBeUndefined();
+    }
+    // Web takes hub state and awaits_reply as given, never re-deriving them from status, seen_at, or last_text.
+    expect(activityOf(decoded)).toBe(expected.state);
+    expect(Boolean(decoded.awaits_reply)).toBe(expected.awaits_reply);
+    expect(awaitsReply(decoded)).toBe(expected.awaits_reply);
+    expect(viewOf(decoded).reason?.kind === "asks").toBe(expected.awaits_reply);
+    expect(Boolean(decoded.unseen_result)).toBe(expected.unseen_result);
+    expect(decoded.asks ?? "").toBe(expected.asks);
+    const listed = botRowKeys([{ id: "bot-row", bot: { machineId: decoded.machine_id, sessionId: decoded.session_id, status: "idle" } }]);
+    expect(isOmittedBotHome(decoded, listed)).toBe(Boolean(expected.bot?.home));
   });
 });

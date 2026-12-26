@@ -12,14 +12,24 @@ class WireFixturesTest(private val name: String, private val fixture: JsonObject
     companion object {
         @JvmStatic @Parameterized.Parameters(name = "{0}")
         fun cases(): List<Array<Any>> {
-            val dir = File(System.getProperty("persona.repo.root"), "spec/fixtures/wire")
+            val root = System.getProperty("persona.repo.root")
+            val dir = File(root, "spec/fixtures/wire")
             val files = requireNotNull(dir.listFiles { f -> f.extension == "json" })
             require(files.isNotEmpty()) { "Missing wire fixtures" }
-            return files.sortedBy { it.name }.flatMap { file ->
+            val wireCases = files.sortedBy { it.name }.flatMap { file ->
                 JsonCodec.parseToJsonElement(file.readText()).jsonArray.map {
-                    arrayOf(it.jsonObject.getValue("name").jsonPrimitive.content, it.jsonObject)
+                    arrayOf<Any>(it.jsonObject.getValue("name").jsonPrimitive.content, it.jsonObject)
                 }
             }
+            val botSessions = File(root, "spec/fixtures/bot-sessions/cases.json")
+            val botCases = JsonCodec.parseToJsonElement(botSessions.readText())
+                .jsonObject.getValue("cases").jsonArray.map { element ->
+                    val obj = element.jsonObject
+                    val caseName = "bot-sessions/${obj.getValue("name").jsonPrimitive.content}"
+                    arrayOf<Any>(caseName, JsonObject(obj + ("decoder" to JsonPrimitive("bot_session"))))
+                }
+            require(botCases.isNotEmpty()) { "Missing bot-sessions fixtures" }
+            return wireCases + botCases
         }
 
         private val projection = Json(JsonCodec) { encodeDefaults = true; explicitNulls = true }
@@ -29,8 +39,13 @@ class WireFixturesTest(private val name: String, private val fixture: JsonObject
     }
 
     @Test fun decodesSharedSampleAndChecksEveryDocumentedField() {
+        val decoder = fixture.getValue("decoder").jsonPrimitive.content
+        if (decoder == "bot_session") {
+            verifyBotSessionFixture(fixture)
+            return
+        }
         val input = fixture.getValue("input")
-        val decoded = when (val decoder = fixture.getValue("decoder").jsonPrimitive.content) {
+        val decoded = when (decoder) {
             "event", "compat_event" -> ServerEvent.decode(input.toString()).also {
                 // The socket decodes the frame it already parsed; both ways must read the same event.
                 assertEquals(it, ServerEvent.decode(input))
@@ -90,6 +105,55 @@ class WireFixturesTest(private val name: String, private val fixture: JsonObject
         for ((pointer, value) in fields) {
             assertJson("$name $pointer", value, at(decoded, pointer))
         }
+    }
+
+    private fun verifyBotSessionFixture(fixture: JsonObject) {
+        val input = fixture.getValue("input").jsonObject
+        val expected = fixture.getValue("expected").jsonObject
+        val expectedState = expected.getValue("state").jsonPrimitive.content
+        val expectedAwaitsReply = expected.getValue("awaits_reply").jsonPrimitive.boolean
+        val expectedUnseenResult = expected.getValue("unseen_result").jsonPrimitive.boolean
+        val expectedAsks = expected.getValue("asks").jsonPrimitive.content
+        val expectedBotObj = expected["bot"]?.takeUnless { it is JsonNull }?.jsonObject
+        val expectedBot = expectedBotObj?.let {
+            SessionBot(
+                id = it.getValue("id").jsonPrimitive.content,
+                name = it.getValue("name").jsonPrimitive.content,
+                home = it.getValue("home").jsonPrimitive.boolean,
+            )
+        }
+        val seenAt = input.getValue("seen_at").jsonPrimitive.content
+
+        val wireMap = input.getValue("row").jsonObject.toMutableMap()
+        wireMap["state"] = JsonPrimitive(expectedState)
+        if (seenAt.isNotEmpty()) wireMap["seen_at"] = JsonPrimitive(seenAt) else wireMap.remove("seen_at")
+        if (expectedAwaitsReply) wireMap["awaits_reply"] = JsonPrimitive(true) else wireMap.remove("awaits_reply")
+        if (expectedUnseenResult) wireMap["unseen_result"] = JsonPrimitive(true) else wireMap.remove("unseen_result")
+        if (expectedAsks.isNotEmpty()) wireMap["asks"] = JsonPrimitive(expectedAsks) else wireMap.remove("asks")
+        if (expectedBotObj != null) wireMap["bot"] = expectedBotObj else wireMap.remove("bot")
+
+        val decoded = JsonCodec.decodeFromJsonElement<Session>(JsonObject(wireMap))
+        assertEquals("$name bot", expectedBot, decoded.bot)
+        if (expectedBot != null) {
+            assertEquals("$name bot.id", expectedBot.id, decoded.bot?.id)
+            assertEquals("$name bot.name", expectedBot.name, decoded.bot?.name)
+            assertEquals("$name bot.home", expectedBot.home, decoded.bot?.home)
+        }
+        // Client takes hub state and awaits_reply as given, never re-deriving them from status, seen_at, or last_text.
+        assertEquals("$name state", expectedState, decoded.state)
+        assertEquals("$name agentState", AgentState.of(expectedState, null), decoded.agentState)
+        assertEquals("$name awaits_reply", expectedAwaitsReply, decoded.awaitsReply)
+        assertEquals("$name asks", expectedAsks.ifEmpty { null }, decoded.asks)
+        assertEquals(
+            "$name agentView asks",
+            expectedAwaitsReply,
+            decoded.agentView.reason is persona.core.contracts.generated.ReasonAsks,
+        )
+
+        val roundTripWire = JsonCodec.encodeToString(Session.serializer(), decoded)
+        assertEquals("$name round-trip bot key presence", expectedBot != null, roundTripWire.contains("\"bot\":"))
+        val roundTripped = JsonCodec.decodeFromString(Session.serializer(), roundTripWire)
+        assertEquals("$name round-trip", decoded, roundTripped)
     }
 
     private fun at(root: JsonElement?, pointer: String): JsonElement {

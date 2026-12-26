@@ -14,7 +14,7 @@ import (
 func AwaitingReplyRows(list []proto.Session) []proto.Session {
 	out := []proto.Session{}
 	for i := range list {
-		if list[i].AwaitsReply && list[i].State == proto.StateIdle {
+		if !list[i].IsBot() && list[i].AwaitsReply && list[i].State == proto.StateIdle {
 			out = append(out, list[i])
 		}
 	}
@@ -23,9 +23,10 @@ func AwaitingReplyRows(list []proto.Session) []proto.Session {
 
 // MayAsk reports whether a node's session may be awaiting a reply once
 // decorated (stopped, and asking or not read by the node). With the triage on,
-// any stopped one may be waiting on the user by its verdict.
+// any stopped one may be waiting on the user by its verdict. Bot sessions never
+// await a reply inferred from prose or triage (#42034).
 func MayAsk(sess *proto.Session, triage bool) bool {
-	if sess.Status != proto.StatusDone && sess.Status != proto.StatusIdle {
+	if sess.IsBot() || (sess.Status != proto.StatusDone && sess.Status != proto.StatusIdle) {
 		return false
 	}
 	return triage || sess.Asks != "" || !sess.AsksRead && sess.LastText != ""

@@ -785,6 +785,30 @@ describe("Settings v2 AutomationPage", () => {
     expect(puts).toContainEqual({ agent_reply_wake_default: "none" });
   });
 
+  it("hides the default Agent reply wake row when the hub omits the field", async () => {
+    installApiMock(undefined, {
+      profile: { ...fullAssistantProfile, agent_reply_wake_default: undefined },
+    });
+    Object.assign(getState(), {
+      loaded: true,
+      features: [MODULES_FEATURE],
+      assistant: { manager: "assistant", tasks_kernel: true },
+    });
+
+    history.replaceState(null, "", "/settings?tab=automation#reply-wake-default");
+    await act(async () => {
+      root.render(
+        <Suspense fallback={null}>
+          <SettingsV2Shell onToggleSidebar={() => {}} />
+        </Suspense>,
+      );
+    });
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+
+    expect(host.querySelector('[data-settings-row="reply-wake-default"]')).toBeNull();
+  });
+
   it("updates workspace_cleanup_retention presets, preserves legacy custom hours, and rolls back on failure in Settings v2", async () => {
     const puts: Record<string, unknown>[] = [];
     let currentRetention: string | undefined = "48h";

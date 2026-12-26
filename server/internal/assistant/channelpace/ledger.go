@@ -53,9 +53,6 @@ type Ledger struct {
 	requests  requestMarks
 	// asking: conversation -> the run whose ask for its answer is being sent now (ClaimAsk).
 	asking map[[2]string]string
-	// ownershipPending holds non-private session-bearing interactions announced while session
-	// ownership may still be arriving from a delayed node list or manager launch record.
-	ownershipPending map[string]proto.Interaction
 	// nodeOwned remembers the latest node-reported StartedByPersona=true session IDs per canonical machine.
 	nodeOwned map[string]map[string]struct{}
 }
@@ -197,7 +194,6 @@ func (l *Ledger) CatchUp(interactions []proto.Interaction, asks []*channel.Ask) 
 	first := !l.connected
 	l.connected = true
 	l.announced, l.announcedOccurrence = EnsureAnnounceMaps(l.announced, l.announcedOccurrence)
-	l.pruneOwnershipPendingBySnapshot(interactions)
 	return ReconcileCatchUp(first, interactions, asks, l.announced, l.announcedOccurrence, l.endedOccurrence)
 }
 
@@ -205,9 +201,6 @@ func (l *Ledger) CatchUp(interactions []proto.Interaction, asks []*channel.Ask) 
 func (l *Ledger) AcceptAnnouncement(ix proto.Interaction) bool {
 	accept, announced, occurrence := AnnounceAccept(l.announced, l.announcedOccurrence, l.ended, l.endedOccurrence, ix.ID, ix.CreatedAt)
 	l.announced, l.announcedOccurrence = announced, occurrence
-	if accept {
-		l.recordOwnershipCandidate(ix)
-	}
 	return accept
 }
 
@@ -225,7 +218,6 @@ func (l *Ledger) HoldAnnounced(id string) {
 // ApplyEnded records an interaction ending and clears the matching announcement state.
 func (l *Ledger) ApplyEnded(ix proto.Interaction, now time.Time) {
 	l.ended, l.endedOccurrence = EndedApplyMaps(l.ended, l.endedOccurrence, l.announced, l.announcedOccurrence, ix.ID, ix.CreatedAt, now)
-	l.clearOwnershipCandidate(ix)
 }
 
 // Ended reports whether id ended lately.

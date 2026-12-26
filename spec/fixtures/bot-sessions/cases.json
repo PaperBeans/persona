@@ -1,0 +1,1211 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "finished_statement_unseen_bot_home",
+      "description": "A bot's open Home Chat finished with a statement and not opened yet settles to idle rather than unread.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState, ResultSeen",
+        "server/internal/assistant/fleetstate/turn_projection.go: PendingUnseenResult, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Bot chats (#42034)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-stmt-unseen-home",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Build is green.",
+          "pending_interactions": 0,
+          "bot": {
+            "id": "bot-1",
+            "name": "Helper",
+            "home": true
+          }
+        },
+        "seen_at": ""
+      },
+      "expected": {
+        "state": "idle",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": {
+          "id": "bot-1",
+          "name": "Helper",
+          "home": true
+        }
+      }
+    },
+    {
+      "name": "finished_statement_unseen_bot_side",
+      "description": "Another chat of a bot finished with a statement and not opened yet settles to idle with home false.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState, ResultSeen",
+        "server/internal/assistant/fleetstate/turn_projection.go: PendingUnseenResult, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Bot chats (#42034)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-stmt-unseen-side",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Build is green.",
+          "pending_interactions": 0,
+          "bot": {
+            "id": "bot-1",
+            "name": "Helper",
+            "home": false
+          }
+        },
+        "seen_at": ""
+      },
+      "expected": {
+        "state": "idle",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": {
+          "id": "bot-1",
+          "name": "Helper",
+          "home": false
+        }
+      }
+    },
+    {
+      "name": "finished_statement_unseen_plain",
+      "description": "The same finished statement row without bot stays unread until opened, and omits bot on the wire.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState, ResultSeen",
+        "server/internal/assistant/fleetstate/turn_projection.go: PendingUnseenResult, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Unified states"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-stmt-unseen-plain",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Build is green.",
+          "pending_interactions": 0
+        },
+        "seen_at": ""
+      },
+      "expected": {
+        "state": "unread",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": null
+      }
+    },
+    {
+      "name": "finished_statement_seen_bot_home",
+      "description": "A bot's open Home Chat finished with a statement and seen stays idle.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState, ResultSeen",
+        "server/internal/assistant/fleetstate/turn_projection.go: PendingUnseenResult, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Bot chats (#42034)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-stmt-seen-home",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Build is green.",
+          "pending_interactions": 0,
+          "bot": {
+            "id": "bot-1",
+            "name": "Helper",
+            "home": true
+          }
+        },
+        "seen_at": "2026-01-02T03:05:00Z"
+      },
+      "expected": {
+        "state": "idle",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": {
+          "id": "bot-1",
+          "name": "Helper",
+          "home": true
+        }
+      }
+    },
+    {
+      "name": "finished_statement_seen_bot_side",
+      "description": "Another chat of a bot finished with a statement and seen stays idle.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState, ResultSeen",
+        "server/internal/assistant/fleetstate/turn_projection.go: PendingUnseenResult, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Bot chats (#42034)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-stmt-seen-side",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Build is green.",
+          "pending_interactions": 0,
+          "bot": {
+            "id": "bot-1",
+            "name": "Helper",
+            "home": false
+          }
+        },
+        "seen_at": "2026-01-02T03:05:00Z"
+      },
+      "expected": {
+        "state": "idle",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": {
+          "id": "bot-1",
+          "name": "Helper",
+          "home": false
+        }
+      }
+    },
+    {
+      "name": "finished_statement_seen_plain",
+      "description": "The same finished statement row without bot settles to idle once seen.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState, ResultSeen",
+        "server/internal/assistant/fleetstate/turn_projection.go: PendingUnseenResult, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Unified states"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-stmt-seen-plain",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Build is green.",
+          "pending_interactions": 0
+        },
+        "seen_at": "2026-01-02T03:05:00Z"
+      },
+      "expected": {
+        "state": "idle",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": null
+      }
+    },
+    {
+      "name": "finished_question_unseen_bot_home",
+      "description": "A bot's open Home Chat ending in a prose question and unseen settles to idle with no asks or awaits_reply.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState, ResultSeen",
+        "server/internal/assistant/fleetstate/turn_projection.go: AwaitsReply, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Bot chats (#42034)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-q-unseen-home",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Should I merge the pull request today?",
+          "pending_interactions": 0,
+          "bot": {
+            "id": "bot-1",
+            "name": "Helper",
+            "home": true
+          }
+        },
+        "seen_at": ""
+      },
+      "expected": {
+        "state": "idle",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": {
+          "id": "bot-1",
+          "name": "Helper",
+          "home": true
+        }
+      }
+    },
+    {
+      "name": "finished_question_unseen_bot_side",
+      "description": "Another chat of a bot ending in a prose question and unseen settles to idle with no asks or awaits_reply.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState, ResultSeen",
+        "server/internal/assistant/fleetstate/turn_projection.go: AwaitsReply, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Bot chats (#42034)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-q-unseen-side",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Should I merge the pull request today?",
+          "pending_interactions": 0,
+          "bot": {
+            "id": "bot-1",
+            "name": "Helper",
+            "home": false
+          }
+        },
+        "seen_at": ""
+      },
+      "expected": {
+        "state": "idle",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": {
+          "id": "bot-1",
+          "name": "Helper",
+          "home": false
+        }
+      }
+    },
+    {
+      "name": "finished_question_unseen_plain",
+      "description": "The same unseen row without bot stays unread and extracts asks with awaits_reply true.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState, ResultSeen",
+        "server/internal/assistant/fleetstate/turn_projection.go: AwaitsReply, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Awaiting your reply (#5096)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-q-unseen-plain",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Should I merge the pull request today?",
+          "pending_interactions": 0
+        },
+        "seen_at": ""
+      },
+      "expected": {
+        "state": "unread",
+        "awaits_reply": true,
+        "unseen_result": false,
+        "asks": "Should I merge the pull request today?",
+        "bot": null
+      }
+    },
+    {
+      "name": "finished_question_seen_bot_home",
+      "description": "A bot's open Home Chat ending in a prose question and seen stays idle with no asks or awaits_reply.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState, ResultSeen",
+        "server/internal/assistant/fleetstate/turn_projection.go: AwaitsReply, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Bot chats (#42034)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-q-seen-home",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Should I merge the pull request today?",
+          "pending_interactions": 0,
+          "bot": {
+            "id": "bot-1",
+            "name": "Helper",
+            "home": true
+          }
+        },
+        "seen_at": "2026-01-02T03:05:00Z"
+      },
+      "expected": {
+        "state": "idle",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": {
+          "id": "bot-1",
+          "name": "Helper",
+          "home": true
+        }
+      }
+    },
+    {
+      "name": "finished_question_seen_bot_side",
+      "description": "Another chat of a bot ending in a prose question and seen stays idle with no asks or awaits_reply.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState, ResultSeen",
+        "server/internal/assistant/fleetstate/turn_projection.go: AwaitsReply, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Bot chats (#42034)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-q-seen-side",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Should I merge the pull request today?",
+          "pending_interactions": 0,
+          "bot": {
+            "id": "bot-1",
+            "name": "Helper",
+            "home": false
+          }
+        },
+        "seen_at": "2026-01-02T03:05:00Z"
+      },
+      "expected": {
+        "state": "idle",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": {
+          "id": "bot-1",
+          "name": "Helper",
+          "home": false
+        }
+      }
+    },
+    {
+      "name": "finished_question_seen_plain",
+      "description": "The same seen row without bot is idle while awaiting reply with its extracted question.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState, ResultSeen",
+        "server/internal/assistant/fleetstate/turn_projection.go: AwaitsReply, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Awaiting your reply (#5096)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-q-seen-plain",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Should I merge the pull request today?",
+          "pending_interactions": 0
+        },
+        "seen_at": "2026-01-02T03:05:00Z"
+      },
+      "expected": {
+        "state": "idle",
+        "awaits_reply": true,
+        "unseen_result": false,
+        "asks": "Should I merge the pull request today?",
+        "bot": null
+      }
+    },
+    {
+      "name": "finished_preset_asks_seen_bot_home",
+      "description": "A bot's open Home Chat arriving with asks already set clears asks and never awaits a reply.",
+      "source": [
+        "server/internal/assistant/fleetstate/turn_projection.go: AwaitsReply, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Bot chats (#42034)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-preset-asks-home",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Should I merge the pull request today?",
+          "asks": "Should I merge the pull request today?",
+          "asks_read": true,
+          "pending_interactions": 0,
+          "bot": {
+            "id": "bot-1",
+            "name": "Helper",
+            "home": true
+          }
+        },
+        "seen_at": "2026-01-02T03:05:00Z"
+      },
+      "expected": {
+        "state": "idle",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": {
+          "id": "bot-1",
+          "name": "Helper",
+          "home": true
+        }
+      }
+    },
+    {
+      "name": "finished_preset_asks_seen_bot_side",
+      "description": "Another chat of a bot arriving with asks already set clears asks and never awaits a reply.",
+      "source": [
+        "server/internal/assistant/fleetstate/turn_projection.go: AwaitsReply, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Bot chats (#42034)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-preset-asks-side",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Should I merge the pull request today?",
+          "asks": "Should I merge the pull request today?",
+          "asks_read": true,
+          "pending_interactions": 0,
+          "bot": {
+            "id": "bot-1",
+            "name": "Helper",
+            "home": false
+          }
+        },
+        "seen_at": "2026-01-02T03:05:00Z"
+      },
+      "expected": {
+        "state": "idle",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": {
+          "id": "bot-1",
+          "name": "Helper",
+          "home": false
+        }
+      }
+    },
+    {
+      "name": "finished_preset_asks_seen_plain",
+      "description": "The same seen row without bot keeps its node-supplied asks and sets awaits_reply true.",
+      "source": [
+        "server/internal/assistant/fleetstate/turn_projection.go: AwaitsReply, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Awaiting your reply (#5096)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-preset-asks-plain",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Should I merge the pull request today?",
+          "asks": "Should I merge the pull request today?",
+          "asks_read": true,
+          "pending_interactions": 0
+        },
+        "seen_at": "2026-01-02T03:05:00Z"
+      },
+      "expected": {
+        "state": "idle",
+        "awaits_reply": true,
+        "unseen_result": false,
+        "asks": "Should I merge the pull request today?",
+        "bot": null
+      }
+    },
+    {
+      "name": "marked_unread_by_hand_bot_home",
+      "description": "A bot's open Home Chat explicitly marked unread by hand surfaces as unread while awaits_reply and asks remain cleared.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState, ResultSeen",
+        "server/internal/assistant/fleetstate/turn_projection.go: AwaitsReply, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Bot chats (#42034)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-manual-unread-home",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Should I merge the pull request today?",
+          "pending_interactions": 0,
+          "runtime_read_turn": "turn-1",
+          "runtime_marked_unread": true,
+          "bot": {
+            "id": "bot-1",
+            "name": "Helper",
+            "home": true
+          }
+        },
+        "seen_at": "2026-01-02T03:05:00Z"
+      },
+      "expected": {
+        "state": "unread",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": {
+          "id": "bot-1",
+          "name": "Helper",
+          "home": true
+        }
+      }
+    },
+    {
+      "name": "marked_unread_by_hand_bot_side",
+      "description": "Another chat of a bot explicitly marked unread by hand surfaces as unread while awaits_reply and asks remain cleared.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState, ResultSeen",
+        "server/internal/assistant/fleetstate/turn_projection.go: AwaitsReply, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Bot chats (#42034)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-manual-unread-side",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Should I merge the pull request today?",
+          "pending_interactions": 0,
+          "runtime_read_turn": "turn-1",
+          "runtime_marked_unread": true,
+          "bot": {
+            "id": "bot-1",
+            "name": "Helper",
+            "home": false
+          }
+        },
+        "seen_at": "2026-01-02T03:05:00Z"
+      },
+      "expected": {
+        "state": "unread",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": {
+          "id": "bot-1",
+          "name": "Helper",
+          "home": false
+        }
+      }
+    },
+    {
+      "name": "marked_unread_by_hand_plain",
+      "description": "The same manually marked unread row without bot becomes unread and keeps its extracted question with awaits_reply true.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState, ResultSeen",
+        "server/internal/assistant/fleetstate/turn_projection.go: AwaitsReply, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Unified states"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-manual-unread-plain",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Should I merge the pull request today?",
+          "pending_interactions": 0,
+          "runtime_read_turn": "turn-1",
+          "runtime_marked_unread": true
+        },
+        "seen_at": "2026-01-02T03:05:00Z"
+      },
+      "expected": {
+        "state": "unread",
+        "awaits_reply": true,
+        "unseen_result": false,
+        "asks": "Should I merge the pull request today?",
+        "bot": null
+      }
+    },
+    {
+      "name": "waiting_card_unseen_bot_home",
+      "description": "A bot's open Home Chat with a waiting card enters needs_you and never sets unseen_result even before being opened.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState, ResultSeen",
+        "server/internal/assistant/fleetstate/turn_projection.go: PendingUnseenResult, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Bot chats (#42034)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-card-unseen-home",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Build is green.",
+          "pending_interactions": 1,
+          "bot": {
+            "id": "bot-1",
+            "name": "Helper",
+            "home": true
+          }
+        },
+        "seen_at": ""
+      },
+      "expected": {
+        "state": "needs_you",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": {
+          "id": "bot-1",
+          "name": "Helper",
+          "home": true
+        }
+      }
+    },
+    {
+      "name": "waiting_card_unseen_bot_side",
+      "description": "Another chat of a bot with a waiting card enters needs_you and never sets unseen_result even before being opened.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState, ResultSeen",
+        "server/internal/assistant/fleetstate/turn_projection.go: PendingUnseenResult, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Bot chats (#42034)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-card-unseen-side",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Build is green.",
+          "pending_interactions": 1,
+          "bot": {
+            "id": "bot-1",
+            "name": "Helper",
+            "home": false
+          }
+        },
+        "seen_at": ""
+      },
+      "expected": {
+        "state": "needs_you",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": {
+          "id": "bot-1",
+          "name": "Helper",
+          "home": false
+        }
+      }
+    },
+    {
+      "name": "waiting_card_unseen_plain",
+      "description": "The same waiting-card row without bot enters needs_you and marks unseen_result true while the finished reply is unseen.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState, ResultSeen",
+        "server/internal/assistant/fleetstate/turn_projection.go: PendingUnseenResult, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Unified states"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-card-unseen-plain",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Build is green.",
+          "pending_interactions": 1
+        },
+        "seen_at": ""
+      },
+      "expected": {
+        "state": "needs_you",
+        "awaits_reply": false,
+        "unseen_result": true,
+        "asks": "",
+        "bot": null
+      }
+    },
+    {
+      "name": "waiting_card_seen_bot_home",
+      "description": "A bot's open Home Chat with a waiting card and seen stays needs_you with unseen_result false.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState, ResultSeen",
+        "server/internal/assistant/fleetstate/turn_projection.go: PendingUnseenResult, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Bot chats (#42034)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-card-seen-home",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Build is green.",
+          "pending_interactions": 1,
+          "bot": {
+            "id": "bot-1",
+            "name": "Helper",
+            "home": true
+          }
+        },
+        "seen_at": "2026-01-02T03:05:00Z"
+      },
+      "expected": {
+        "state": "needs_you",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": {
+          "id": "bot-1",
+          "name": "Helper",
+          "home": true
+        }
+      }
+    },
+    {
+      "name": "waiting_card_seen_bot_side",
+      "description": "Another chat of a bot with a waiting card and seen stays needs_you with unseen_result false.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState, ResultSeen",
+        "server/internal/assistant/fleetstate/turn_projection.go: PendingUnseenResult, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Bot chats (#42034)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-card-seen-side",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Build is green.",
+          "pending_interactions": 1,
+          "bot": {
+            "id": "bot-1",
+            "name": "Helper",
+            "home": false
+          }
+        },
+        "seen_at": "2026-01-02T03:05:00Z"
+      },
+      "expected": {
+        "state": "needs_you",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": {
+          "id": "bot-1",
+          "name": "Helper",
+          "home": false
+        }
+      }
+    },
+    {
+      "name": "waiting_card_seen_plain",
+      "description": "The same waiting-card row without bot stays needs_you and clears unseen_result once seen.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState, ResultSeen",
+        "server/internal/assistant/fleetstate/turn_projection.go: PendingUnseenResult, DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Unified states"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-card-seen-plain",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "done",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Build is green.",
+          "pending_interactions": 1
+        },
+        "seen_at": "2026-01-02T03:05:00Z"
+      },
+      "expected": {
+        "state": "needs_you",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": null
+      }
+    },
+    {
+      "name": "working_bot_home",
+      "description": "A running bot Home Chat reports working and carries bot with home true.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Bot chats (#42034)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-working-home",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "working",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Running checks.",
+          "pending_interactions": 0,
+          "bot": {
+            "id": "bot-1",
+            "name": "Helper",
+            "home": true
+          }
+        },
+        "seen_at": ""
+      },
+      "expected": {
+        "state": "working",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": {
+          "id": "bot-1",
+          "name": "Helper",
+          "home": true
+        }
+      }
+    },
+    {
+      "name": "working_bot_side",
+      "description": "Another running chat of a bot reports working and carries bot with home false.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Bot chats (#42034)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-working-side",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "working",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Running checks.",
+          "pending_interactions": 0,
+          "bot": {
+            "id": "bot-1",
+            "name": "Helper",
+            "home": false
+          }
+        },
+        "seen_at": ""
+      },
+      "expected": {
+        "state": "working",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": {
+          "id": "bot-1",
+          "name": "Helper",
+          "home": false
+        }
+      }
+    },
+    {
+      "name": "working_plain",
+      "description": "The same running row without bot reports working and omits bot on the wire.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Unified states"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-working-plain",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "working",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Running checks.",
+          "pending_interactions": 0
+        },
+        "seen_at": ""
+      },
+      "expected": {
+        "state": "working",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": null
+      }
+    },
+    {
+      "name": "stopped_bot_home",
+      "description": "A stopped bot Home Chat reports offline with no asks or awaits_reply and keeps its bot mark.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState",
+        "server/internal/assistant/fleetstate/turn_projection.go: DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Bot chats (#42034)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-stopped-home",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "offline",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Build is green.",
+          "pending_interactions": 0,
+          "bot": {
+            "id": "bot-1",
+            "name": "Helper",
+            "home": true
+          }
+        },
+        "seen_at": ""
+      },
+      "expected": {
+        "state": "offline",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": {
+          "id": "bot-1",
+          "name": "Helper",
+          "home": true
+        }
+      }
+    },
+    {
+      "name": "stopped_bot_side",
+      "description": "Another stopped chat of a bot reports offline with no asks or awaits_reply and keeps its bot mark with home false.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState",
+        "server/internal/assistant/fleetstate/turn_projection.go: DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Bot chats (#42034)"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-stopped-side",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "offline",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Build is green.",
+          "pending_interactions": 0,
+          "bot": {
+            "id": "bot-1",
+            "name": "Helper",
+            "home": false
+          }
+        },
+        "seen_at": ""
+      },
+      "expected": {
+        "state": "offline",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": {
+          "id": "bot-1",
+          "name": "Helper",
+          "home": false
+        }
+      }
+    },
+    {
+      "name": "stopped_plain",
+      "description": "The same stopped row without bot reports offline and omits bot on the wire.",
+      "source": [
+        "server/internal/assistant/fleetstate/projection.go: AgentState",
+        "server/internal/assistant/fleetstate/turn_projection.go: DecorateAwaits",
+        "server/internal/proto/session_wire.go: appendSession",
+        "docs/protocol/agent-states.md: Unified states"
+      ],
+      "derived": true,
+      "input": {
+        "row": {
+          "machine_id": "studio",
+          "session_id": "s-stopped-plain",
+          "source_kind": "runtime",
+          "title": "Nightly check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "host": "orca",
+          "status": "offline",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_text": "Build is green.",
+          "pending_interactions": 0
+        },
+        "seen_at": ""
+      },
+      "expected": {
+        "state": "offline",
+        "awaits_reply": false,
+        "unseen_result": false,
+        "asks": "",
+        "bot": null
+      }
+    }
+  ]
+}

@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 
 	"path/filepath"
 	"strings"
@@ -191,4 +193,69 @@ func cursorHooksState(path string, want map[string]json.RawMessage) (string, err
 		return "installed", nil
 	}
 	return "stale", nil
+}
+
+// HooksFile returns the path to Cursor's hooks.json under home.
+func HooksFile(home string) string {
+	return filepath.Join(cursorRoot(home), "hooks.json")
+}
+
+// Installed reports whether Cursor is present on this machine (either its config directory exists or cursor-agent is on PATH).
+func Installed(home string) bool {
+	if st, err := os.Stat(cursorRoot(home)); err == nil && st.IsDir() {
+		return true
+	}
+	_, err := exec.LookPath(cursorProgram)
+	return err == nil
+}
+
+// HooksOptedOut reports whether the user opted out of automatic Cursor hook installation under dir.
+func HooksOptedOut(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, cursorHooksOffFile))
+	return err == nil
+}
+
+// RunHooksCommand executes the `personad node cursor-hooks [status|install|uninstall]` subcommand.
+func RunHooksCommand(path, bin, dir, home string, args []string, out io.Writer) error {
+	say := func(format string, a ...any) { fmt.Fprintf(out, format+"\n", a...) }
+	const usage = "usage: personad node cursor-hooks [status|install|uninstall]"
+	sub := "status"
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	if len(args) > 1 {
+		return errors.New(usage)
+	}
+	switch sub {
+	case "status":
+		st, err := cursorHooksState(path, cursorHooksWanted(bin, dir, home))
+		if err != nil {
+			return err
+		}
+		if st == "missing" && HooksOptedOut(dir) {
+			st = "off"
+		}
+		say("cursor-hooks: %s (%s)", st, path)
+	case "install":
+		_ = os.Remove(filepath.Join(dir, cursorHooksOffFile))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if _, err := editCursorHooks(path, cursorHooksWanted(bin, dir, home)); err != nil {
+			return err
+		}
+		say("cursor-hooks: installed in %s", path)
+	case "uninstall":
+		if err := os.WriteFile(filepath.Join(dir, cursorHooksOffFile), nil, 0o600); err != nil {
+			return err
+		}
+		changed, err := editCursorHooks(path, nil)
+		if err != nil {
+			return err
+		}
+		say("cursor-hooks: %s (%s)", map[bool]string{true: "removed", false: "not installed"}[changed], path)
+	default:
+		return errors.New(usage)
+	}
+	return nil
 }

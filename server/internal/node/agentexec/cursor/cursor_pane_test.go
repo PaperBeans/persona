@@ -126,7 +126,7 @@ func TestCursorPaneGuessMustBeUnique(t *testing.T) {
 	}
 
 	// The pane's title now matches the new one: linked.
-	store.ClearGuess(testPaneID)
+	store.clearGuess(testPaneID)
 	if native, got, ok := resolvePaneLink(&store, home, testPaneID, "Project Review Assistant", testPaneCwd); !ok || native != testPaneConv || got != path {
 		t.Fatalf("guess = %q %q %v", native, got, ok)
 	}
@@ -134,7 +134,7 @@ func TestCursorPaneGuessMustBeUnique(t *testing.T) {
 	// A second fitting conversation makes it ambiguous: none.
 	const third = "77777777-7777-4777-8777-777777777777"
 	writeTestPaneChat(t, root, testPaneCwd, third, "Project Review Assistant", launched.Add(2*time.Second), testCursorLine("user", "twin"))
-	store.ClearGuess(testPaneID)
+	store.clearGuess(testPaneID)
 	if native, _, ok := resolvePaneLink(&store, home, testPaneID, "Project Review Assistant", testPaneCwd); ok {
 		t.Fatalf("guessed %q among two candidates", native)
 	}

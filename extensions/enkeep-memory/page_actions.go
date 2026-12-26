@@ -516,6 +516,7 @@ func (a *app) v4Action(ctx context.Context, s *page, act string, values map[stri
 				}
 				unlock()
 				if err == nil {
+					a.noteRecallRestoredToolIDs(id)
 					a.invalidateMemoryCaches("restore")
 					a.warmMemoryPoolAsync()
 					toast = t.s("恢复了；已立即回到本地出口", "Restored; immediately active on local exits")
@@ -672,6 +673,9 @@ func (a *app) v4Action(ctx context.Context, s *page, act string, values map[stri
 			// just committed (wrong -> tombstone, right -> untombstone).
 			a.syncCorrectionVerdictIDs(changedWrongIDs, curate.ActWrong)
 			a.syncCorrectionVerdictIDs(changedRightIDs, curate.ActRight)
+			if len(changedRightIDs) > 0 {
+				a.noteRecallRestoredToolIDs(changedRightIDs...)
+			}
 			if len(changedWrongIDs) > 0 {
 				a.invalidateMemoryCaches("mark_wrong")
 			} else if len(changedRightIDs) > 0 {

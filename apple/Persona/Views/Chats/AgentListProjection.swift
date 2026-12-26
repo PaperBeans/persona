@@ -375,13 +375,14 @@ nonisolated struct AgentListProjection: Sendable {
             return session.source == .terminal && session.state != .offline && session.state != .unknown &&
                 session.status != .offline && online.contains(session.machineRef)
         }.filter { $0.hiddenInAgents != true }
-        let visible = BotHomeChats.visible(
-            base,
+        // Folded first: a bot's side runs and children stay under its Home Chat, also when that stands with the bots.
+        let folded = ChildSessions.fold(SideFold.fold(base, groups: input.settings.sideFold).listed, asks: input.asks)
+        return BotHomeChats.visible(
+            folded,
             botsShown: input.settings.botsShown,
             listedChats: input.settings.listedBotChats,
             searching: input.settings.searchScope.isSearch(query: input.settings.query)
         )
-        return ChildSessions.fold(SideFold.fold(visible, groups: input.settings.sideFold).listed, asks: input.asks)
     }
 
     /// The hub's paged totals for the same immutable space, with manager routing and hub scoping preserved.

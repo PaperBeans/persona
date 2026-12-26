@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -114,7 +115,7 @@ func TestAskAnnouncedPersonaCardsPreservesExistingControlsAcrossKinds(t *testing
 }
 
 func TestAskPostSkipsDetachedSameOccurrenceToPreventDuplicateCard(t *testing.T) {
-	f, posts := feishuHub("ou_a", time.Unix(100, 0))
+	f, _ := feishuHub("ou_a", time.Unix(100, 0))
 	s := newTestService(t, f)
 	t0 := time.Date(2026, 12, 26, 2, 0, 0, 0, time.UTC)
 	ix := askQuestion("ix_det")
@@ -123,16 +124,114 @@ func TestAskPostSkipsDetachedSameOccurrenceToPreventDuplicateCard(t *testing.T) 
 	if err := s.layer.AskPost(context.Background(), ix); err != nil {
 		t.Fatalf("initial post: %v", err)
 	}
-	if len(*posts) != 1 {
-		t.Fatalf("initial posts = %d, want 1", len(*posts))
+	if got := len(f.appParams(AppFeishu, FeishuPost)); got != 1 {
+		t.Fatalf("initial posts = %d, want 1", got)
 	}
 	// Detach moves the card into dc.cards while waiting for reconnect.
 	s.layer.AskDetached([]string{ix.ID}, time.Minute)
+	waitFor(t, "detached card to close", func() bool {
+		return len(f.appParams(AppFeishu, FeishuUpdateCard)) == 1
+	})
 	// A delayed ownership re-post of the exact same occurrence must not post a second card.
 	if err := s.layer.AskPost(context.Background(), ix); err != nil {
 		t.Fatalf("duplicate post during detach: %v", err)
 	}
-	if len(*posts) != 1 {
-		t.Fatalf("posts after delayed re-check during detach = %d, want 1", len(*posts))
+	if got := len(f.appParams(AppFeishu, FeishuPost)); got != 1 {
+		t.Fatalf("posts after delayed re-check during detach = %d, want 1", got)
+	}
+}
+
+func TestAskSessionVerifiedDelayedDeliveryDedupesAndRespectsBoundaries(t *testing.T) {
+	t0 := time.Date(2026, 12, 26, 4, 0, 0, 0, time.UTC)
+	postCh := make(chan map[string]any, 16)
+	statusCh := make(chan struct{}, 32)
+	f := newFakeHub()
+	var mu sync.Mutex
+	features := FeishuFeatures{Main: true, Cards: true, PersonaCards: true, AllCards: false}
+	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
+		select {
+		case statusCh <- struct{}{}:
+		default:
+		}
+		mu.Lock()
+		cur := features
+		mu.Unlock()
+		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), Features: cur}, nil
+	})
+	f.answerApp(AppFeishu, FeishuPost, func(raw json.RawMessage) (any, error) {
+		var m map[string]any
+		_ = json.Unmarshal(raw, &m)
+		postCh <- m
+		return map[string]any{"message_id": "om_delayed"}, nil
+	})
+
+	s := newTestService(t, f)
+	verified := map[string]bool{}
+	sensitive := map[string]bool{"ix_sens": true}
+	ended := map[string]bool{}
+	s.ch().personaStarted = func(ix proto.Interaction) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return verified[ix.SessionID]
+	}
+	s.ch().sensitive = func(ix proto.Interaction) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return sensitive[ix.ID]
+	}
+	s.ch().state = func(id string) (bool, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		return ended[id], !ended[id]
+	}
+
+	ixDelayed := proto.Interaction{ID: "ix_delayed", Kind: proto.IxPermission, MachineID: "mac", SessionID: "s_delayed", ToolName: "Bash", Summary: "go test", CreatedAt: t0}
+	ixVisitor := proto.Interaction{ID: "ix_visitor", Kind: proto.IxPermission, MachineID: "mac", SessionID: "s_visitor", ToolName: "Bash", Summary: "guest", CreatedAt: t0.Add(time.Second)}
+	ixSens := proto.Interaction{ID: "ix_sens", Kind: proto.IxPermission, MachineID: "mac", SessionID: "s_sens", ToolName: "Bash", Summary: "secret", CreatedAt: t0.Add(2 * time.Second)}
+	ixEnded := proto.Interaction{ID: "ix_ended", Kind: proto.IxPermission, MachineID: "mac", SessionID: "s_ended", ToolName: "Bash", Summary: "done", CreatedAt: t0.Add(3 * time.Second)}
+
+	for _, ix := range []proto.Interaction{ixDelayed, ixVisitor, ixSens, ixEnded} {
+		s.layer.AskAnnounced(ix)
+	}
+	if len(postCh) != 0 {
+		t.Fatalf("unverified sessions posted %d cards prematurely", len(postCh))
+	}
+
+	mu.Lock()
+	ended[ixEnded.ID] = true
+	mu.Unlock()
+	s.layer.AskEnded(ixEnded, "answered", false)
+
+	// Mark delayed and sensitive sessions verified, while s_visitor remains rejected (visitor fail-closed).
+	mu.Lock()
+	verified["s_delayed"] = true
+	verified["s_sens"] = true
+	verified["s_ended"] = true
+	mu.Unlock()
+	s.layer.AskSessionVerified("mac", []string{"s_delayed", "s_visitor", "s_sens", "s_ended"})
+
+	select {
+	case m := <-postCh:
+		if cardJSON, _ := m["card"].(string); !strings.Contains(cardJSON, "ix_delayed") {
+			t.Fatalf("unexpected card posted: %s", cardJSON)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for delayed card ix_delayed")
+	}
+
+	// Repeat verification for all sessions: ix_delayed must not duplicate, and visitor/sensitive/ended stay blocked.
+	s.layer.AskSessionVerified("mac", []string{"s_delayed", "s_visitor", "s_sens", "s_ended"})
+	// Verify synchronously via an explicit control announcement that no extra cards landed ahead of it.
+	mu.Lock()
+	verified["s_ctrl"] = true
+	mu.Unlock()
+	s.layer.AskAnnounced(proto.Interaction{ID: "ix_ctrl", Kind: proto.IxPermission, MachineID: "mac", SessionID: "s_ctrl", ToolName: "Bash", Summary: "ctrl", CreatedAt: t0.Add(4 * time.Second)})
+	select {
+	case m := <-postCh:
+		if cardJSON, _ := m["card"].(string); !strings.Contains(cardJSON, "ix_ctrl") {
+			t.Fatalf("unexpected extra card before control: %s", cardJSON)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for control card ix_ctrl")
 	}
 }

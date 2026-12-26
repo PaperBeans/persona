@@ -172,7 +172,7 @@ func (b *Bridge) putEnd(ctx context.Context, c orcaChat, row *orcawire.SessionRo
 	if rest.said != "" {
 		row.LastText = b.local.Preview(rest.said)
 	}
-	if !rest.answered {
+	if !rest.answered && row.Bot == nil {
 		row.Asks = closeout.AskOf(rest.said)
 	}
 }

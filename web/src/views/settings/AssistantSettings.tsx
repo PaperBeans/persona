@@ -1255,17 +1255,19 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
             <option value="prefer-new">{t("settings-assistantsettings.workspace_prefer_new")}</option>
           </select>
         </Row>
-        <Row label={t("settings-assistantsettings.reply_wake_default")} hint={t("settings-assistantsettings.reply_wake_default_hint")} wrapHint stackOnNarrow anchor="reply-wake-default">
-          <select aria-label={t("settings-assistantsettings.reply_wake_default")}
-            value={info?.agent_reply_wake_default ?? "immediate"}
-            disabled={!info || info.manager !== manager || replyWakeBusy}
-            className={cx(settingsFieldClass, "w-full sm:w-auto")}
-            onChange={(e) => void setReplyWakeDefault(e.target.value as "immediate" | "deferred" | "none")}>
-            <option value="immediate">{t("settings-assistantsettings.reply_wake_immediate")}</option>
-            <option value="deferred">{t("settings-assistantsettings.reply_wake_deferred")}</option>
-            <option value="none">{t("settings-assistantsettings.reply_wake_none")}</option>
-          </select>
-        </Row>
+        {info?.agent_reply_wake_default && (
+          <Row label={t("settings-assistantsettings.reply_wake_default")} hint={t("settings-assistantsettings.reply_wake_default_hint")} wrapHint stackOnNarrow anchor="reply-wake-default">
+            <select aria-label={t("settings-assistantsettings.reply_wake_default")}
+              value={info.agent_reply_wake_default}
+              disabled={!info || info.manager !== manager || replyWakeBusy}
+              className={cx(settingsFieldClass, "w-full sm:w-auto")}
+              onChange={(e) => void setReplyWakeDefault(e.target.value as "immediate" | "deferred" | "none")}>
+              <option value="immediate">{t("settings-assistantsettings.reply_wake_immediate")}</option>
+              <option value="deferred">{t("settings-assistantsettings.reply_wake_deferred")}</option>
+              <option value="none">{t("settings-assistantsettings.reply_wake_none")}</option>
+            </select>
+          </Row>
+        )}
         <WorkspaceCleanupRetentionRow
           value={info?.workspace_cleanup_retention}
           disabled={!info || info.manager !== manager || workspaceRetentionBusy}

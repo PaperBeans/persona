@@ -484,3 +484,12 @@ func lookBack(f *os.File, end int64, from transcript.Meta, words, exchange, turn
 	}
 	return b
 }
+
+// QuietAsks returns asks for a normal session and drops it for a bot chat: a bot's prose never asks the owner directly,
+// only its items and cards do (#42034).
+func QuietAsks(s *proto.Session, asks string) string {
+	if s.IsBot() {
+		return ""
+	}
+	return asks
+}

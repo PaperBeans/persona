@@ -85,7 +85,7 @@ func (c *PaneStore) ApplyHook(pane string, h HookInput, transcriptPath string, n
 		c.reports = map[string]cursorPaneReport{}
 	}
 	prev, had := c.reports[pane]
-	next, ignore := ApplyPaneHookEvent(prev, had, h, transcriptPath, now)
+	next, ignore := applyPaneHookEvent(prev, had, h, transcriptPath, now)
 	if ignore {
 		return false, true
 	}
@@ -133,7 +133,7 @@ func (c *PaneStore) TranscriptOf(home, native string) string {
 		return ""
 	}
 	c.mu.Unlock()
-	found := FindTranscript(home, native)
+	found := findTranscript(home, native)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if found == "" {
@@ -186,7 +186,7 @@ func (c *PaneStore) Guess(home, paneID, title, agentCwd string, startOf func() (
 	}
 	guess := ""
 	if launch, ok := startOf(); ok {
-		guess = GuessConversation(home, title, launch.at, []string{launch.cwd, agentCwd}, c.ClaimedElsewhere(paneID), func(native string) string {
+		guess = guessConversation(home, title, launch.at, []string{launch.cwd, agentCwd}, c.ClaimedElsewhere(paneID), func(native string) string {
 			return c.TranscriptOf(home, native)
 		})
 	}
@@ -199,8 +199,8 @@ func (c *PaneStore) Guess(home, paneID, title, agentCwd string, startOf func() (
 	return guess
 }
 
-// ClearGuess removes any cached pane conversation guess so the next Guess rescans disk.
-func (c *PaneStore) ClearGuess(paneID string) {
+// clearGuess removes any cached pane conversation guess so the next Guess rescans disk.
+func (c *PaneStore) clearGuess(paneID string) {
 	c.mu.Lock()
 	delete(c.guesses, paneID)
 	c.mu.Unlock()
@@ -217,7 +217,7 @@ func (c *PaneStore) TranscriptEnded(path string) (ended bool, mtime time.Time, o
 	if had && t.size == st.Size() && t.mtime.Equal(st.ModTime()) {
 		return t.ended, t.mtime, true
 	}
-	ended, ok = ReadTranscriptEnded(path, st.Size())
+	ended, ok = readTranscriptEnded(path, st.Size())
 	if !ok {
 		return false, time.Time{}, false
 	}
@@ -301,8 +301,8 @@ func (c *HistoryStore) Clear() {
 	c.smu.Unlock()
 }
 
-// ResetScanTime invalidates the scan throttle timestamp so the next Chats call rescans disk.
-func (c *HistoryStore) ResetScanTime() {
+// resetScanTime invalidates the scan throttle timestamp so the next Chats call rescans disk.
+func (c *HistoryStore) resetScanTime() {
 	c.mu.Lock()
 	c.at = time.Time{}
 	c.mu.Unlock()

@@ -44,13 +44,14 @@ const (
 	workflowToolWireLayout = 0x56c71f2c71223998
 )
 
-// hierarchyWireLayout is the layout hash of SessionHierarchy and SessionChildren, whose members appendSession writes
-// on the row: while either differs, appendSession leaves every session to the reflect encoder, as for sessionWireLayout.
-const hierarchyWireLayout = 0xf8ed68459d9d7c84
+// hierarchyWireLayout is the layout hash of SessionHierarchy, SessionChildren and BotRef, whose members appendSession
+// writes on the row: while any differs, appendSession leaves every session to the reflect encoder, as for sessionWireLayout.
+const hierarchyWireLayout = 0x1106f41179637604
 
-// hierarchyLayout hashes SessionHierarchy's fields, then SessionChildren's.
+// hierarchyLayout hashes SessionHierarchy's fields, then SessionChildren's, then BotRef's.
 func hierarchyLayout() uint64 {
-	return typeLayout(reflect.TypeFor[SessionHierarchy]())*31 + typeLayout(reflect.TypeFor[SessionChildren]())
+	return (typeLayout(reflect.TypeFor[SessionHierarchy]())*31+typeLayout(reflect.TypeFor[SessionChildren]()))*31 +
+		typeLayout(reflect.TypeFor[BotRef]())
 }
 
 var (
@@ -410,6 +411,14 @@ func appendSession(b []byte, s *Session) ([]byte, bool) {
 		w.str(`"current_cwd":`, h.CurrentCwd, true)
 		w.str(`"current_worktree":`, h.CurrentWorktree, true)
 		w.str(`"current_branch":`, h.CurrentBranch, true)
+		if b := h.Bot; b != nil {
+			w.key(`"bot":`)
+			w.open()
+			w.str(`"id":`, string(b.ID), false)
+			w.str(`"name":`, b.Name, false)
+			w.boolean(`"home":`, b.Home, false)
+			w.close()
+		}
 	}
 	w.currentSummary(s)
 	w.boolean(legacyStartedMember, s.StartedByPersona, false) // sessionWire's legacy key (compatibility.go)

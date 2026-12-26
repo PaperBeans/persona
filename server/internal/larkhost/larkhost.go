@@ -158,6 +158,8 @@ type Asks interface {
 	// AsksCatchUp closes the cards whose interaction is over for good, as the hub's history says; pending are the
 	// interactions up now (after a reconnection).
 	AsksCatchUp(ctx context.Context, pending map[string]proto.Interaction)
+	// AskSessionVerified notifies the asks layer that sessionIDs on machine have new provenance evidence.
+	AskSessionVerified(machine string, sessionIDs []string)
 }
 
 // Workbench is the Lark workbench (/home, /today, /inbox and their buttons, the home card).
@@ -467,6 +469,8 @@ type Host interface {
 	AskDirect(ctx context.Context, ix proto.Interaction) bool
 	// AskPersonaStarted reports whether ix's session is verified as started by Persona (fail-closed).
 	AskPersonaStarted(ctx context.Context, ix proto.Interaction) bool
+	// SameMachine reports whether two machine IDs refer to the same canonical computer.
+	SameMachine(a, b string) bool
 	AskState(id string) (ended, pending bool)
 	// AskStateFor binds the terminal marker and announcement to ix's exact occurrence.
 	AskStateFor(ix proto.Interaction) (ended, pending bool)
@@ -563,6 +567,7 @@ func (None) AskEnded(proto.Interaction, string, bool)                  {}
 func (None) AskDetached([]string, time.Duration)                       {}
 func (None) AskBack(proto.Interaction, time.Duration)                  {}
 func (None) AsksCatchUp(context.Context, map[string]proto.Interaction) {}
+func (None) AskSessionVerified(string, []string)                       {}
 
 // The chat without a channel: a bot switched off. Nothing is taken or answered, nothing waits, no target is set, and
 // its records are empty: what is kept in them is dropped.

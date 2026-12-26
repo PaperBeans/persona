@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"sync"
@@ -33,10 +32,7 @@ import (
 // this file binds the node's process, host, cache and launcher adapters.
 
 func (n *Node) traexHome() string {
-	if n.sessionScope != nil {
-		return filepath.Join(n.dir, "traex")
-	}
-	return filepath.Join(n.home, ".trae", "cli")
+	return traex.HomeDir(n.home, n.dir, n.sessionScope != nil)
 }
 
 func (n *Node) traexPath(id string) string { return n.traexPathIn(id, nil) }
@@ -94,17 +90,10 @@ func (n *Node) traexOwnerDeps() traex.OwnerDeps {
 }
 
 func (n *Node) isTraexLauncher(name string) bool {
-	if traex.IsProgram(name) {
-		return true
-	}
-	base := filepath.Base(name)
-	if base == "" || base == "." || base == "/" {
-		return false
-	}
-	if l, ok := n.managedLauncher(base); ok && l.AgentType() == traexAgent {
-		return true
-	}
-	return false
+	return traex.IsLauncher(name, func(base string) bool {
+		l, ok := n.managedLauncher(base)
+		return ok && l.AgentType() == traexAgent
+	})
 }
 
 // paneOfPID reads the pane a process runs in from its environment (Linux: /proc; macOS: ps -E): the variable of the

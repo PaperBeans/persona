@@ -23,8 +23,8 @@ import (
 // Pure Cursor pane/transcript/assistant-send helpers extracted from internal/node so node root
 // keeps only thin wiring against agentexec/cursor.
 
-// FindTranscript locates the JSONL transcript file for a Cursor conversation UUID under home.
-func FindTranscript(home, native string) string {
+// findTranscript locates the JSONL transcript file for a Cursor conversation UUID under home.
+func findTranscript(home, native string) string {
 	projects := filepath.Join(cursorRoot(home), "projects")
 	for _, project := range cursorDirs(projects) {
 		folder := filepath.Join(projects, project, "agent-transcripts")
@@ -40,8 +40,8 @@ func FindTranscript(home, native string) string {
 	return ""
 }
 
-// ReadTranscriptEnded inspects the final JSONL line of path to report whether the last event is turn_ended.
-func ReadTranscriptEnded(path string, size int64) (ended, ok bool) {
+// readTranscriptEnded inspects the final JSONL line of path to report whether the last event is turn_ended.
+func readTranscriptEnded(path string, size int64) (ended, ok bool) {
 	f, err := os.Open(path)
 	if err != nil {
 		return false, false
@@ -129,8 +129,36 @@ func HasACPDiskSession(home, id string) bool {
 	return ok
 }
 
-// ApplyPaneHookEvent transitions a pane's cursorPaneReport for one non-preCompact hook event.
-func ApplyPaneHookEvent(prev PaneReport, had bool, h HookInput, transcriptPath string, now time.Time) (next PaneReport, ignore bool) {
+// ShouldFallbackStartError reports whether a Cursor ACP start failure RPC code allows falling back to a local terminal engine.
+func ShouldFallbackStartError(code string) bool {
+	return code == codeCursorACPUnavailable || code == codeCursorACPHandshakeFailed
+}
+
+// IsAuthoritativeAssistantID reports whether sessionID is a canonical, non-pending Cursor ACP session ID eligible
+// for authoritative assistant session identity.
+func IsAuthoritativeAssistantID(sessionID string) bool {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" || strings.HasPrefix(sessionID, AssistantPendingPrefix) {
+		return false
+	}
+	_, ok := cursorACPUUIDFromID(sessionID)
+	return ok
+}
+
+// ClassifyPaneTransition classifies a live Cursor pane's transition from oldID (previous live map ID) and prevBound
+// (previous pane binding) to newID. At most one of upgradeFallback or rebindConversation is true.
+func ClassifyPaneTransition(oldID, prevBound, newID string) (upgradeFallback, rebindConversation bool) {
+	if oldID != "" && oldID != newID && !isCursorSessionID(oldID) && isCursorSessionID(newID) {
+		return true, false
+	}
+	if isCursorSessionID(newID) && prevBound != newID {
+		return false, true
+	}
+	return false, false
+}
+
+// applyPaneHookEvent transitions a pane's cursorPaneReport for one non-preCompact hook event.
+func applyPaneHookEvent(prev PaneReport, had bool, h HookInput, transcriptPath string, now time.Time) (next PaneReport, ignore bool) {
 	conv := h.Conversation()
 	next = prev
 	switch h.Event() {
@@ -173,8 +201,8 @@ func ApplyPaneHookEvent(prev PaneReport, had bool, h HookInput, transcriptPath s
 	return next, false
 }
 
-// GuessConversation matches a single newly created Cursor conversation in candidateCwds to title.
-func GuessConversation(
+// guessConversation matches a single newly created Cursor conversation in candidateCwds to title.
+func guessConversation(
 	home, title string,
 	launchAt time.Time,
 	candidateCwds []string,
@@ -337,7 +365,7 @@ func ValidateAssistantSend(
 	refusal func(code, msg string, retryable bool, reason string) error,
 ) error {
 	if !enabled {
-		return refusal(proto.CodeLauncherIncompatible, ErrAssistantDisabled.Error(), false, "cursor_assistant_disabled")
+		return refusal(proto.CodeLauncherIncompatible, errAssistantDisabled.Error(), false, "cursor_assistant_disabled")
 	}
 	if !connected {
 		return refusal(codeCursorACPUnavailable, "Cursor ACP runtime is not connected.", true, "")

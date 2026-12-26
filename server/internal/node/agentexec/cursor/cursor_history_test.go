@@ -102,7 +102,7 @@ func TestCursorHistoryOfflineRowsAndFallbackTitle(t *testing.T) {
 		[]byte(`{"cwd":"/src/app","hasConversation":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	store.ResetScanTime()
+	store.resetScanTime()
 	refreshed := OfflineRows(store.Chats(home), nil, time.Now())
 	if len(refreshed) != 1 || refreshed[0].Title != "CLI prompt" {
 		t.Fatalf("title from the first prompt: %+v", refreshed)

@@ -56,8 +56,15 @@ func Modes(declared bool, rt, rtAgent string, s proto.Session, subagentSep strin
 
 // LastText bounds a runtime row's last_text, the preview: a runtime may report
 // the whole reply there. The question a long reply ends with is read off the
-// whole first by the caller (the manager decorates awaits).
+// whole first by the caller (the manager decorates awaits). Bot rows normalize
+// their bot mark and never infer a closing question from plain prose.
 func LastText(s *proto.Session, snippet func(string) string, askOf func(string) string) {
+	if s.Hierarchy != nil && s.Hierarchy.Bot != nil {
+		s.SetBot(s.Hierarchy.Bot)
+	}
+	if s.IsBot() {
+		s.Asks, s.AsksRead = "", true
+	}
 	if utf8.RuneCountInString(s.LastText) <= maxLastText {
 		return
 	}

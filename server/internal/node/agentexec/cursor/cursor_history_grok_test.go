@@ -596,7 +596,7 @@ func TestCursorAndGrokColdScanAndRescanErrors(t *testing.T) {
 			t.Cleanup(func() { _ = os.Chmod(metaPath, 0o600) })
 		}
 
-		store.ResetScanTime()
+		store.resetScanTime()
 
 		if !store.Handles(home, IDPrefix+curUID) {
 			t.Fatal("rescan Handles(cursor oversized) = false, want true")

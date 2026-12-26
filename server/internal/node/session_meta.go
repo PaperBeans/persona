@@ -534,7 +534,7 @@ func (m quickMeta) putQuietEnd(s *proto.Session) {
 	s.SetQuietEnd(quiet, m.saidAt)
 	if quiet {
 		s.LastText = cmp.Or(snippet(m.lastText), s.LastText)
-		s.Asks, s.AsksRead = m.asks, true
+		s.Asks, s.AsksRead = transcripttail.QuietAsks(s, m.asks), true
 	}
 }
 
