@@ -99,11 +99,11 @@ func (s *Service) Run(ctx context.Context) {
 	shutdown(s, s.shutdownDrainBudget())
 }
 
-// Close stops background timers and drains in-flight work for callers/tests that did not drive Run: the supervision
-// of tasks stops for good first, and the drain waits with a timeout for receipt rechecks, settle timers and reports.
+// Close stops task supervision and timers, then joins card deliveries even if the producer drain times out.
 func (s *Service) Close() {
 	stopTasks(s)
 	shutdown(s, 2*time.Second)
+	s.notifs.pushes.Drain(context.Background(), true)
 	_ = spendcap.Default().FlushWithTimeout(2 * time.Second)
 }
 
