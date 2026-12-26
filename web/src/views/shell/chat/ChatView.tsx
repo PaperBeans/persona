@@ -279,7 +279,7 @@ import { BASE } from "../../../lib/base";
 import { usageLimitLabel } from "../../../lib/usage-limit";
 import { usePlainMainChat } from "../../../lib/looks";
 import { plainChatLines, plainFeed } from "../../../lib/plain-chat";
-import { applyFeedBranchRewind, clearFeedBranchRewind, clearFeedSettledFallback, displayLines, feedCardRetiredByBranchRewind, feedClearFence, feedClearFloorAt, feedClearFloorAtNs, feedItemDrawn, getFeedState, hasRestartNotice, loadedFrom, loadBeforeClearFeed, loadFeed, loadToday, onFeedClearFloor, preloadRoutedAnswer, retainFeedConversation, routeTodoId, sendRouted, setFeedClearBoundary, setRoute, startOfDay, useEarlierFeed, useFeed, useFeedClearFloorSeq, type DisplayLine, type FeedBranchRewind, type FeedItem } from "../../../lib/feed";
+import { applyFeedBranchRewind, clearFeedBranchRewind, clearFeedSettledFallback, displayLines, extendFeedBranchRewindTranscript, feedCardBranchRewindVerdict, feedClearFence, feedClearFloorAt, feedClearFloorAtNs, feedItemDrawn, getFeedState, hasRestartNotice, loadedFrom, loadBeforeClearFeed, loadFeed, loadToday, onFeedClearFloor, preloadRoutedAnswer, retainFeedConversation, routeTodoId, sendRouted, setFeedClearBoundary, setRoute, startOfDay, useEarlierFeed, useFeed, useFeedClearFloorSeq, type DisplayLine, type FeedBranchRewind, type FeedItem } from "../../../lib/feed";
 import { u7ClearFloorInclusive, u7WebItemCausalSeq } from "../../../lib/chat-timeline-u7";
 import { useBackgroundActivityFolded, useMessageDisplayMode } from "./message-display-mode";
 import { useSessionFullLog } from "./use-session-full-log";
@@ -3558,6 +3558,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     const anchors = new Map<string, number>();
     const order: string[] = [];
     const turnIds = new Map<string, string>();
+    const earlierHistoryPending = Boolean(tr.hasMore || earlier.liveHasMore);
     let visibleTranscriptMinSeq: number | undefined;
     for (const item of authoritativeItems) {
       anchors.set(item.id, u7WebItemCausalSeq(item));
@@ -3633,6 +3634,18 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     const removed = new Set(previous.order.filter((id) => !anchors.has(id)));
     if (!removed.size) {
       if (suppressTransition) nextTrack.suppressNext = true;
+      // Older pages loaded while scrolling up (or forward pages of a live turn) extend the stored rewind's visible
+      // anchors, so cards anchored to them resolve without the unknown-anchor fallback.
+      if (!live.beforeClear) {
+        const extended = extendFeedBranchRewindTranscript(sid, authoritativeItems, earlierHistoryPending);
+        if (extended) {
+          setFeedRewindState((current) => (
+            current?.scope === feedRewindScope && current.rewind !== extended
+              ? { scope: feedRewindScope, rewind: extended }
+              : current
+          ));
+        }
+      }
       return;
     }
     let lastRetained = -1;
@@ -3666,15 +3679,16 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       removedItemIds: removed,
       removedTurnIds,
       visibleItemIds: new Set(anchors.keys()),
+      earlierHistoryPending,
       ...(visibleTranscriptMinSeq !== undefined ? { visibleTranscriptMinSeq } : {}),
     };
-    const retiredCardIds = new Set(liveFeedNow.current.filter((card) => feedCardRetiredByBranchRewind(card, baseRewind)).map((card) => card.id));
+    const retiredCardIds = new Set(liveFeedNow.current.filter((card) => feedCardBranchRewindVerdict(card, baseRewind) === "retire").map((card) => card.id));
     const rewind: FeedBranchRewind = { ...baseRewind, retiredCardIds };
     const appliedRewind = applyFeedBranchRewind(sid, rewind);
     setFeedRewindState({ scope: feedRewindScope, rewind: appliedRewind });
     void loadFeed(sid, { main: isMain });
-  }, [assistant, authoritativeItems, feedFloorAtNs, feedFloorSeq, feedRewindScope, isMain, live.beforeClear, live.clearFloorSeq,
-    live.history, live.replaceEpoch, resetFeedRewindState, sid]);
+  }, [assistant, authoritativeItems, earlier.liveHasMore, feedFloorAtNs, feedFloorSeq, feedRewindScope, isMain, live.beforeClear, live.clearFloorSeq,
+    live.history, live.replaceEpoch, resetFeedRewindState, sid, tr.hasMore]);
   const activeFeedRewind = feedRewindState?.scope === feedRewindScope ? feedRewindState.rewind : undefined;
   const compactingTail = compactingOnly && !detached && !viewingHistory;
   // Historical windows use their own transcript evidence for model footers.

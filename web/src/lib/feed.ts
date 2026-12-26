@@ -614,6 +614,9 @@ const clearFenceProvisional = new Map<string, boolean>();
 const causalHighWater = new Map<string, FeedCausalHighWater>();
 const causalGenerations = new Map<string, number>();
 const feedBranchRewinds = new Map<string, FeedBranchRewind>();
+// Cards whose anchor is outside both rewind maps and not retracted: held invisibly until the anchor item
+// arrives through a transcript page, then promoted into st.feeds. Bounded by the mounted feed item bound.
+const deferredRewindCards = new Map<string, Map<string, FeedItem>>();
 interface FeedBranchRewriteBump {
   /** How much this rewrite raised the local causal generation. */
   delta: number;
@@ -647,6 +650,7 @@ function resetFeedConversationMemory() {
   causalHighWater.clear();
   causalGenerations.clear();
   feedBranchRewinds.clear();
+  deferredRewindCards.clear();
   branchRewriteBumps.clear();
   settledFallbacks.clear();
   clearBoundaries.clear();
@@ -802,6 +806,7 @@ function applyClearFloorAtSnapshot(conversation: string, nextAt: bigint): void {
   clearConversationCardSnapshot(conversation);
   settledFallbacks.delete(conversation);
   feedBranchRewinds.delete(conversation);
+  clearDeferredRewindCards(conversation);
   const beforeClearFeeds = { ...st.beforeClearFeeds };
   const taskCards = { ...st.taskCards };
   delete beforeClearFeeds[conversation];
@@ -889,6 +894,7 @@ function applyClearBoundary(conversation: string, nextAt: bigint | undefined, ne
   const clearEpochCap = reconcileBranchRewriteBumps(conversation, clearFloorSeqs.get(conversation));
   settledFallbacks.delete(conversation);
   feedBranchRewinds.delete(conversation);
+  clearDeferredRewindCards(conversation);
   const current = st.feeds[conversation] ?? [];
   for (const item of current) recordFeedCausalHighWater(conversation, item);
   const fence = advanceFeedClearFence(conversation, clearEpochCap);
@@ -1201,6 +1207,9 @@ export interface FeedBranchRewind {
   /** Lowest transcript item seq visible after the rewrite; lets an out-of-order clear boundary tell a post-clear page
    *  rewrite from a rewrite that preceded the clear. */
   visibleTranscriptMinSeq?: number;
+  /** True when older transcript history was still unloaded at the rewrite (`hasMore`). Tracked for context and
+   *  diagnostics; unknown anchors are deferred until their anchor item loads regardless of exhaustion. */
+  earlierHistoryPending?: boolean;
   /** Replacement cards installed in the same state update after retraction filtering. */
   replacementCards?: readonly FeedItem[];
 }
@@ -1209,28 +1218,33 @@ function nonEmptyId(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
-/** Whether an authoritative branch rewind retires a feed card. Anchored cards follow their anchor item's effective
- *  causal sequence or disappearance; turn-attributed cards also retire when their `turn_id` names a removed item
- *  (the server `Retracts` semantics). The checks apply even when `retiredCardIds` is set so stale in-flight pages
- *  cannot resurrect retracted cards, while genuine post-rewrite replacement cards stay exempt. */
-export function feedCardRetiredByBranchRewind(card: FeedItem, rewind: FeedBranchRewind): boolean {
-  if (rewind.replacementCards?.some((replacement) => replacement.id === card.id)) return false;
+/** Three-way branch-rewind verdict for one card. Never compares a card's independent feed `causal_seq` counter with
+ *  transcript-space sequences: only transcript-item anchor sequences (`anchorCausalSeqs` / `visibleItemIds`) and
+ *  explicit removals decide retirement, while unknown anchors are deferred until their transcript item arrives. */
+export type FeedBranchRewindVerdict = "keep" | "defer" | "retire";
+
+export function feedCardBranchRewindVerdict(card: FeedItem, rewind: FeedBranchRewind): FeedBranchRewindVerdict {
+  if (rewind.replacementCards?.some((replacement) => replacement.id === card.id)) return "keep";
   const anchor = nonEmptyId(card.after_item_id);
   const turn = nonEmptyId(card.turn_id);
-  if (anchor !== null && rewind.removedItemIds?.has(anchor)) return true;
-  if (turn !== null && (rewind.removedTurnIds?.has(turn) || rewind.removedItemIds?.has(turn))) return true;
+  if (anchor !== null && rewind.removedItemIds?.has(anchor)) return "retire";
+  if (turn !== null && (rewind.removedTurnIds?.has(turn) || rewind.removedItemIds?.has(turn))) return "retire";
   const postRewriteReplacement = rewind.rewriteEpoch !== undefined
     && (u7PositiveInt(card.causal_epoch) ?? 0) > rewind.rewriteEpoch;
-  if (rewind.retiredCardIds?.has(card.id)) return !postRewriteReplacement;
-  if (postRewriteReplacement) return false;
-  if (anchor === null) return false;
-  if (rewind.visibleItemIds && !rewind.visibleItemIds.has(anchor)) return true;
-  if (rewind.anchorCausalSeqs) {
-    const anchorSeq = rewind.anchorCausalSeqs.get(anchor);
-    if (anchorSeq === undefined) return !rewind.visibleItemIds?.has(anchor);
-    return anchorSeq > rewind.toTurn;
-  }
-  return false;
+  if (rewind.retiredCardIds?.has(card.id)) return postRewriteReplacement ? "keep" : "retire";
+  if (postRewriteReplacement) return "keep";
+  if (anchor === null) return "keep";
+  const anchorSeq = rewind.anchorCausalSeqs?.get(anchor);
+  if (anchorSeq !== undefined) return anchorSeq > rewind.toTurn ? "retire" : "keep";
+  if (rewind.visibleItemIds?.has(anchor)) return "keep";
+  if (!rewind.visibleItemIds && !rewind.anchorCausalSeqs) return "keep";
+  return "defer";
+}
+
+/** Whether a branch rewind keeps a feed card visible in the active feed or timeline. Deferred unknown-anchor cards
+ *  are not kept until their anchor item loads and promotes them. */
+export function feedCardRetiredByBranchRewind(card: FeedItem, rewind: FeedBranchRewind): boolean {
+  return feedCardBranchRewindVerdict(card, rewind) !== "keep";
 }
 
 function mergeBranchRewind(previous: FeedBranchRewind | undefined, next: FeedBranchRewind): FeedBranchRewind {
@@ -1241,6 +1255,8 @@ function mergeBranchRewind(previous: FeedBranchRewind | undefined, next: FeedBra
     ...next,
     anchorCausalSeqs: next.anchorCausalSeqs ?? previous?.anchorCausalSeqs,
     visibleItemIds: next.visibleItemIds ?? previous?.visibleItemIds,
+    visibleTranscriptMinSeq: next.visibleTranscriptMinSeq ?? previous?.visibleTranscriptMinSeq,
+    earlierHistoryPending: next.earlierHistoryPending ?? previous?.earlierHistoryPending,
     removedItemIds: removedItemIds.size ? removedItemIds : undefined,
     removedTurnIds: removedTurnIds.size ? removedTurnIds : undefined,
     retiredCardIds: retiredCardIds.size ? retiredCardIds : undefined,
@@ -1248,19 +1264,122 @@ function mergeBranchRewind(previous: FeedBranchRewind | undefined, next: FeedBra
   };
 }
 
-/** Forget a conversation's stored branch-rewind filter when a clear boundary supersedes prior rewrites. */
+function deferRewindCard(conversation: string, card: FeedItem): void {
+  let buffer = deferredRewindCards.get(conversation);
+  if (!buffer) {
+    buffer = new Map();
+    deferredRewindCards.set(conversation, buffer);
+  }
+  buffer.delete(card.id);
+  buffer.set(card.id, card);
+  if (buffer.size > MAX_FEED_ITEMS) {
+    const ordered = [...buffer.values()].sort(compareFeedTime);
+    for (const stale of ordered.slice(0, buffer.size - MAX_FEED_ITEMS)) buffer.delete(stale.id);
+  }
+}
+
+function undeferRewindCard(conversation: string, id: string): void {
+  const buffer = deferredRewindCards.get(conversation);
+  if (!buffer) return;
+  buffer.delete(id);
+  if (!buffer.size) deferredRewindCards.delete(conversation);
+}
+
+function replaceDeferredRewindCards(conversation: string, cards: readonly FeedItem[]): void {
+  if (!cards.length) {
+    deferredRewindCards.delete(conversation);
+    return;
+  }
+  const buffer = new Map<string, FeedItem>();
+  for (const card of cards) buffer.set(card.id, card);
+  if (buffer.size > MAX_FEED_ITEMS) {
+    const ordered = [...buffer.values()].sort(compareFeedTime);
+    for (const stale of ordered.slice(0, buffer.size - MAX_FEED_ITEMS)) buffer.delete(stale.id);
+  }
+  deferredRewindCards.set(conversation, buffer);
+}
+
+function clearDeferredRewindCards(conversation: string): void {
+  deferredRewindCards.delete(conversation);
+}
+
+/** Extend a stored branch rewind with transcript items loaded after the rewrite (older pages when scrolling up, or
+ *  newer pages of a live turn), so deferred cards anchored to them promote into the active feed and timeline. Unknown
+ *  anchors are never discarded solely because earlier history has finished loading: a forward card may arrive before
+ *  its transcript item does. */
+export function extendFeedBranchRewindTranscript(
+  conversation: string,
+  items: readonly Pick<Item, "id" | "seq" | "causal_seq">[],
+  earlierHistoryPending: boolean,
+): FeedBranchRewind | undefined {
+  const current = feedBranchRewinds.get(conversation);
+  if (!current) return undefined;
+  const visibleItemIds = new Set(current.visibleItemIds ?? []);
+  let visibleTranscriptMinSeq = current.visibleTranscriptMinSeq;
+  let changed = earlierHistoryPending !== Boolean(current.earlierHistoryPending);
+  for (const item of items) {
+    const id = nonEmptyId(item.id);
+    if (id === null) continue;
+    if (!visibleItemIds.has(id)) {
+      visibleItemIds.add(id);
+      changed = true;
+    }
+    const transcriptSeq = typeof item.seq === "number" && Number.isFinite(item.seq) && item.seq > 0
+      ? item.seq
+      : u7WebItemCausalSeq(item);
+    if (transcriptSeq > 0 && (visibleTranscriptMinSeq === undefined || transcriptSeq < visibleTranscriptMinSeq)) {
+      visibleTranscriptMinSeq = transcriptSeq;
+      changed = true;
+    }
+  }
+  let next: FeedBranchRewind = changed
+    ? {
+      ...current,
+      visibleItemIds,
+      ...(visibleTranscriptMinSeq !== undefined ? { visibleTranscriptMinSeq } : {}),
+      earlierHistoryPending,
+    }
+    : current;
+  let promoted: FeedItem[] = [];
+  const deferred = deferredRewindCards.get(conversation);
+  if (deferred?.size) {
+    const remaining: FeedItem[] = [];
+    const retiredNow: string[] = [];
+    for (const card of deferred.values()) {
+      const verdict = feedCardBranchRewindVerdict(card, next);
+      if (verdict === "keep") promoted.push(card);
+      else if (verdict === "retire") retiredNow.push(card.id);
+      else remaining.push(card);
+    }
+    replaceDeferredRewindCards(conversation, remaining);
+    if (retiredNow.length) {
+      next = { ...next, retiredCardIds: new Set([...(next.retiredCardIds ?? []), ...retiredNow]) };
+    }
+  }
+  if (next !== current) feedBranchRewinds.set(conversation, next);
+  if (promoted.length) {
+    for (const card of promoted) recordFeedCausalHighWater(conversation, card);
+    received(promoted, undefined, false, false, false);
+  }
+  return next;
+}
+
+/** Forget a conversation's stored branch-rewind filter and deferred buffer when a clear boundary supersedes prior
+ *  rewrites or a conversation resets. */
 export function clearFeedBranchRewind(conversation: string): void {
   feedBranchRewinds.delete(conversation);
+  clearDeferredRewindCards(conversation);
 }
 
 /** Apply an authoritative branch rewind to one conversation's feed atomically, without an intermediate stale list.
- *  Returns the normalized rewind context (including its resolved rewriteEpoch) for display-side filtering. */
+ *  Cards classified defer move out of the active feed into the deferred buffer without becoming retired, so they can
+ *  promote once their anchor loads. Returns the normalized rewind context for display-side filtering. */
 export function applyFeedBranchRewind(conversation: string, rewind: FeedBranchRewind): FeedBranchRewind {
   const generation = causalGenerations.get(conversation) ?? 1;
   const highWater = causalHighWater.get(conversation);
   const beforeAnyClearFence = !clearFences.has(conversation);
   const nextGeneration = Math.max(generation + 1, highWater?.epoch ?? 0);
-  const context = mergeBranchRewind(feedBranchRewinds.get(conversation), {
+  let context = mergeBranchRewind(feedBranchRewinds.get(conversation), {
     ...rewind,
     rewriteEpoch: rewind.rewriteEpoch ?? generation,
   });
@@ -1275,11 +1394,41 @@ export function applyFeedBranchRewind(conversation: string, rewind: FeedBranchRe
     branchRewriteBumps.set(conversation, bumps);
   }
   const current = st.feeds[conversation] ?? [];
-  const kept = current.filter((card) => !feedCardRetiredByBranchRewind(card, context));
+  const existingDeferred = deferredRewindCards.get(conversation);
+  const seen = new Set<string>();
+  const kept: FeedItem[] = [];
+  const deferred: FeedItem[] = [];
+  const newlyRetired = new Set<string>();
+  const consider = (card: FeedItem): void => {
+    if (seen.has(card.id)) return;
+    seen.add(card.id);
+    const verdict = feedCardBranchRewindVerdict(card, context);
+    if (verdict === "retire") {
+      newlyRetired.add(card.id);
+      return;
+    }
+    if (verdict === "defer") {
+      deferred.push(card);
+      return;
+    }
+    kept.push(card);
+  };
+  for (const card of current) consider(card);
+  if (existingDeferred) for (const card of existingDeferred.values()) consider(card);
   const replacement = (rewind.replacementCards ?? []).filter((card) => card.conversation === conversation);
+  const replacementIds = new Set(replacement.map((card) => card.id));
+  const keptWithoutReplaced = kept.filter((card) => !replacementIds.has(card.id));
+  const deferredWithoutReplaced = deferred.filter((card) => !replacementIds.has(card.id));
+  replaceDeferredRewindCards(conversation, deferredWithoutReplaced);
+  if (newlyRetired.size) {
+    context = { ...context, retiredCardIds: new Set([...(context.retiredCardIds ?? []), ...newlyRetired]) };
+    feedBranchRewinds.set(conversation, context);
+  }
+  for (const card of keptWithoutReplaced) recordFeedCausalHighWater(conversation, card);
   for (const card of replacement) recordFeedCausalHighWater(conversation, card);
-  if (replacement.length || kept.length !== current.length) {
-    set({ feeds: { ...st.feeds, [conversation]: mergeInto(kept, [...replacement]) } });
+  const merged = mergeInto(keptWithoutReplaced, [...replacement]);
+  if (replacement.length || merged.length !== current.length || merged.some((card, index) => card !== current[index])) {
+    set({ feeds: { ...st.feeds, [conversation]: merged } });
   }
   return context;
 }
@@ -1297,7 +1446,20 @@ function received(items: FeedItem[], plans?: Record<string, TaskPlan>, beforeCle
       const fence = clearFences.get(it.conversation);
       if (!feedCardSurvivesClearFence(it, fence, floor)) continue;
       const rewind = feedBranchRewinds.get(it.conversation);
-      if (rewind && feedCardRetiredByBranchRewind(it, rewind)) continue;
+      if (rewind) {
+        const verdict = feedCardBranchRewindVerdict(it, rewind);
+        if (verdict === "retire") {
+          undeferRewindCard(it.conversation, it.id);
+          continue;
+        }
+        if (verdict === "defer") {
+          const active = Boolean(byConversation.get(it.conversation)?.has(it.id))
+            || Boolean(st.feeds[it.conversation]?.some((old) => old.id === it.id));
+          if (!active) deferRewindCard(it.conversation, it);
+          continue;
+        }
+        undeferRewindCard(it.conversation, it.id);
+      }
       recordFeedCausalHighWater(it.conversation, it);
     } else if (floor !== undefined && !u7HasCausalFields(it) && ((timeNs(it.at) ?? 0n) <= floor) !== beforeClear) {
       continue;
@@ -2282,7 +2444,7 @@ onConversationDeleted((_mid, sid) => {
   delete feeds[sid]; delete taskCards[sid]; delete routes[sid]; delete trays[sid];
   delete beforeClearFeeds[sid]; clearFloors.delete(sid); clearFloorSeqs.delete(sid);
   clearFences.delete(sid); clearFenceProvisional.delete(sid); causalHighWater.delete(sid); causalGenerations.delete(sid);
-  feedBranchRewinds.delete(sid); branchRewriteBumps.delete(sid); settledFallbacks.delete(sid); clearBoundaries.delete(sid);
+  feedBranchRewinds.delete(sid); deferredRewindCards.delete(sid); branchRewriteBumps.delete(sid); settledFallbacks.delete(sid); clearBoundaries.delete(sid);
   feedReads.delete(sid);
   again.delete(sid); todayAsked.delete(sid);
   feedChars.delete(`after:${sid}`); feedChars.delete(`before:${sid}`);
@@ -2297,7 +2459,7 @@ onConversationDeleted((_mid, sid) => {
 
 function resetFeedState() {
   st = emptyFeedState();
-  for (const memory of [feedReads, clearFloors, clearFloorSeqs, clearFences, clearFenceProvisional, causalHighWater, causalGenerations, feedBranchRewinds, branchRewriteBumps, settledFallbacks, clearBoundaries, feedChars, itemRevisions, planRevisions, loading, again, todayAsked, reconnectFeeds]) memory.clear();
+  for (const memory of [feedReads, clearFloors, clearFloorSeqs, clearFences, clearFenceProvisional, causalHighWater, causalGenerations, feedBranchRewinds, deferredRewindCards, branchRewriteBumps, settledFallbacks, clearBoundaries, feedChars, itemRevisions, planRevisions, loading, again, todayAsked, reconnectFeeds]) memory.clear();
   feedMounts = new MountReferences();
   draftOwners = new WeakMap();
   feedEpoch++;

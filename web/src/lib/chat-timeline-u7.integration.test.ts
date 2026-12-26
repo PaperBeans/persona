@@ -9,8 +9,11 @@ import {
 import { prepareFeedCachePage } from "./feed-cache-idb";
 import {
   applyFeedBranchRewind,
+  clearFeedBranchRewind,
   clearFeedSettledFallback,
   displayLines,
+  extendFeedBranchRewindTranscript,
+  feedCardBranchRewindVerdict,
   feedCardRetiredByBranchRewind,
   feedCardSurvivesClearFence,
   feedClearFence,
@@ -19,6 +22,7 @@ import {
   feedClearFloorSeq,
   feedSettledFallbackIds,
   getFeedState,
+  loadEarlierFeed,
   loadFeed,
   receiveFeedItems,
   setFeedClearBoundary,
@@ -28,6 +32,8 @@ import {
   type FeedClearFence,
   type FeedItem,
 } from "./feed";
+import { BUILTIN_MANAGER, noteConversation, resetManagerChoice } from "./manager-choice";
+import { resetRoster, setRoster, type Manager } from "./managers";
 import { connect, disconnect, reset } from "./store";
 import { chatLines } from "./turns";
 import type { Item } from "./types";
@@ -924,5 +930,381 @@ describe("U7 ARK rework clear-fence boundaries", () => {
     setFeedClearBoundary(conversation, { at: "2026-12-20T10:02:00Z", seq: 202 });
     expect(feedClearFence(conversation)).toEqual({ clearEpoch: 2, clearBeforeSeq: 50 });
     expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["r5-late-post", "r5-late-f10b"]);
+  });
+});
+
+describe("U7 branch rewind across unloaded earlier history", () => {
+  const legacyManager: Manager = { id: BUILTIN_MANAGER, name: "Assistant", online: true };
+  const tailManager: Manager = { id: "tail-u7-rewind", name: "Tail", online: true, feed_tail: true };
+  const feedRows = (rows: ReturnType<typeof displayLines>) => rows.filter((row) => row.kind === "feed").map((row) => row.id);
+  const nonDay = (rows: ReturnType<typeof displayLines>) => rows.filter((row) => row.kind !== "day");
+  const noticeItem = (
+    id: string,
+    conversation: string,
+    at: string,
+    text: string,
+    causal: Partial<Pick<FeedItem, "after_item_id" | "turn_id" | "causal_seq" | "causal_epoch">> = {},
+  ): FeedItem => ({
+    id,
+    conversation,
+    at,
+    kind: "notice",
+    body: { text },
+    ...causal,
+  });
+  const transcriptItems = (): Item[] => [
+    causalItem({ id: "u1", seq: 1, text: "Older question one", ts: "2026-12-20T10:00:01Z", causal_seq: 1 }),
+    causalItem({ id: "u2", seq: 2, text: "Older question two", ts: "2026-12-20T10:00:02Z", causal_seq: 2 }),
+    causalItem({ id: "u3", seq: 3, text: "Older question three", ts: "2026-12-20T10:00:03Z", causal_seq: 3 }),
+    causalItem({ id: "u4", seq: 4, text: "Window question four", ts: "2026-12-20T10:00:04Z", causal_seq: 4 }),
+  ];
+  const windowRewind = (earlierHistoryPending = true): FeedBranchRewind => ({
+    toTurn: 4,
+    anchorCausalSeqs: new Map([["u4", 4], ["u5", 5]]),
+    removedItemIds: new Set(["u5"]),
+    removedTurnIds: new Set(["u5", "turn-5"]),
+    visibleItemIds: new Set(["u4"]),
+    visibleTranscriptMinSeq: 4,
+    earlierHistoryPending,
+    rewriteEpoch: 1,
+  });
+  const setupTail = async (
+    conversation: string,
+    firstPage: FeedItem[],
+    olderPages: Record<string, { items: FeedItem[]; older_cursor?: string }> = {},
+    firstOlderCursor?: string,
+  ) => {
+    setRoster({ managers: [legacyManager, tailManager], default: legacyManager.id });
+    noteConversation(conversation, tailManager.id);
+    vi.stubGlobal("localStorage", { getItem: () => "tok", setItem() {}, removeItem() {} });
+    vi.stubGlobal("location", { protocol: "http:", host: "localhost" });
+    const queries: string[] = [];
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (!url.pathname.endsWith("/feed")) return Response.json({});
+      queries.push(url.search);
+      const cursor = url.searchParams.get("older_cursor");
+      if (cursor) {
+        const page = olderPages[cursor] ?? { items: [] };
+        return Response.json({ items: page.items, ...(page.older_cursor !== undefined ? { older_cursor: page.older_cursor } : {}) });
+      }
+      return Response.json({
+        items: firstPage,
+        watermark: "2026-12-20T10:00:06Z",
+        ...(firstOlderCursor !== undefined ? { older_cursor: firstOlderCursor } : {}),
+      });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    await loadFeed(conversation);
+    return { queries, fetcher };
+  };
+  const windowCards = (conversation: string) => ({
+    f4: noticeItem("f4", conversation, "2026-12-20T10:00:04.100Z", "Window card four", {
+      after_item_id: "u4", turn_id: "turn-4", causal_seq: 71, causal_epoch: 1,
+    }),
+    f5: noticeItem("f5", conversation, "2026-12-20T10:00:05.100Z", "Retracted window card five", {
+      after_item_id: "u5", turn_id: "turn-5", causal_seq: 72, causal_epoch: 1,
+    }),
+  });
+  const olderCards = (conversation: string) => ({
+    // Divergent coordinate spaces: the independent feed counter (44) is far above transcript toTurn (4).
+    c1: noticeItem("c1", conversation, "2026-12-20T10:00:01.100Z", "Older causal card one", {
+      after_item_id: "u1", turn_id: "turn-1", causal_seq: 44, causal_epoch: 1,
+    }),
+    legacyC1: noticeItem("legacy-c1", conversation, "2026-12-20T10:00:01.200Z", "Older legacy card one", {
+      after_item_id: "u1",
+    }),
+    staleAnchor5: noticeItem("stale-anchor-5", conversation, "2026-12-20T10:05:00Z", "Stale retracted anchor five", {
+      after_item_id: "u5", turn_id: "turn-5", causal_seq: 90, causal_epoch: 1,
+    }),
+    staleTurn5: noticeItem("stale-turn-5", conversation, "2026-12-20T10:05:01Z", "Stale retracted turn five", {
+      turn_id: "turn-5", causal_seq: 91, causal_epoch: 1,
+    }),
+    // Divergent coordinate spaces: the independent feed counter (1) is below transcript toTurn (4), yet its
+    // anchor u7 is not loaded or retained so it must defer instead of leaking into the active feed.
+    tail7: noticeItem("tail-7", conversation, "2026-12-20T10:05:02Z", "Unloaded retracted tail seven", {
+      after_item_id: "u7", turn_id: "turn-7", causal_seq: 1, causal_epoch: 1,
+    }),
+  });
+
+  afterEach(() => {
+    disconnect();
+    reset();
+    resetRoster();
+    resetManagerChoice();
+    vi.unstubAllGlobals();
+  });
+
+  it("classifies keep, defer and retire without comparing feed causal_seq with transcript space", () => {
+    const conversation = "u7-rewind-earlier-unit";
+    const rewind = windowRewind();
+    const cards = windowCards(conversation);
+    const older = olderCards(conversation);
+    const replacement = noticeItem("f-replacement", conversation, "2026-12-20T10:00:08Z", "New epoch replacement", {
+      after_item_id: "u9", causal_seq: 1, causal_epoch: 2,
+    });
+    const retired = noticeItem("f-retired-id", conversation, "2026-12-20T10:00:01.300Z", "Retired card id", {
+      after_item_id: "u1", causal_seq: 44, causal_epoch: 1,
+    });
+    const anchorSeqBeyond = noticeItem("f-anchor-seq-beyond", conversation, "2026-12-20T10:00:07Z", "Anchor seq beyond", {
+      after_item_id: "u7", causal_seq: 1, causal_epoch: 1,
+    });
+    const unanchored = noticeItem("f-unanchored", conversation, "2026-12-20T10:00:02.500Z", "Unanchored", {
+      causal_seq: 1, causal_epoch: 1,
+    });
+    const vanished = noticeItem("f-vanished", conversation, "2026-12-20T10:00:01.500Z", "Vanished anchor", {
+      after_item_id: "u-missing", causal_seq: 1, causal_epoch: 1,
+    });
+    expect(feedCardBranchRewindVerdict(cards.f4, rewind)).toBe("keep");
+    expect(feedCardBranchRewindVerdict(older.c1, rewind)).toBe("defer");
+    expect(feedCardBranchRewindVerdict(older.legacyC1, rewind)).toBe("defer");
+    expect(feedCardBranchRewindVerdict(older.tail7, rewind)).toBe("defer");
+    expect(feedCardBranchRewindVerdict(older.tail7, { ...rewind, earlierHistoryPending: false })).toBe("defer");
+    expect(feedCardBranchRewindVerdict(older.staleAnchor5, rewind)).toBe("retire");
+    expect(feedCardBranchRewindVerdict(older.staleTurn5, rewind)).toBe("retire");
+    expect(feedCardBranchRewindVerdict(retired, { ...rewind, retiredCardIds: new Set(["f-retired-id"]) })).toBe("retire");
+    expect(feedCardBranchRewindVerdict({ ...retired, causal_epoch: 2 }, {
+      ...rewind, retiredCardIds: new Set(["f-retired-id"]),
+    })).toBe("keep");
+    expect(feedCardBranchRewindVerdict(anchorSeqBeyond, rewind)).toBe("defer");
+    expect(feedCardBranchRewindVerdict(anchorSeqBeyond, {
+      ...rewind, anchorCausalSeqs: new Map([["u4", 4], ["u7", 7]]), visibleItemIds: new Set(["u4"]),
+    })).toBe("retire");
+    expect(feedCardBranchRewindVerdict(replacement, rewind)).toBe("keep");
+    expect(feedCardBranchRewindVerdict(unanchored, rewind)).toBe("keep");
+    expect(feedCardBranchRewindVerdict(vanished, { ...rewind, earlierHistoryPending: false })).toBe("defer");
+    // Display/store filtering drops deferred cards until their anchor arrives, while keep cards stay drawn.
+    expect(feedCardRetiredByBranchRewind(older.c1, rewind)).toBe(true);
+    expect(feedCardRetiredByBranchRewind(cards.f4, rewind)).toBe(false);
+    expect(feedCardRetiredByBranchRewind(vanished, { ...rewind, earlierHistoryPending: false })).toBe(true);
+  });
+
+  it("keeps a divergent-coordinate older card when the transcript loads before the older feed page", async () => {
+    const conversation = "u7-rewind-earlier-transcript-first";
+    const cards = windowCards(conversation);
+    const older = olderCards(conversation);
+    const transcript = transcriptItems();
+    const { queries } = await setupTail(conversation, [cards.f4, cards.f5], {
+      "older-1": { items: [older.c1, older.legacyC1, older.staleAnchor5, older.staleTurn5, older.tail7], older_cursor: "" },
+    }, "older-1");
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["f4", "f5"]);
+    applyFeedBranchRewind(conversation, windowRewind());
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["f4"]);
+    const extended = extendFeedBranchRewindTranscript(conversation, transcript, false);
+    expect(extended).toBeDefined();
+    const context = extended ?? windowRewind();
+    await loadEarlierFeed(conversation, Date.parse(cards.f4.at));
+    expect(queries.some((query) => query.includes("older_cursor=older-1"))).toBe(true);
+    const stored = getFeedState().feeds[conversation] ?? [];
+    expect(stored.map((item) => item.id)).toEqual(["c1", "legacy-c1", "f4"]);
+    const rows = nonDay(displayLines(chatLines(transcript), stored, undefined, {
+      items: transcript, conversation, settled: true, hasMore: false, branchRewind: context,
+    }));
+    expect(feedRows(rows)).toEqual(expect.arrayContaining(["feed-c1", "feed-legacy-c1", "feed-f4"]));
+    expect(feedRows(rows)).not.toContain("feed-stale-anchor-5");
+    expect(feedRows(rows)).not.toContain("feed-stale-turn-5");
+    expect(feedRows(rows)).not.toContain("feed-tail-7");
+  });
+
+  it("defers a divergent-coordinate older card that arrives before its anchor and promotes it when u1 loads", async () => {
+    const conversation = "u7-rewind-earlier-feed-first";
+    const cards = windowCards(conversation);
+    const older = olderCards(conversation);
+    const transcript = transcriptItems();
+    await setupTail(conversation, [cards.f4, cards.f5], {
+      "older-1": { items: [older.c1, older.legacyC1, older.staleAnchor5, older.staleTurn5, older.tail7], older_cursor: "" },
+    }, "older-1");
+    applyFeedBranchRewind(conversation, windowRewind());
+    await loadEarlierFeed(conversation, Date.parse(cards.f4.at));
+    // Unknown anchors (including the low-feed-counter tail card) are deferred, never exposed in the active feed.
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["f4"]);
+    const before = nonDay(displayLines(chatLines(transcript), [
+      cards.f4, older.c1, older.legacyC1, older.staleAnchor5, older.staleTurn5, older.tail7,
+    ], undefined, {
+      items: transcript, conversation, settled: true, hasMore: false, branchRewind: windowRewind(),
+    }));
+    expect(feedRows(before)).not.toContain("feed-c1");
+    expect(feedRows(before)).not.toContain("feed-legacy-c1");
+    expect(feedRows(before)).not.toContain("feed-tail-7");
+    const extended = extendFeedBranchRewindTranscript(conversation, transcript, false);
+    expect(extended).toBeDefined();
+    const context = extended ?? windowRewind();
+    const stored = getFeedState().feeds[conversation] ?? [];
+    expect(stored.map((item) => item.id)).toEqual(["c1", "legacy-c1", "f4"]);
+    const rows = nonDay(displayLines(chatLines(transcript), stored, undefined, {
+      items: transcript, conversation, settled: true, hasMore: false, branchRewind: context,
+    }));
+    expect(feedRows(rows)).toEqual(expect.arrayContaining(["feed-c1", "feed-legacy-c1", "feed-f4"]));
+    expect(feedRows(rows)).not.toContain("feed-tail-7");
+    expect(feedRows(rows)).not.toContain("feed-stale-anchor-5");
+    expect(feedRows(rows)).not.toContain("feed-stale-turn-5");
+  });
+
+  it("promotes deferred cards across multiple scroll-up pages without stalling the feed cursor", async () => {
+    const conversation = "u7-rewind-earlier-multipage";
+    const cards = windowCards(conversation);
+    const older = olderCards(conversation);
+    const c2 = noticeItem("c2", conversation, "2026-12-20T10:00:02.100Z", "Older causal card two", {
+      after_item_id: "u2", turn_id: "turn-2", causal_seq: 22, causal_epoch: 1,
+    });
+    const c3 = noticeItem("c3", conversation, "2026-12-20T10:00:03.100Z", "Older causal card three", {
+      after_item_id: "u3", turn_id: "turn-3", causal_seq: 33, causal_epoch: 1,
+    });
+    const transcript = transcriptItems();
+    const { queries } = await setupTail(conversation, [cards.f4, cards.f5], {
+      "older-1": { items: [c3, older.c1], older_cursor: "older-2" },
+      "older-2": { items: [c2], older_cursor: "" },
+    }, "older-1");
+    applyFeedBranchRewind(conversation, windowRewind());
+    await loadEarlierFeed(conversation, Date.parse(cards.f4.at));
+    expect(queries.some((query) => query.includes("older_cursor=older-1"))).toBe(true);
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["f4"]);
+
+    extendFeedBranchRewindTranscript(conversation, [transcript[2]!, transcript[3]!], true);
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["c3", "f4"]);
+    await loadEarlierFeed(conversation, Date.parse(transcript[2]!.ts!));
+    expect(queries.some((query) => query.includes("older_cursor=older-2"))).toBe(true);
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["c3", "f4"]);
+
+    const extended = extendFeedBranchRewindTranscript(conversation, transcript, false);
+    expect(extended).toBeDefined();
+    const stored = getFeedState().feeds[conversation] ?? [];
+    expect(stored.map((item) => item.id)).toEqual(["c1", "c2", "c3", "f4"]);
+    const rows = nonDay(displayLines(chatLines(transcript), stored, undefined, {
+      items: transcript, conversation, settled: true, hasMore: false, branchRewind: extended ?? windowRewind(),
+    }));
+    expect(feedRows(rows)).toEqual(expect.arrayContaining(["feed-c1", "feed-c2", "feed-c3", "feed-f4"]));
+  });
+
+  it("defers a pre-existing older-anchored card on rewind and promotes it when its anchor loads", async () => {
+    const conversation = "u7-rewind-earlier-already-stored";
+    const cards = windowCards(conversation);
+    const older = olderCards(conversation);
+    await setupTail(conversation, [older.c1, older.legacyC1, cards.f4, cards.f5]);
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["c1", "legacy-c1", "f4", "f5"]);
+    const context = applyFeedBranchRewind(conversation, windowRewind());
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["f4"]);
+    expect(context.retiredCardIds?.has("c1")).toBeFalsy();
+    expect(context.retiredCardIds?.has("legacy-c1")).toBeFalsy();
+    const neverMaterialized = noticeItem("f-never", conversation, "2026-12-20T10:00:01.400Z", "Never materialized", {
+      after_item_id: "u-missing", causal_seq: 3, causal_epoch: 1,
+    });
+    receiveFeedItems([neverMaterialized]);
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["f4"]);
+    const transcript = transcriptItems();
+    const extended = extendFeedBranchRewindTranscript(conversation, transcript, false);
+    expect(extended).toBeDefined();
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["c1", "legacy-c1", "f4"]);
+    const rows = nonDay(displayLines(chatLines(transcript), getFeedState().feeds[conversation] ?? [], undefined, {
+      items: transcript, conversation, settled: true, hasMore: false, branchRewind: extended ?? windowRewind(),
+    }));
+    expect(feedRows(rows)).toEqual(expect.arrayContaining(["feed-c1", "feed-legacy-c1", "feed-f4"]));
+    expect(feedRows(rows)).not.toContain("feed-f-never");
+  });
+
+  it("keeps a forward-anchor card deferred across history exhaustion until its transcript item arrives", async () => {
+    const conversation = "u7-rewind-forward-race";
+    const cards = windowCards(conversation);
+    await setupTail(conversation, [cards.f4, cards.f5]);
+    applyFeedBranchRewind(conversation, windowRewind(false));
+    const forward = noticeItem("f6", conversation, "2026-12-20T10:06:00.100Z", "Forward anchored card", {
+      after_item_id: "u6", causal_seq: 66, causal_epoch: 1,
+    });
+    const vanished = noticeItem("f-gone", conversation, "2026-12-20T10:06:01Z", "Vanished forward card", {
+      after_item_id: "u-gone", causal_seq: 67, causal_epoch: 1,
+    });
+    const newerEpoch = noticeItem("f-new-epoch", conversation, "2026-12-20T10:06:02Z", "Newer epoch forward card", {
+      after_item_id: "u9", causal_seq: 1, causal_epoch: 2,
+    });
+    receiveFeedItems([forward, vanished, newerEpoch]);
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["f4", "f-new-epoch"]);
+    const u4 = causalItem({ id: "u4", seq: 4, text: "Window question four", ts: "2026-12-20T10:00:04Z", causal_seq: 4 });
+    const u6 = causalItem({ id: "u6", seq: 6, text: "Forward question six", ts: "2026-12-20T10:06:00Z", causal_seq: 6 });
+    const extended = extendFeedBranchRewindTranscript(conversation, [u4, u6], false);
+    expect(extended).toBeDefined();
+    const stored = getFeedState().feeds[conversation] ?? [];
+    expect(stored.map((item) => item.id)).toEqual(["f4", "f6", "f-new-epoch"]);
+    const rows = nonDay(displayLines(chatLines([u4, u6]), stored, undefined, {
+      items: [u4, u6], conversation, settled: true, hasMore: false, branchRewind: extended ?? windowRewind(false),
+    }));
+    expect(feedRows(rows)).toContain("feed-f6");
+    expect(feedRows(rows)).not.toContain("feed-f-gone");
+  });
+
+  it("reclassifies deferred cards across chained rewinds and preserves visibleTranscriptMinSeq", async () => {
+    const conversation = "u7-rewind-chained-deferred";
+    const cards = windowCards(conversation);
+    await setupTail(conversation, [cards.f4, cards.f5]);
+    applyFeedBranchRewind(conversation, windowRewind());
+    const fU1 = noticeItem("f-u1", conversation, "2026-12-20T10:00:01.100Z", "Deferred anchor one", {
+      after_item_id: "u1", causal_seq: 44, causal_epoch: 1,
+    });
+    const fU3 = noticeItem("f-u3", conversation, "2026-12-20T10:00:03.100Z", "Deferred anchor three", {
+      after_item_id: "u3", causal_seq: 33, causal_epoch: 1,
+    });
+    receiveFeedItems([fU1, fU3]);
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["f4"]);
+    const u3 = causalItem({ id: "u3", seq: 3, text: "Older question three", ts: "2026-12-20T10:00:03Z", causal_seq: 3 });
+    const u4 = causalItem({ id: "u4", seq: 4, text: "Window question four", ts: "2026-12-20T10:00:04Z", causal_seq: 4 });
+    const context1Extended = extendFeedBranchRewindTranscript(conversation, [u3, u4], true);
+    expect(context1Extended?.visibleTranscriptMinSeq).toBe(3);
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["f-u3", "f4"]);
+    const context2 = applyFeedBranchRewind(conversation, {
+      toTurn: 0,
+      anchorCausalSeqs: new Map([["u3", 3], ["u4", 4]]),
+      removedItemIds: new Set(["u3", "u4"]),
+      removedTurnIds: new Set(["u3", "u4"]),
+      visibleItemIds: new Set(),
+      earlierHistoryPending: true,
+    });
+    expect(context2.visibleTranscriptMinSeq).toBe(3);
+    expect(context2.retiredCardIds?.has("f-u3")).toBe(true);
+    expect(context2.retiredCardIds?.has("f4")).toBe(true);
+    expect(context2.retiredCardIds?.has("f-u1")).toBeFalsy();
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id) ?? []).toEqual([]);
+    const u1 = causalItem({ id: "u1", seq: 1, text: "Older question one", ts: "2026-12-20T10:00:01Z", causal_seq: 1 });
+    const u2 = causalItem({ id: "u2", seq: 2, text: "Older question two", ts: "2026-12-20T10:00:02Z", causal_seq: 2 });
+    const extended = extendFeedBranchRewindTranscript(conversation, [u1, u2], false);
+    expect(extended).toBeDefined();
+    const stored = getFeedState().feeds[conversation] ?? [];
+    expect(stored.map((item) => item.id)).toEqual(["f-u1"]);
+    const rows = nonDay(displayLines(chatLines([u1, u2]), stored, undefined, {
+      items: [u1, u2], conversation, settled: true, hasMore: false, branchRewind: extended ?? context2,
+    }));
+    expect(feedRows(rows)).toContain("feed-f-u1");
+  });
+
+  it("clears deferred cards on clear boundaries and explicit rewind resets", async () => {
+    const resetConversation = "u7-rewind-clear-deferred-reset";
+    const resetCards = windowCards(resetConversation);
+    await setupTail(resetConversation, [resetCards.f4, resetCards.f5]);
+    applyFeedBranchRewind(resetConversation, windowRewind());
+    const resetDeferred = noticeItem("f-reset-deferred", resetConversation, "2026-12-20T10:00:01.500Z", "Reset deferred card", {
+      after_item_id: "u-reset", causal_seq: 5, causal_epoch: 1,
+    });
+    receiveFeedItems([resetDeferred]);
+    expect(getFeedState().feeds[resetConversation]?.some((item) => item.id === "f-reset-deferred")).toBe(false);
+    clearFeedBranchRewind(resetConversation);
+    applyFeedBranchRewind(resetConversation, {
+      toTurn: 10, anchorCausalSeqs: new Map(), removedItemIds: new Set(), removedTurnIds: new Set(),
+      visibleItemIds: new Set(["u-reset"]), earlierHistoryPending: false, rewriteEpoch: 2,
+    });
+    expect(getFeedState().feeds[resetConversation]?.some((item) => item.id === "f-reset-deferred")).toBe(false);
+
+    const clearConversation = "u7-rewind-clear-deferred-boundary";
+    const clearCards = windowCards(clearConversation);
+    await setupTail(clearConversation, [clearCards.f4, clearCards.f5]);
+    applyFeedBranchRewind(clearConversation, windowRewind());
+    const clearDeferred = noticeItem("f-clear-deferred", clearConversation, "2026-12-20T10:00:01.500Z", "Clear deferred card", {
+      after_item_id: "u-clear", causal_seq: 5, causal_epoch: 1,
+    });
+    receiveFeedItems([clearDeferred]);
+    expect(getFeedState().feeds[clearConversation]?.some((item) => item.id === "f-clear-deferred")).toBe(false);
+    setFeedClearBoundary(clearConversation, { at: "2026-12-20T10:05:00Z", seq: 202 });
+    applyFeedBranchRewind(clearConversation, {
+      toTurn: 10, anchorCausalSeqs: new Map(), removedItemIds: new Set(), removedTurnIds: new Set(),
+      visibleItemIds: new Set(["u-clear"]), earlierHistoryPending: false, rewriteEpoch: 3,
+    });
+    expect(getFeedState().feeds[clearConversation]?.some((item) => item.id === "f-clear-deferred")).toBe(false);
   });
 });
