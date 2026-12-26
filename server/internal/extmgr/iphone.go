@@ -90,17 +90,10 @@ type iphoneSettings struct {
 }
 
 // iphone is the extension's state now: the zero value while the extension or the module that owns its program is off.
-// What is stored is read and changed without it (iphoneOwn, setExtensionList), so it outlives both switches.
+// What is stored is read and changed without it (deviceSettings), so it outlives both switches.
 func (h *Manager) iphone() iphoneSettings {
-	if h.extensions == nil || h.extensions.reg == nil || !h.programModuleOn(iphoneExtensionID) {
-		return iphoneSettings{}
-	}
-	p := h.extensions.reg.Snapshot(iphoneExtensionID) // a copy, as machineExtension reads it
-	if p == nil || !p.Record.Enabled {
-		return iphoneSettings{}
-	}
-	s := iphoneSettings{On: true}
-	_ = json.Unmarshal(h.extensions.reg.Config(p), &s)
+	var s iphoneSettings
+	s.On = h.programModuleOn(iphoneExtensionID) && h.deviceSettings(iphoneExtensionID).read(&s)
 	return s
 }
 
@@ -124,15 +117,7 @@ func (h *Manager) keepIPhonePhones(p *extension.Extension, raw json.RawMessage) 
 			return raw, nil // not an object: the schema check refuses it as it is
 		}
 	}
-	stored := map[string]json.RawMessage{}
-	_ = json.Unmarshal(h.extensions.reg.Config(p), &stored)
-	for _, f := range iphoneOwnFields {
-		if v, ok := stored[f]; ok {
-			next[f] = v
-		} else {
-			delete(next, f)
-		}
-	}
+	h.deviceSettings(iphoneExtensionID).keep(p, next, iphoneOwnFields)
 	return json.Marshal(next)
 }
 
@@ -425,7 +410,7 @@ func (h *Manager) putIPhone(w http.ResponseWriter, r *http.Request, m *Machine) 
 		writeErr(w, http.StatusNotFound, i18n.Err("hub-iphone.err_off"))
 		return
 	}
-	if err := h.setExtensionMachine(r.Context(), iphoneExtensionID, m.cfg.ID, *in.Enabled); err != nil {
+	if err := h.deviceSettings(iphoneExtensionID).put(r.Context(), "machines", m.cfg.ID, *in.Enabled); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
@@ -635,12 +620,8 @@ func (h *Manager) getIPhoneList(w http.ResponseWriter, r *http.Request) {
 
 // iphoneOwn is field (self_apps, self_names) as stored, whether the extension is on or not.
 func (h *Manager) iphoneOwn(field string) []string {
-	p := h.extensions.reg.Snapshot(iphoneExtensionID)
-	if p == nil {
-		return nil
-	}
 	cfg := map[string][]string{}
-	_ = json.Unmarshal(h.extensions.reg.Config(p), &cfg)
+	h.deviceSettings(iphoneExtensionID).stored(&cfg)
 	return cfg[field]
 }
 
@@ -678,12 +659,12 @@ func (h *Manager) putIPhoneConsent(w http.ResponseWriter, r *http.Request) {
 		if v == "" || len(v) > 200 || slices.Contains(h.iphoneOwn(field), v) {
 			continue
 		}
-		if err := h.setExtensionList(r.Context(), iphoneExtensionID, field, v, true); err != nil {
+		if err := h.deviceSettings(iphoneExtensionID).put(r.Context(), field, v, true); err != nil {
 			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}
 	}
-	if err := h.setExtensionList(r.Context(), iphoneExtensionID, "phones", in.Device, in.Allowed); err != nil {
+	if err := h.deviceSettings(iphoneExtensionID).put(r.Context(), iphonePhonesField, in.Device, in.Allowed); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}

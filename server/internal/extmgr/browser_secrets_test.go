@@ -136,7 +136,7 @@ func newFillHarnessWithDevices(t *testing.T, devs Devices) *fillHarness {
 		}
 		return nil, nil
 	})
-	if err := h.setExtensionMachine(ctx, egoExtensionID, "mac", true); err != nil {
+	if err := h.deviceSettings(egoExtensionID).put(ctx, "machines", "mac", true); err != nil {
 		t.Fatal(err)
 	}
 	h.opts.SecretFillReady = func(context.Context, string) error { return f.ready }

@@ -216,7 +216,7 @@ func (h *Manager) putBrowser(w http.ResponseWriter, r *http.Request, m *Machine)
 			return
 		}
 	}
-	if err := h.setExtensionMachine(r.Context(), egoExtensionID, m.cfg.ID, in.Enabled); err != nil {
+	if err := h.deviceSettings(egoExtensionID).put(r.Context(), "machines", m.cfg.ID, in.Enabled); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}

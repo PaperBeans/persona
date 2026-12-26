@@ -327,7 +327,7 @@ func TestBrowserRunUnlockPostConfirmValidationBlocksUnsafeResume(t *testing.T) {
 			name: "browser_disabled",
 			mutate: func(t *testing.T, f *fillHarness, lockFile string) {
 				_ = os.Remove(lockFile)
-				if err := f.h.setExtensionMachine(context.Background(), egoExtensionID, "mac", false); err != nil {
+				if err := f.h.deviceSettings(egoExtensionID).put(context.Background(), "machines", "mac", false); err != nil {
 					t.Fatal(err)
 				}
 			},
