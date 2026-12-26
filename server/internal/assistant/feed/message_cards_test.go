@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -78,10 +79,14 @@ func equalTime(got, want *time.Time) bool {
 }
 
 type fakeUnsentStore struct {
-	rows []db.FeedRow
+	rows    []db.FeedRow
+	onQuery func(refs []string)
 }
 
 func (s *fakeUnsentStore) UnsentFeedByRefs(_ context.Context, kind string, refs []string) ([]db.FeedRow, error) {
+	if s.onQuery != nil {
+		s.onQuery(slices.Clone(refs))
+	}
 	var out []db.FeedRow
 	for _, r := range s.rows {
 		if r.Kind == kind && slices.Contains(refs, r.Ref) {
@@ -167,7 +172,11 @@ func TestBroadcastFiledMessageCardsProjectsWithoutMutatingStore(t *testing.T) {
 		{ID: "c2", Conversation: "conv2", At: at, Kind: feedMessage, Ref: "item-2", Body: json.RawMessage(`{"draft":"Already sent","sent_at":"2026-12-26T10:02:00Z"}`)},
 	}}
 	var got []assistantwire.FeedItem
-	err := BroadcastFiledMessageCards(t.Context(), st, map[string]*time.Time{"item-1": &filedAt, "item-2": &filedAt}, nil,
+	updates := FilingUpdate{transitions: map[string]filingTransition{
+		"item-1": {filedAt: &filedAt},
+		"item-2": {filedAt: &filedAt},
+	}}
+	err := BroadcastFiledMessageCards(t.Context(), st, updates, nil,
 		func(_ context.Context, _ string, it assistantwire.FeedItem) { got = append(got, it) })
 	if err != nil {
 		t.Fatal(err)
@@ -235,6 +244,229 @@ func TestFilingTrackerTransitionsRapid(t *testing.T) {
 				tracker.Forget(id)
 				model[id] = nil
 			}
+		}
+	})
+}
+
+func TestFilingTrackerConcurrentBroadcastOrder(t *testing.T) {
+	at := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
+	filedAt := at.Add(time.Minute)
+
+	t.Run("superseded_transition_skipped_before_query_and_before_send", func(t *testing.T) {
+		var tracker FilingTracker
+		infoOf := func(done *time.Time, sent bool) func(string) (*time.Time, string, bool, []string, bool) {
+			return func(id string) (*time.Time, string, bool, []string, bool) {
+				if id != "item-1" {
+					return nil, "", false, nil, false
+				}
+				return done, "", sent, nil, true
+			}
+		}
+		doneUpd := tracker.CommitBatch([]string{"item-1"}, nil, infoOf(&filedAt, false))
+		reopenUpd := tracker.CommitBatch([]string{"item-1"}, nil, infoOf(nil, false))
+
+		queries := 0
+		st := &fakeUnsentStore{
+			rows: []db.FeedRow{{
+				ID: "c1", Conversation: "conv1", At: at, Kind: feedMessage, Ref: "item-1",
+				Body: json.RawMessage(`{"draft":"Reply"}`),
+			}},
+			onQuery: func([]string) { queries++ },
+		}
+		var got []assistantwire.FeedItem
+		emit := func(_ context.Context, _ string, it assistantwire.FeedItem) { got = append(got, it) }
+
+		// Superseded done update must not even query storage or broadcast.
+		if err := BroadcastFiledMessageCards(t.Context(), st, doneUpd, nil, emit); err != nil {
+			t.Fatal(err)
+		}
+		if queries != 0 || len(got) != 0 {
+			t.Fatalf("superseded done queried=%d broadcast=%+v, want 0", queries, got)
+		}
+
+		// Reopen update is current and broadcasts open state; a subsequent Persona-sent transition
+		// bumps version and fences any earlier in-flight reopen broadcast.
+		reopenQueryEntered := make(chan struct{})
+		releaseReopenQuery := make(chan struct{})
+		st.onQuery = func([]string) {
+			close(reopenQueryEntered)
+			<-releaseReopenQuery
+		}
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- BroadcastFiledMessageCards(t.Context(), st, reopenUpd, nil, emit)
+		}()
+		<-reopenQueryEntered
+		sentAt := filedAt.Add(time.Minute)
+		sentUpd := tracker.CommitBatch([]string{"item-1"}, nil, infoOf(&sentAt, true))
+		if !sentUpd.Empty() {
+			t.Fatalf("persona-sent transition should skip filed_at broadcast, got %+v", sentUpd)
+		}
+		close(releaseReopenQuery)
+		if err := <-errCh; err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("reopen superseded by persona send still broadcast: %+v", got)
+		}
+	})
+
+	t.Run("interleaved_broadcasts_preserve_final_state_rapid", func(t *testing.T) {
+		rapid.Check(t, func(rt *rapid.T) {
+			var tracker FilingTracker
+			st := &fakeUnsentStore{rows: []db.FeedRow{{
+				ID: "c1", Conversation: "conv1", At: at, Kind: feedMessage, Ref: "item-1",
+				Body: json.RawMessage(`{"draft":"Reply"}`),
+			}}}
+			n := rapid.IntRange(2, 16).Draw(rt, "steps")
+			updates := make([]FilingUpdate, 0, n)
+			var finalFiled *time.Time
+			for i := range n {
+				wantFiled := rapid.Bool().Draw(rt, "filed")
+				var cur *time.Time
+				if wantFiled {
+					ts := at.Add(time.Duration(i+1) * time.Second)
+					cur = &ts
+				}
+				upd := tracker.CommitBatch([]string{"item-1"}, nil, func(id string) (*time.Time, string, bool, []string, bool) {
+					if id != "item-1" {
+						return nil, "", false, nil, false
+					}
+					return cur, "", false, nil, true
+				})
+				if !upd.Empty() {
+					updates = append(updates, upd)
+					finalFiled = cur
+				}
+			}
+			if len(updates) == 0 {
+				return
+			}
+			// Shuffle emission order to simulate arbitrary concurrent scheduling delays across commits.
+			order := rapid.Permutation(slices.Collect(func(yield func(int) bool) {
+				for i := range updates {
+					if !yield(i) {
+						return
+					}
+				}
+			})).Draw(rt, "order")
+
+			var mu sync.Mutex
+			var got []assistantwire.FeedItem
+			var wg sync.WaitGroup
+			for _, idx := range order {
+				upd := updates[idx]
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					if err := BroadcastFiledMessageCards(t.Context(), st, upd, nil, func(_ context.Context, _ string, it assistantwire.FeedItem) {
+						mu.Lock()
+						got = append(got, it)
+						mu.Unlock()
+					}); err != nil {
+						rt.Errorf("broadcast error: %v", err)
+					}
+				}()
+			}
+			wg.Wait()
+			if len(got) == 0 {
+				rt.Fatalf("expected at least the final update to broadcast")
+			}
+			var body struct {
+				FiledAt *time.Time `json:"filed_at"`
+			}
+			if err := json.Unmarshal(got[len(got)-1].Body, &body); err != nil {
+				rt.Fatal(err)
+			}
+			if !equalTime(body.FiledAt, finalFiled) {
+				rt.Fatalf("final broadcast filed_at = %v, want %v", body.FiledAt, finalFiled)
+			}
+		})
+	})
+}
+
+func TestFilingTrackerPartialFailureAndRestoreMembers(t *testing.T) {
+	tDone := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
+
+	t.Run("observe_item_seeds_merged_members_for_reopen", func(t *testing.T) {
+		var tracker FilingTracker
+		type row struct {
+			doneAt     *time.Time
+			mergedInto string
+			members    []string
+		}
+		live := map[string]*row{
+			"sv": {doneAt: &tDone, members: []string{"m1"}},
+			"m1": {mergedInto: "sv"},
+			"m2": {}, // unmerged item not pointing to sv
+		}
+		info := func(id string) (*time.Time, string, bool, []string, bool) {
+			r := live[id]
+			if r == nil {
+				return nil, "", false, nil, false
+			}
+			return r.doneAt, r.mergedInto, false, r.members, true
+		}
+
+		// Restoring sv observes both sv and its live merged member m1.
+		tracker.ObserveItem("sv", info)
+
+		// Reopening sv emits clear transitions for both sv and m1.
+		live["sv"].doneAt = nil
+		upd := tracker.CommitBatch([]string{"sv"}, nil, info)
+		if len(upd.transitions) != 2 {
+			t.Fatalf("transitions = %+v, want clear for sv and m1", upd.transitions)
+		}
+		if tr, ok := upd.transitions["sv"]; !ok || tr.filedAt != nil {
+			t.Fatalf("sv transition = %+v, want nil filedAt", tr)
+		}
+		if tr, ok := upd.transitions["m1"]; !ok || tr.filedAt != nil {
+			t.Fatalf("m1 transition = %+v, want nil filedAt", tr)
+		}
+	})
+
+	t.Run("partial_failure_uses_restored_survivor_state", func(t *testing.T) {
+		var tracker FilingTracker
+		type row struct {
+			doneAt     *time.Time
+			mergedInto string
+			members    []string
+		}
+		// Forward case: open survivor write fails (restored open), member write succeeds.
+		restored := map[string]*row{
+			"sv": {doneAt: nil, members: []string{"m1"}},
+			"m1": {mergedInto: "sv"},
+		}
+		staged := map[string]*row{
+			"sv": {doneAt: &tDone, members: []string{"m1"}},
+			"m1": {mergedInto: "sv"},
+		}
+		failed := map[string]bool{"sv": true}
+		info := func(id string) (*time.Time, string, bool, []string, bool) {
+			r := staged[id]
+			if r == nil || failed[id] {
+				r = restored[id]
+			}
+			if r == nil {
+				return nil, "", false, nil, false
+			}
+			return r.doneAt, r.mergedInto, false, r.members, true
+		}
+		upd := tracker.CommitBatch([]string{"sv", "m1"}, failed, info)
+		if !upd.Empty() {
+			t.Fatalf("failed survivor filing unexpectedly emitted %+v", upd.transitions)
+		}
+
+		// Reverse case: filed survivor reopen fails (restored filed), member write succeeds.
+		restored["sv"].doneAt = &tDone
+		tracker.ObserveItem("sv", func(id string) (*time.Time, string, bool, []string, bool) {
+			r := restored[id]
+			return r.doneAt, r.mergedInto, false, r.members, true
+		})
+		staged["sv"].doneAt = nil
+		upd = tracker.CommitBatch([]string{"sv", "m1"}, failed, info)
+		if !upd.Empty() {
+			t.Fatalf("failed survivor reopen unexpectedly emitted %+v", upd.transitions)
 		}
 	})
 }

@@ -126,11 +126,8 @@ func (s *Service) fileCards(ctx context.Context, items []FeedItem) {
 	feed.FileMessageCards(ctx, items, s.inboxFiledAt)
 }
 
-func (s *Service) broadcastFiledMessageCards(ctx context.Context, transitions map[string]*time.Time) {
-	if len(transitions) == 0 {
-		return
-	}
-	if err := feed.BroadcastFiledMessageCards(ctx, s.store(), transitions, func(refs []string) []FeedItem {
+func (s *Service) broadcastFiledMessageCards(ctx context.Context, updates feed.FilingUpdate) {
+	if err := feed.BroadcastFiledMessageCards(ctx, s.store(), updates, func(refs []string) []FeedItem {
 		s.tasks.mu.Lock()
 		defer s.tasks.mu.Unlock()
 		return feed.UnsentMemoryMessageCards(s.tasks.feed, refs)

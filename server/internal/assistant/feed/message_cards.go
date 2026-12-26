@@ -3,8 +3,8 @@ package feed
 import (
 	"context"
 	"encoding/json"
-	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
@@ -80,9 +80,47 @@ func StaleDraftConflictBody(msg string, item assistantwire.FeedItem) map[string]
 }
 
 // FilingTracker remembers each inbox item's last committed effective filing timestamp (absent when open)
-// so live assistant_feed broadcasts fire only on actual filing or reopen transitions.
+// so live assistant_feed broadcasts fire only on actual filing or reopen transitions, drop superseded
+// updates, and deliver events in storage-commit order.
 type FilingTracker struct {
-	filed map[string]time.Time
+	filed  map[string]time.Time
+	verMu  sync.Mutex
+	seq    uint64
+	ver    map[string]uint64
+	emitMu sync.Mutex
+}
+
+type filingTransition struct {
+	filedAt *time.Time
+	ver     uint64
+}
+
+// FilingUpdate carries committed filing-state transitions stamped with per-ref versions so
+// concurrent broadcasts drop superseded states and deliver updates in storage-commit order.
+type FilingUpdate struct {
+	tracker     *FilingTracker
+	transitions map[string]filingTransition
+}
+
+// Empty reports whether u carries no transitions to broadcast.
+func (u FilingUpdate) Empty() bool { return len(u.transitions) == 0 }
+
+func (t *FilingTracker) bumpVersion(id string) uint64 {
+	t.verMu.Lock()
+	defer t.verMu.Unlock()
+	t.seq++
+	if t.ver == nil {
+		t.ver = map[string]uint64{}
+	}
+	t.ver[id] = t.seq
+	return t.seq
+}
+
+func (t *FilingTracker) isCurrent(id string, ver uint64) bool {
+	t.verMu.Lock()
+	defer t.verMu.Unlock()
+	cur, ok := t.ver[id]
+	return ok && cur == ver
 }
 
 // Observe seeds id's baseline filing timestamp if it was not already tracked and is currently filed.
@@ -95,6 +133,28 @@ func (t *FilingTracker) Observe(id string, filedAt *time.Time) {
 	}
 	if _, ok := t.filed[id]; !ok {
 		t.filed[id] = filedAt.UTC()
+	}
+}
+
+// ObserveItem seeds baseline filing timestamps for id and any live merged members it tracks.
+func (t *FilingTracker) ObserveItem(
+	id string,
+	info func(id string) (doneAt *time.Time, mergedInto string, personaSent bool, members []string, ok bool),
+) {
+	if id == "" || info == nil {
+		return
+	}
+	lookup := func(cur string) (*time.Time, string, bool) {
+		doneAt, mergedInto, _, _, ok := info(cur)
+		return doneAt, mergedInto, ok
+	}
+	t.Observe(id, EffectiveFiledAt(id, lookup))
+	_, _, _, members, ok := info(id)
+	if !ok {
+		return
+	}
+	for _, memberID := range members {
+		t.Observe(memberID, EffectiveFiledAt(memberID, lookup))
 	}
 }
 
@@ -118,43 +178,71 @@ func (t *FilingTracker) Seed(id string, filedAt *time.Time) {
 	}
 	if filedAt == nil {
 		delete(t.filed, id)
+		t.verMu.Lock()
+		delete(t.ver, id)
+		t.verMu.Unlock()
 		return
 	}
 	if t.filed == nil {
 		t.filed = map[string]time.Time{}
 	}
 	t.filed[id] = filedAt.UTC()
+	t.bumpVersion(id)
+}
+
+// SeedItem unconditionally sets id's committed effective filing state using info.
+func (t *FilingTracker) SeedItem(
+	id string,
+	info func(id string) (doneAt *time.Time, mergedInto string, personaSent bool, members []string, ok bool),
+) {
+	if id == "" || info == nil {
+		return
+	}
+	lookup := func(cur string) (*time.Time, string, bool) {
+		doneAt, mergedInto, _, _, ok := info(cur)
+		return doneAt, mergedInto, ok
+	}
+	t.Seed(id, EffectiveFiledAt(id, lookup))
+}
+
+func (t *FilingTracker) transitionVersion(id string, filedAt *time.Time, skipBroadcast bool) (uint64, bool) {
+	if id == "" {
+		return 0, false
+	}
+	prev, wasFiled := t.filed[id]
+	if filedAt == nil {
+		if !wasFiled {
+			return 0, false
+		}
+		delete(t.filed, id)
+		return t.bumpVersion(id), true
+	}
+	next := filedAt.UTC()
+	if wasFiled && prev.Equal(next) {
+		return 0, false
+	}
+	if t.filed == nil {
+		t.filed = map[string]time.Time{}
+	}
+	t.filed[id] = next
+	ver := t.bumpVersion(id)
+	return ver, !skipBroadcast
 }
 
 // Transition updates id's committed filing timestamp and reports whether live message cards for id should broadcast.
 // When skipBroadcast is true (a Persona-sent reply whose markCardsSent broadcasts sent_at), the new filing timestamp
 // is still recorded so a later reopen is detected and broadcast.
 func (t *FilingTracker) Transition(id string, filedAt *time.Time, skipBroadcast bool) bool {
-	if id == "" {
-		return false
-	}
-	prev, wasFiled := t.filed[id]
-	if filedAt == nil {
-		if !wasFiled {
-			return false
-		}
-		delete(t.filed, id)
-		return true
-	}
-	next := filedAt.UTC()
-	if wasFiled && prev.Equal(next) {
-		return false
-	}
-	if t.filed == nil {
-		t.filed = map[string]time.Time{}
-	}
-	t.filed[id] = next
-	return !skipBroadcast
+	_, ok := t.transitionVersion(id, filedAt, skipBroadcast)
+	return ok
 }
 
 // Forget drops id when an inbox item is evicted from memory.
 func (t *FilingTracker) Forget(id string) {
 	delete(t.filed, id)
+	t.verMu.Lock()
+	delete(t.ver, id)
+	t.verMu.Unlock()
 }
 
 // EffectiveFiledAt resolves id's own filing time or, for an unfinished merged member, its survivor's filing time.
@@ -179,51 +267,56 @@ func EffectiveFiledAt(id string, lookup func(string) (doneAt *time.Time, mergedI
 }
 
 // CommitBatch records committed filing states for each succeeded row (and its merged members when it is a survivor)
-// and returns the ref -> filedAt transitions to broadcast (nil time = reopened).
+// and returns a versioned FilingUpdate to broadcast (nil time = reopened).
 func (t *FilingTracker) CommitBatch(
 	saved []string,
 	failed map[string]bool,
 	info func(id string) (doneAt *time.Time, mergedInto string, personaSent bool, members []string, ok bool),
-) map[string]*time.Time {
+) FilingUpdate {
 	lookup := func(id string) (*time.Time, string, bool) {
 		doneAt, mergedInto, _, _, ok := info(id)
 		return doneAt, mergedInto, ok
 	}
-	var transitions map[string]*time.Time
-	record := func(id string, at *time.Time) {
+	var transitions map[string]filingTransition
+	record := func(id string, at *time.Time, ver uint64) {
 		if transitions == nil {
-			transitions = map[string]*time.Time{}
+			transitions = map[string]filingTransition{}
 		}
+		var cp *time.Time
 		if at != nil {
-			cp := at.UTC()
-			transitions[id] = &cp
-		} else {
-			transitions[id] = nil
+			u := at.UTC()
+			cp = &u
 		}
+		transitions[id] = filingTransition{filedAt: cp, ver: ver}
 	}
 	for _, id := range saved {
 		if failed[id] {
 			continue
 		}
-		doneAt, _, personaSent, members, ok := info(id)
+		_, _, personaSent, members, ok := info(id)
 		if !ok {
 			continue
 		}
 		filedAt := EffectiveFiledAt(id, lookup)
-		if t.Transition(id, filedAt, personaSent) {
-			record(id, filedAt)
+		if ver, changed := t.transitionVersion(id, filedAt, personaSent); changed {
+			record(id, filedAt, ver)
 		}
 		for _, memberID := range members {
 			if failed[memberID] {
 				continue
 			}
 			mDone, mMerged, _, _, mOK := info(memberID)
-			if mOK && mMerged == id && mDone == nil && t.Transition(memberID, doneAt, false) {
-				record(memberID, doneAt)
+			if mOK && mMerged == id && mDone == nil {
+				if ver, changed := t.transitionVersion(memberID, filedAt, false); changed {
+					record(memberID, filedAt, ver)
+				}
 			}
 		}
 	}
-	return transitions
+	if len(transitions) == 0 {
+		return FilingUpdate{}
+	}
+	return FilingUpdate{tracker: t, transitions: transitions}
 }
 
 const maxMergeHops = 16
@@ -327,18 +420,30 @@ func ResolveCardDoneAt(
 
 // BroadcastFiledMessageCards projects and broadcasts unsent message draft cards for inbox items whose
 // effective filing state transitioned (non-nil time = filed_at set; nil time = reopened/cleared).
+// Superseded transitions are discarded before querying storage and before broadcasting, and broadcast
+// delivery is serialized per tracker outside storage locks so events arrive in storage-commit order.
 // Stored feed rows are never mutated.
 func BroadcastFiledMessageCards(
 	ctx context.Context,
 	store any,
-	transitions map[string]*time.Time,
+	updates FilingUpdate,
 	memoryCards func(refs []string) []assistantwire.FeedItem,
 	broadcast func(context.Context, string, assistantwire.FeedItem),
 ) error {
-	if len(transitions) == 0 || broadcast == nil {
+	if len(updates.transitions) == 0 || broadcast == nil {
 		return nil
 	}
-	refs := slices.Sorted(maps.Keys(transitions))
+	tracker := updates.tracker
+	refs := make([]string, 0, len(updates.transitions))
+	for ref, tr := range updates.transitions {
+		if tracker == nil || tracker.isCurrent(ref, tr.ver) {
+			refs = append(refs, ref)
+		}
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	slices.Sort(refs)
 	var cards []assistantwire.FeedItem
 	if store != nil {
 		st, ok := store.(interface {
@@ -359,16 +464,26 @@ func BroadcastFiledMessageCards(
 		cards = memoryCards(refs)
 		feedwindow.SortItems(cards)
 	}
+	if len(cards) == 0 {
+		return nil
+	}
+	if tracker != nil {
+		tracker.emitMu.Lock()
+		defer tracker.emitMu.Unlock()
+	}
 	for _, it := range cards {
 		if it.Kind != feedMessage || cardSentAt(it) != nil {
 			continue
 		}
-		filedAt, ok := transitions[it.Ref]
+		tr, ok := updates.transitions[it.Ref]
 		if !ok {
 			continue
 		}
-		if filedAt != nil {
-			it = patchMessageCard(it, "filed_at", filedAt.UTC())
+		if tracker != nil && !tracker.isCurrent(it.Ref, tr.ver) {
+			continue
+		}
+		if tr.filedAt != nil {
+			it = patchMessageCard(it, "filed_at", tr.filedAt.UTC())
 		} else {
 			it = deleteMessageCardKey(it, "filed_at")
 		}
