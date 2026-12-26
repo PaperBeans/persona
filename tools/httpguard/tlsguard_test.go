@@ -1119,3 +1119,129 @@ func f() {
 		})
 	}
 }
+
+func TestTLSGuardRoundThreeFollowups(t *testing.T) {
+	cases := []struct {
+		name      string
+		src       string
+		wantCount int
+	}{
+		{
+			name: "top-level if init clears insecure skip verify",
+			src: `package p
+import "crypto/tls"
+func f(cond bool) {
+	cfg := &tls.Config{InsecureSkipVerify: true}
+	if cfg.InsecureSkipVerify = false; cond {
+		_ = cfg
+	}
+}
+`,
+			wantCount: 0,
+		},
+		{
+			name: "top-level if init installs a verification callback",
+			src: `package p
+import "crypto/tls"
+func f(cond bool, pin func() error) {
+	cfg := &tls.Config{InsecureSkipVerify: true}
+	if cfg.VerifyPeerCertificate = pin; cond {
+		_ = cfg
+	}
+}
+`,
+			wantCount: 0,
+		},
+		{
+			name: "else-if init callback stays isolated from outer",
+			src: `package p
+import "crypto/tls"
+func f(cond, ok bool, pin func() error) {
+	cfg := &tls.Config{InsecureSkipVerify: true}
+	if cond {
+		_ = cond
+	} else if cfg.VerifyPeerCertificate = pin; ok {
+		_ = ok
+	}
+}
+`,
+			wantCount: 1,
+		},
+		{
+			name: "call-rooted chain literal closure is scanned",
+			src: `package p
+import (
+	"crypto/tls"
+	"net/http"
+)
+func getTr() *http.Transport { return nil }
+func f() {
+	getTr().TLSClientConfig = &tls.Config{
+		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			return &tls.Config{InsecureSkipVerify: true}, nil
+		},
+	}
+}
+`,
+			wantCount: 1,
+		},
+		{
+			name: "parenthesized nil callback is absent",
+			src: `package p
+import "crypto/tls"
+func f() {
+	_ = &tls.Config{InsecureSkipVerify: true, VerifyPeerCertificate: (nil)}
+}
+`,
+			wantCount: 1,
+		},
+		{
+			name: "parenthesized nil in trivial callback body is no-op",
+			src: `package p
+import "crypto/tls"
+func f() {
+	cfg := &tls.Config{InsecureSkipVerify: true}
+	cfg.VerifyPeerCertificate = func() error { return (nil) }
+}
+`,
+			wantCount: 1,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			findings, err := ScanTLSFile("extensions/planted/round3.go", []byte(tc.src))
+			if err != nil {
+				t.Fatalf("ScanTLSFile: %v", err)
+			}
+			if len(findings) != tc.wantCount {
+				t.Fatalf("want %d finding(s), got %d: %v", tc.wantCount, len(findings), findings)
+			}
+		})
+	}
+}
+
+func TestTLSGuardInitShadowDoesNotDescendIntoCallback(t *testing.T) {
+	src := `package p
+import "crypto/tls"
+func f(ok bool, err error) {
+	cfg := &tls.Config{InsecureSkipVerify: true}
+	if cfg.VerifyPeerCertificate = func(raw [][]byte) error {
+		cfg := raw
+		if len(cfg) == 0 {
+			return err
+		}
+		return nil
+	}; ok {
+		_ = ok
+	}
+}
+`
+	findings, err := ScanTLSFile("extensions/planted/round4.go", []byte(src))
+	if err != nil {
+		t.Fatalf("ScanTLSFile: %v", err)
+	}
+	if len(findings) != 0 {
+		t.Fatalf("expected the top-level init callback to whitelist cfg, got %v", findings)
+	}
+}
