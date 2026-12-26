@@ -405,7 +405,11 @@ export struct PhoneDefaultPermissionSection {
             height: SheetSize.MEDIUM,
             showClose: false,
             dragBar: true,
-            backgroundColor: Colors.sheetBackground
+            backgroundColor: Colors.sheetBackground,
+            onDisappear: () => {
+              this.fullAccessConfirmOpen = false;
+              this.radioEpoch++;
+            }
           })
         }.width('100%').alignItems(HorizontalAlign.Start).margin({bottom:Tokens.spaceM})
       }

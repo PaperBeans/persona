@@ -246,6 +246,32 @@ test('PhoneAgentSettings.setPermissionTier validates confirm_autonomous, echoes,
   assert.equal(form.fullAccessConfirmationRequired, true);
 });
 
+test('PhoneAgentSettings.setPermissionTier preserves legacy 3-tier capability detection after save (#42760)', async () => {
+  let currentTier = 'default';
+  const { model } = makeHarness(async (path, verb = 'GET', body = {}) => {
+    if (path === '/api/v1/model-config') return { purposes: [] };
+    if (path === '/api/v1/model-roles') return { roles: {} };
+    assert.equal(path, '/api/v1/assistant');
+    if (verb === 'PUT') currentTier = body.permission_tier;
+    // Legacy 3-tier manager omits permission_tier_explicit and permission_tiers.
+    return { manager: 'assistant', permission_tier: currentTier };
+  });
+
+  const form = new PhoneAgentSettings();
+  await form.open(model, 'phone_default_permissions');
+  await form.loadAgentPermissions();
+  assert.deepEqual(form.unifiedPermissionTierState().tiers, ['default', 'auto', 'bypassPermissions']);
+  assert.equal(form.unifiedPermissionTierState().explicit, false);
+
+  assert.equal(await form.setPermissionTier('auto', false), true);
+  const afterSave = form.unifiedPermissionTierState();
+  assert.equal(afterSave.tier, 'auto');
+  assert.equal(afterSave.explicit, true);
+  assert.equal(afterSave.hasExplicitField, false);
+  assert.deepEqual(afterSave.tiers, ['default', 'auto', 'bypassPermissions']);
+  assert.equal(await form.setPermissionTier('acceptEdits', false), false);
+});
+
 test('SettingsV2Registry snapshot & modified categories and ProviderWizard default_permission_mode parsing', () => {
   const snap = registry.assistantSnapshotFromRecord({
     permission_tier: 'acceptEdits',
@@ -278,6 +304,7 @@ test('HarmonyOS native UI pages wire unified permission selector, managed Automa
   assert.match(permSrc, /settings\.unified_permission_tier/);
   assert.match(permSrc, /settings\.unified_permission\.unpersisted/);
   assert.match(permSrc, /settings\.unified_permission\.full_confirm\.submit/);
+  assert.match(permSrc, /onDisappear:\s*\(\)\s*=>\s*\{[\s\S]*this\.radioEpoch\+\+;/);
   assert.match(permSrc, /settings\.supervision_scope/);
 
   const agentPageSrc = readFileSync(resolve(etsRoot, 'components/PhoneAgentSettingsPage.ets'), 'utf8');

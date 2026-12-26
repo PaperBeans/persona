@@ -327,9 +327,10 @@ export class PhoneAgentSettings {
     this.saving = true; this.notice = ''; this.fullAccessConfirmationRequired = false;
     const optimistic = Wire.parse(JSON.stringify(before));
     optimistic['permission_tier'] = nextTier;
-    optimistic['permission_tier_explicit'] = true;
+    if (Wire.has(before, 'permission_tier_explicit')) optimistic['permission_tier_explicit'] = true;
     optimistic['default_permission_mode'] = nextTier;
     this.data = optimistic;
+    this.modelConfigPermissionTier = nextTier;
     try {
       const payload = buildUnifiedPermissionTierPayload(nextTier, confirmFullAccess);
       const confirmed = (row:Record<string,Object>):boolean =>
@@ -339,7 +340,6 @@ export class PhoneAgentSettings {
       if (!this.current(serial)) return false;
       if (!confirmed(reply)) throw new Error('unconfirmed');
       const merged = Wire.parse(JSON.stringify(reply));
-      if (!Wire.has(merged, 'permission_tier_explicit')) merged['permission_tier_explicit'] = true;
       this.data = merged;
       this.modelConfigPermissionTier = nextTier;
       const modelRec = model as Object as Record<string, Object>;
