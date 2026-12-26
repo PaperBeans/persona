@@ -112,8 +112,9 @@ func SettledRoundAgents(
 }
 
 // SelectUninterruptedTurn advances past a live interrupted representative when another settled
-// worker can stand for the round (for example when cross-machine clock skew makes an older idle
-// interrupted session sort ahead of a newer clean worker). Bounded by len(agents).
+// worker has a clean non-earlier turn that can stand for the round (for example when cross-machine
+// clock skew makes an older idle interrupted session sort ahead of a newer clean worker). If no
+// peer qualifies, the original interrupted representative and its items are returned unchanged.
 func SelectUninterruptedTurn(
 	agents []proto.Session,
 	proofs *RoundProofs,
@@ -126,28 +127,51 @@ func SelectUninterruptedTurn(
 	readItems func(proto.Session) ([]proto.Item, bool),
 	endKeyOf func(proto.Session, []proto.Item) string,
 ) (proto.Session, []proto.Item, bool) {
-	if skip || len(agents) <= 1 {
+	if skip || len(agents) <= 1 || !read || !taskapp.TurnEndInterrupted(items) || provenStopped[[2]string{last.MachineID, last.SessionID}] {
 		return last, items, read
 	}
-	seen := map[[2]string]bool{}
-	for read && taskapp.TurnEndInterrupted(items) && !provenStopped[[2]string{last.MachineID, last.SessionID}] {
-		key := [2]string{last.MachineID, last.SessionID}
-		if seen[key] {
-			break
+	origLast, origItems, origRead := last, items, read
+	origSub := proofs.IsSubagent(origLast)
+	origKey := [2]string{origLast.MachineID, origLast.SessionID}
+	seen := map[[2]string]bool{origKey: true}
+	gen, conn := proofEpoch(origLast.MachineID)
+	endKey := endKeyOf(origLast, origItems)
+	noteProof(origLast, conn, gen, true, endKey)
+	proofs.Saw(origLast, true, endKey)
+	for {
+		var remaining []proto.Session
+		for _, c := range agents {
+			if !seen[[2]string{c.MachineID, c.SessionID}] {
+				remaining = append(remaining, c)
+			}
 		}
-		seen[key] = true
-		gen, conn := proofEpoch(last.MachineID)
-		endKey := endKeyOf(last, items)
-		noteProof(last, conn, gen, true, endKey)
-		proofs.Saw(last, true, endKey)
-		next, ok := SelectRankedSession(agents, proofs.Rank)
-		if !ok || next.MachineID == last.MachineID && next.SessionID == last.SessionID {
-			break
+		next, ok := SelectRankedSession(remaining, proofs.Rank)
+		if !ok {
+			return origLast, origItems, origRead
 		}
-		last = next
-		items, read = readItems(last)
+		nextKey := [2]string{next.MachineID, next.SessionID}
+		seen[nextKey] = true
+		if !origSub && proofs.IsSubagent(next) {
+			continue
+		}
+		nextItems, nextRead := readItems(next)
+		if !nextRead {
+			continue
+		}
+		nextEnd := endKeyOf(next, nextItems)
+		if taskapp.TurnEndInterrupted(nextItems) {
+			if !provenStopped[nextKey] {
+				g, c := proofEpoch(next.MachineID)
+				noteProof(next, c, g, true, nextEnd)
+				proofs.Saw(next, true, nextEnd)
+			}
+			continue
+		}
+		if taskapp.TaskTurnAwaitingAnswer(nextItems) || nextEnd == "" && taskapp.RequiresNativeTurnEnd(next) || proofs.EarlierFor(next, nextEnd) {
+			continue
+		}
+		return next, nextItems, true
 	}
-	return last, items, read
 }
 
 // CollectReplacedAgents collects the earlier active agent records that ReplacedRoundAgents marks

@@ -87,6 +87,40 @@ func TestSupersededAgentsWithOfflineAndCleanTakeover(t *testing.T) {
 		}
 	})
 
+	t.Run("stopped_clean_subagent_never_supersedes_main", func(t *testing.T) {
+		subLinks := []link{
+			{m: "box", sid: "main", active: true, sub: false, at: base},
+			{m: "box2", sid: "sub", active: true, sub: true, at: base.Add(time.Minute)},
+		}
+		subAgentAt := func(i int) (string, string, bool, bool, time.Time) {
+			l := subLinks[i]
+			return l.m, l.sid, l.active, l.sub, l.at
+		}
+		mainStopped := proto.Session{
+			MachineID: "box", SessionID: "main", Status: proto.StatusOffline, State: proto.StateOffline,
+			SourceKind: "codex_history", Capabilities: &proto.SessionCapabilities{Read: true},
+		}
+		subStopped := proto.Session{
+			MachineID: "box2", SessionID: "sub", Status: proto.StatusOffline, State: proto.StateOffline,
+			IsSubagent: true, SourceKind: "codex_history", Capabilities: &proto.SessionCapabilities{Read: true},
+		}
+		alwaysClean := func(proto.Session) bool { return true }
+		// Online: a stopped clean sub-agent must never supersede a stopped main session.
+		if gone := SupersededAgentsWith(len(subLinks), subAgentAt, []proto.Session{mainStopped, subStopped}, func(string) bool { return true }, alwaysClean); len(gone) != 0 {
+			t.Fatalf("stopped clean subagent must not supersede stopped main: gone=%v", gone)
+		}
+		// Offline: a stopped or live sub-agent on box2 must never supersede an offline main on box.
+		if gone := SupersededAgentsWith(len(subLinks), subAgentAt, []proto.Session{mainStopped, subStopped}, func(m string) bool { return m == "box2" }, alwaysClean); len(gone) != 0 {
+			t.Fatalf("stopped clean subagent must not supersede offline main: gone=%v", gone)
+		}
+		subLive := proto.Session{
+			MachineID: "box2", SessionID: "sub", Status: proto.StatusIdle, State: proto.StateIdle, IsSubagent: true,
+		}
+		if gone := SupersededAgentsWith(len(subLinks), subAgentAt, []proto.Session{mainStopped, subLive}, func(m string) bool { return m == "box2" }, nil); len(gone) != 0 {
+			t.Fatalf("live subagent must not supersede offline main even with retained stopped row: gone=%v", gone)
+		}
+	})
+
 	t.Run("newer_offline_worker_never_superseded_by_older_online", func(t *testing.T) {
 		revLinks := []link{
 			{m: "box", sid: "parent", active: true, sub: false, at: base},
@@ -218,11 +252,25 @@ func TestCrossMachineSupersessionAndReplacementProperty(t *testing.T) {
 		cleanTakeover := func(c proto.Session) bool { return cleanSet[[2]string{c.MachineID, c.SessionID}] }
 		gone := SupersededAgentsWith(n, agentAt, rows, fresh, cleanTakeover)
 
-		// Property 1: an active live worker on an online machine is never superseded.
+		// Property 1: an active live worker on an online machine is never superseded, and an
+		// offline main worker is only superseded when a later active fresh main worker exists.
 		for _, w := range ws {
 			if w.active && online[w.m] && w.listed && w.status != proto.StatusOffline {
 				if gone[[2]string{w.m, w.sid}] {
 					rt.Fatalf("live online worker %s/%s was superseded", w.m, w.sid)
+				}
+			}
+			if w.active && !online[w.m] && !w.sub && gone[[2]string{w.m, w.sid}] {
+				hasLaterMain := false
+				for _, other := range ws {
+					if other.active && !other.sub && online[other.m] && other.listed && other.linkedAt.After(w.linkedAt) &&
+						(other.status != proto.StatusOffline || other.cleanRound) {
+						hasLaterMain = true
+						break
+					}
+				}
+				if !hasLaterMain {
+					rt.Fatalf("offline main worker %s/%s superseded without a later fresh main worker", w.m, w.sid)
 				}
 			}
 		}
