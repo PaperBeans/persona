@@ -49,6 +49,8 @@ POLICY = {"format": 1, "hub_from_generation": 3, "manager_from_generation": 3,
           "config": [{"path": "token", "warning": True}]}
 UPDATE = "/api/v1/hub/update"
 READ_SETTINGS = "/api/v1/read-settings"
+# What the drill says it speaks, as a current app does. The Hub refuses an app below proto.MinClientProtocol.
+CLIENT_PROTOCOL = 2
 PREVIOUS = "v0.16.0"
 INSTALL_COMMAND = 'curl -fsSL "$bridge/install.sh" | PERSONA_DL="$bridge" sh -s -- --hub'
 HISTORY = (PREVIOUS, "v0.17.0", "v0.18.0")
@@ -263,6 +265,10 @@ def local_binary(run, binary):
 
 
 def prepare(root, args, scenarios):
+    # Its bridge is this checkout, and its warnings are about clients that the bridge still accepts.
+    if "client-compat" in scenarios:
+        floor = client_floor()
+        require(floor == 0, f"client-compat needs a checkout that accepts every client; this one refuses clients below protocol {floor}")
     host = os.environ
     env = clean_environment(host)
     # Resolve build caches before moving HOME. Only the compiler uses those
@@ -363,7 +369,7 @@ def prepare(root, args, scenarios):
                 build_binary(kind, build, extra=extra)
     if history:
         bridge = release_manifest(root, run, "old", variants["old"], notes=bridge_notes(variants["old"]["version"]))
-        check(bridge["hub_preflight"] == {"format": 1} and bridge["min_client_protocol"] == 0,
+        check(declares_policy(bridge["hub_preflight"], {"format": 1}) and bridge["min_client_protocol"] == client_floor(),
               "verified expand-only Bridge release")
     if client:
         for program in (*COMPANIONS, "persona-node"):
@@ -505,6 +511,17 @@ def confirmation_history(records, build):
             for row in records if row["to_build"] == build]
 
 
+def declares_policy(preflight, policy=POLICY):
+    """Whether a release declares policy. The program adds its own client floor to what it was built with."""
+    return {key: value for key, value in (preflight or {}).items() if key != "client"} == policy
+
+
+def client_floor():
+    """The oldest client protocol that the checkout's Hub accepts."""
+    source = (ROOT / "server/internal/proto/features_protocol.go").read_text()
+    return int(re.search(r"^\s*MinClientProtocol\s*=\s*(\d+)$", source, re.MULTILINE)[1])
+
+
 def public_event(event, private):
     raw = json.dumps(event, ensure_ascii=False)
     return (event.get("redacted") is True and all(value not in raw for value in private)
@@ -606,12 +623,11 @@ class Lab:
 
     def api(self, path, payload=None, *, method=None, protocol=None, expect=None, raw=False):
         data = None if payload is None else json.dumps(payload).encode()
-        headers = {"Authorization": "Bearer " + self.token, "Content-Type": "application/json", "Accept-Language": "en"}
-        if self.scenario == "client-compat":
-            headers.update({"X-Persona-Client-Protocol": str(protocol or 2), "X-Persona-Min-Hub-Protocol": "1",
-                            "X-Persona-Client": "web/1"})
-            if path == "/api/v1/assistant":
-                headers["X-Persona-Manager"] = "assistant"
+        headers = {"Authorization": "Bearer " + self.token, "Content-Type": "application/json", "Accept-Language": "en",
+                   "X-Persona-Client-Protocol": str(protocol or CLIENT_PROTOCOL), "X-Persona-Min-Hub-Protocol": "1",
+                   "X-Persona-Client": "web/1"}
+        if self.scenario == "client-compat" and path == "/api/v1/assistant":
+            headers["X-Persona-Manager"] = "assistant"
         request = urllib.request.Request(self.url + path, data=data, method=method, headers=headers)
         try:
             timeout = 40 if self.scenario == "client-compat" else 12
@@ -768,9 +784,9 @@ class Lab:
         manifest = dict(build, released=datetime.now(timezone.utc).isoformat(),
                         protocol=self.api("/api/v1/health")["protocol"], files={name: add_artifact("personad", binary)})
         exported = self.run("export", [binary, "hub", "preflight", "--export"], capture=True)
-        manifest["hub_preflight"] = json.loads(exported)["hub_preflight"]
+        manifest["hub_preflight"] = self.declared = json.loads(exported)["hub_preflight"]
         if self.controlled:
-            require(manifest["hub_preflight"] == POLICY, "controlled policy matches the compiled candidate")
+            require(declares_policy(manifest["hub_preflight"]), "controlled policy matches the compiled candidate")
         if self.companions:
             manifest["programs"] = {program: {name: add_artifact(program, self.root / f"{role}-{program}")}
                                     for program in self.companions}
@@ -842,7 +858,10 @@ class Lab:
         }
         helper = "legacy-webdev.py" if role == "legacy" else "webdev.py"
         if role == "development":
-            request["from_hub_preflight"] = POLICY
+            # As the Hub does: what the program itself declares, its own client floor included.
+            exported = self.run("export-saved", [self.root / role, "hub", "preflight", "--export"], capture=True)
+            request["from_hub_preflight"] = json.loads(exported)["hub_preflight"]
+            require(declares_policy(request["from_hub_preflight"]), "saved program declares the drill's policy")
         request_path = self.directory / "snapshot-request.json"
         write_json(request_path, request)
         with request_path.open("rb") as source:
@@ -1299,7 +1318,8 @@ class Lab:
         self.read_write()
 
     def watch(self):
-        self.spawn("ws", [self.root / "watch", self.url.replace("http:", "ws:") + "/api/v1/ws"],
+        query = urllib.parse.urlencode({"client_protocol": CLIENT_PROTOCOL, "min_hub_protocol": 1})
+        self.spawn("ws", [self.root / "watch", self.url.replace("http:", "ws:") + "/api/v1/ws?" + query],
                    dict(self.env, CUTOVER_DRILL_TOKEN=self.token))
         wait("WebSocket hello", lambda: {"type": "hello"} in self.events())
 
@@ -1496,7 +1516,7 @@ esac
             wait("confirmed Hub package index", lambda: self.hub_ready(self.new))
             index = read_json(self.packages / "package-manifest.json")
             check(self.packages.is_dir() and not self.packages.is_symlink()
-                  and index.get("hub_preflight") == POLICY and index["build"] == self.new["build"],
+                  and index.get("hub_preflight") == self.declared and index["build"] == self.new["build"],
                   "PublishPackages preserved the preflight declaration in the rebuilt plain-directory index")
             wait("the candidate assigns the counted origin to the standalone Manager", lambda:
                  "drill assigned the standalone Manager its package origin" in (self.directory / "hub.log").read_text())

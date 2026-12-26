@@ -72,8 +72,8 @@ func MarkItem(ctx context.Context, machineID, sessionID string, item proto.Item,
 	return item
 }
 
-// RefreshPage reprojects a node page after a recovery feed event. It returns the raw session.items payload with the
-// item list replaced, or false when the event belongs to an exchange that is no longer the latest one.
+// RefreshPage emits only the placeholder changed by a recovery notice. Replaying the
+// node's entire turn would replace a subscriber's folded work with raw tool rows.
 func RefreshPage(ctx context.Context, machineID, sessionID string, raw []byte, call ManagerCall) ([]byte, bool) {
 	var payload map[string]json.RawMessage
 	if json.Unmarshal(raw, &payload) != nil {
@@ -86,10 +86,17 @@ func RefreshPage(ctx context.Context, machineID, sessionID string, raw []byte, c
 		return nil, false
 	}
 	items := MarkSettled(ctx, machineID, sessionID, page.Items, call)
-	if len(items) == 0 {
+	changed := -1
+	for i := range items {
+		if items[i].Kind != page.Items[i].Kind {
+			changed = i
+			break
+		}
+	}
+	if changed < 0 {
 		return nil, false
 	}
-	encoded, err := json.Marshal(items)
+	encoded, err := json.Marshal(items[changed : changed+1])
 	if err != nil {
 		return nil, false
 	}

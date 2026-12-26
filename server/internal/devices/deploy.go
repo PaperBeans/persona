@@ -310,8 +310,10 @@ func (m *Machine) startDeployOf(auto, resend bool) (*deployRun, error) {
 		if pkg.Fallback || pkg.Version != cfg.HubVersion {
 			return nil, errFallbackOnRedeploy
 		}
-		if _, blocked := m.autoUpdateBlockedBySizeCliff(m.d.deployContext(), info, fileSize(pkg.path)); blocked {
-			return nil, errAutoDeployBootstrapSizeCliff
+		if pkgSize := packageKnownSize(pkg); pkgSize > 0 {
+			if _, blocked := m.autoUpdateBlockedBySizeCliff(m.d.deployContext(), info, pkgSize); blocked {
+				return nil, errAutoDeployBootstrapSizeCliff
+			}
 		}
 	}
 	if fallbackWouldDowngrade(m.d.hubVersion(), info, pkg) {
@@ -896,12 +898,14 @@ func (m *Machine) updateAfterHub(ctx context.Context, start bool) bool {
 	if temporary || isMacBundleManaged(info) {
 		return false
 	}
-	if limit, blocked := m.autoUpdateBlockedBySizeCliff(ctx, info, m.d.knownLocalPackageSize(info)); blocked {
-		if start {
-			m.d.logf("update: [%s] skipping automatic update: node %s stays blocked by the %s MiB RPC bootstrap size cliff",
-				m.cfg.ID, info.Version, formatLimitMiB(limit))
+	if pkgSize := m.d.knownLocalPackageSize(info); pkgSize > 0 {
+		if limit, blocked := m.autoUpdateBlockedBySizeCliff(ctx, info, pkgSize); blocked {
+			if start {
+				m.d.logf("update: [%s] skipping automatic update: node %s stays blocked by the %s MiB RPC bootstrap size cliff",
+					m.cfg.ID, info.Version, formatLimitMiB(limit))
+			}
+			return false
 		}
-		return false
 	}
 	if offlineLinked {
 		if err := m.queueOfflineNodeUpdate(ctx); err != nil {
@@ -978,12 +982,15 @@ func (m *Machine) offerHubBuild(ctx context.Context, send bool) bool {
 		m.d.logf("[%s] node %s is not build %s, a fallback (not the hub's version): sent only on Redeploy", m.cfg.ID, info.Version, version)
 		return false
 	}
-	if limit, blocked := m.autoUpdateBlockedBySizeCliff(ctx, info, fileSize(pkg.path)); blocked {
-		if send {
-			m.d.logf("[%s] node %s stays blocked by the %s MiB RPC bootstrap size cliff; skipping automatic update to %s",
-				m.cfg.ID, info.Version, formatLimitMiB(limit), version)
+	pkgSize := packageKnownSize(pkg)
+	if pkgSize > 0 {
+		if limit, blocked := m.autoUpdateBlockedBySizeCliff(ctx, info, pkgSize); blocked {
+			if send {
+				m.d.logf("[%s] node %s stays blocked by the %s MiB RPC bootstrap size cliff; skipping automatic update to %s",
+					m.cfg.ID, info.Version, formatLimitMiB(limit), version)
+			}
+			return false
 		}
-		return false
 	}
 	resend := false
 	if m.d.opts.Store != nil {
@@ -995,7 +1002,7 @@ func (m *Machine) offerHubBuild(ctx context.Context, send bool) bool {
 			return false
 		case found && record.Target == version && record.State == "succeeded" && !record.Resent:
 			resend = true
-		case found && record.Target == version && record.State == "failed" && record.BootstrapSizeCliff && !isBlockedByBootstrapSizeCliff(info, record, fileSize(pkg.path)):
+		case found && record.Target == version && record.State == "failed" && record.BootstrapSizeCliff && !isBlockedByBootstrapSizeCliff(info, record, pkgSize):
 			// The node moved off the pre-#35419 build (or the package shrank within its cap):
 			// allow a fresh automatic RPC upgrade to this build.
 		case found && record.Target == version:

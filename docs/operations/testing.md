@@ -1660,7 +1660,9 @@ live Persona home. A supplied controlled candidate must include the drill fixtur
 standalone Manager origin routing used by `plain-packages`. With `--scenario all`,
 the supplied candidate is used for the controlled scenarios and the normal candidate is built from the checkout.
 
-Client admission is opt-in, separate from `all`. Fetch `v0.16.0`, run `npm ci` in `web/`, and install Playwright
+Client admission is opt-in, separate from `all`. It needs a checkout whose Hub accepts every client
+(`MinClientProtocol` 0) and says so at once on any other: since #34356 main refuses clients below protocol 2, so the
+scenario has no bridge there. On such a checkout, fetch `v0.16.0`, run `npm ci` in `web/`, and install Playwright
 Chromium or point `CHROME_BIN` at its executable in a dedicated browser installation. Run:
 
 ```sh

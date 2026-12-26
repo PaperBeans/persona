@@ -166,6 +166,10 @@ type Machine struct {
 	// deployNotice: the last target a failed automatic update was told to the owner for (deploy_notice.go), under its
 	// own lock: deciding reads and writes the Store.
 	deployNotice deployNoticeState
+	// deployRecordMu serializes deployment record transitions between startRPCDeploymentRunOf
+	// and pauseQueuedSizeCliffRecord so a queued pause cannot clobber a concurrently started deploy.
+	// Always acquired outside mu.
+	deployRecordMu sync.Mutex
 	// via is how the connection runs (local | ssh | tailcat | link | service | hub), path how tailcat's packets go.
 	via, path                  string
 	directFailed, switchedBack time.Time

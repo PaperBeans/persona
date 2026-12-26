@@ -204,6 +204,33 @@ func TestBootstrapSizeCliffLocaleTerminology(t *testing.T) {
 	}
 }
 
+func TestBootstrapSizeCliffRetiredWordingTranslates(t *testing.T) {
+	args := Args{"limit": "256", "size": "258.00", "err": "permission denied"}
+	superseded := map[string][]string{
+		"devices-deploy.bootstrap_size_cliff": {
+			"node_update_bootstrap_size_cliff: This computer’s older Persona node only accepts RPC updates up to 256 MiB, but the target build is 258.00 MiB. Upgrade Persona on this computer once through its original install or SSH channel (check the binary path with persona-link node status --json, replace it with the new build, and restart the resident service); subsequent RPC updates will work automatically.",
+			"node_update_bootstrap_size_cliff: 这台电脑上的旧版 Persona 节点仅接受不超过 256 MiB 的 RPC 更新，而目标程序包为 258.00 MiB。请先通过原有安装或 SSH 渠道在这台电脑上手动升级一次（可用 persona-link node status --json 查看实际程序路径，替换为新版后重启常驻服务），之后即可恢复自动 RPC 更新。",
+			"node_update_bootstrap_size_cliff: このコンピューターの旧版 Persona ノードは最大 256 MiB までの RPC 更新しか受け付けませんが、対象ビルドは 258.00 MiB です。元のインストール手段または SSH 経由でこのコンピューターの Persona を一度手動更新してください（persona-link node status --json でバイナリパスを確認し、新版へ置き換えて常駐サービスを再起動します）。以降の RPC 更新は自動的に再開されます。",
+		},
+		"devices-deploy.bootstrap_size_cliff_ssh_failed": {
+			"node_update_bootstrap_size_cliff: This computer’s older Persona node only accepts RPC updates up to 256 MiB (target build is 258.00 MiB), and automatic SSH fallback failed: permission denied. Upgrade Persona on this computer once manually (check the binary path with persona-link node status --json, replace it with the new build, and restart the resident service).",
+			"node_update_bootstrap_size_cliff: 这台电脑上的旧版 Persona 节点仅接受不超过 256 MiB 的 RPC 更新（目标程序包为 258.00 MiB），且自动 SSH 回退升级失败：permission denied。请在这台电脑上手动升级一次（可用 persona-link node status --json 查看实际程序路径，替换为新版后重启常驻服务）。",
+			"node_update_bootstrap_size_cliff: このコンピューターの旧版 Persona ノードは最大 256 MiB までの RPC 更新しか受け付けず（対象ビルドは 258.00 MiB）、自動 SSH フォールバックにも失敗しました：permission denied。このコンピューターで一度手動更新してください（persona-link node status --json でバイナリパスを確認し、新版へ置き換えて常駐サービスを再起動します）。",
+		},
+	}
+
+	for key, oldTexts := range superseded {
+		for _, oldText := range oldTexts {
+			for _, to := range []Lang{En, ZhHans, Ja} {
+				want := T(to, key, args)
+				if got := DeploymentText(to, oldText); got != want {
+					t.Errorf("DeploymentText(%s, %q)\n got: %q\nwant: %q", to, oldText, got, want)
+				}
+			}
+		}
+	}
+}
+
 func catalogIndexes() map[string]*templateIndex {
 	return map[string]*templateIndex{"deployment": deploymentTemplates(), "inbox": inboxTemplates(), "computer": computerTemplates()}
 }

@@ -33,6 +33,36 @@ class UpgradeCutoverDrillTest(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             drill.parse_args(scenario + ["--to-bin", "candidate"])
 
+    def test_the_hub_accepts_the_app_version_that_the_drill_states(self):
+        self.assertGreaterEqual(drill.CLIENT_PROTOCOL, drill.client_floor(), "raise CLIENT_PROTOCOL with the floor")
+
+    def test_client_compat_says_at_once_that_its_bridge_refuses_clients(self):
+        with patch.object(drill, "client_floor", return_value=2), \
+                self.assertRaisesRegex(drill.DrillError, "refuses clients below protocol 2"):
+            drill.prepare(Path("/drill"), drill.parse_args(["--scenario", "client-compat"]), ("client-compat",))
+
+    def test_every_scenario_states_its_app_version(self):
+        for scenario in (*drill.SCENARIOS, "history", "client-compat"):
+            with self.subTest(scenario=scenario):
+                lab = drill.Lab.__new__(drill.Lab)
+                lab.scenario, lab.token, lab.url = scenario, "token", "http://127.0.0.1:1"
+                lab.root, lab.env = Path("/drill"), {}
+                with patch.object(drill.HTTP, "open", side_effect=lambda *_, **__: io.BytesIO(b"{}")) as sent:
+                    lab.api("/api/v1/health")
+                    lab.api("/api/v1/health", protocol=1)
+                stated = [call.args[0].get_header("X-persona-client-protocol") for call in sent.call_args_list]
+                self.assertEqual(stated, [str(drill.CLIENT_PROTOCOL), "1"])
+                with patch.object(lab, "spawn") as spawned, patch.object(drill, "wait"):
+                    lab.watch()
+                self.assertIn(f"client_protocol={drill.CLIENT_PROTOCOL}&", spawned.call_args.args[1][1])
+
+    def test_a_release_may_add_its_client_floor_to_the_policy_and_nothing_else(self):
+        self.assertTrue(drill.declares_policy({**drill.POLICY, "client": {"min_client_protocol": 2}}))
+        self.assertTrue(drill.declares_policy(dict(drill.POLICY)))
+        for other in (None, {}, {"client": {}}, {**drill.POLICY, "format": 2}, {**drill.POLICY, "extensions": True}):
+            with self.subTest(other=other):
+                self.assertFalse(drill.declares_policy(other))
+
     def test_bridge_notes_give_both_languages_the_rehearsed_command(self):
         notes = drill.bridge_notes("v1.2.3")
         self.assertTrue(notes.startswith("Using a version older than v1.2.3?"))

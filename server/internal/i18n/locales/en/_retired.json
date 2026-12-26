@@ -32,6 +32,12 @@
   "devices-deploy.prepare_failed": [
     "Could not prepare the node update: {err}"
   ],
+  "devices-deploy.bootstrap_size_cliff": [
+    "node_update_bootstrap_size_cliff: This computer’s older Persona node only accepts RPC updates up to {limit} MiB, but the target build is {size} MiB. Upgrade Persona on this computer once through its original install or SSH channel (check the binary path with persona-link node status --json, replace it with the new build, and restart the resident service); subsequent RPC updates will work automatically."
+  ],
+  "devices-deploy.bootstrap_size_cliff_ssh_failed": [
+    "node_update_bootstrap_size_cliff: This computer’s older Persona node only accepts RPC updates up to {limit} MiB (target build is {size} MiB), and automatic SSH fallback failed: {err}. Upgrade Persona on this computer once manually (check the binary path with persona-link node status --json, replace it with the new build, and restart the resident service)."
+  ],
   "devices-deploy.bad_transaction": [
     "The node returned an invalid update transaction."
   ],

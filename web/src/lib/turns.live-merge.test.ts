@@ -111,6 +111,17 @@ describe("a live batch (appendLive)", () => {
     same(have, mergeItems(have, batch), whole(have, batch));
   });
 
+  it("replaces one placeholder in place without dropping an existing work fold", () => {
+    const have = mergeItems([], [
+      ask(1), fold(2, 9), use(10), result(11, 10),
+      say(12, "No response requested.", { runtime_placeholder: true }),
+    ]);
+    const settled = mergeItems(have, [{ ...have[4], kind: "notice", text: "Interrupted", runtime_placeholder: true }]);
+    expect(settled.map((it) => it.kind)).toEqual(["text", "fold", "tool_use", "tool_result", "notice"]);
+    expect(settled.map((it) => it.id)).toEqual(have.map((it) => it.id));
+    expect(settled[1]).toBe(have[1]);
+  });
+
   it("merges the whole conversation when the list is not one mergeItems made", () => {
     expect(mergeItems([say(3), fold(2, 9), ask(1)], [say(20)]).map((it) => it.id)).toEqual(["u1#0", "a3#0", "a20#0"]);
   });

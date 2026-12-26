@@ -463,14 +463,17 @@ func (m *Machine) startRPCDeploymentRun(pkg nodePackage, saved *nodeDeployRecord
 // startRPCDeploymentRunOf is startRPCDeploymentRun; auto marks a new record as an update the manager makes by itself,
 // resent as updateOnConnect's second automatic attempt (nodeDeployRecord.Auto, Resent). A resumed record keeps its own.
 func (m *Machine) startRPCDeploymentRunOf(pkg nodePackage, saved *nodeDeployRecord, auto, resent bool) (*deployRun, error) {
+	m.deployRecordMu.Lock()
 	m.mu.Lock()
 	if m.deploying {
 		run := m.deployRun
 		m.mu.Unlock()
+		m.deployRecordMu.Unlock()
 		return run, nil
 	}
 	if err := m.canDeployLocked(); err != nil {
 		m.mu.Unlock()
+		m.deployRecordMu.Unlock()
 		return nil, err
 	}
 	info := m.info
@@ -534,8 +537,10 @@ func (m *Machine) startRPCDeploymentRunOf(pkg nodePackage, saved *nodeDeployReco
 		m.endDeployLocked(err)
 		m.releaseSwitchingLocked()
 		m.mu.Unlock()
+		m.deployRecordMu.Unlock()
 		return nil, err
 	}
+	m.deployRecordMu.Unlock()
 	m.d.changed()
 	go m.runRPCDeploymentWith(ctx, pkg, record, resuming)
 	return run, nil
@@ -562,7 +567,18 @@ func (m *Machine) runRPCDeploymentWith(ctx context.Context, pkg nodePackage, rec
 			bin, err = m.fetchDeployment(ctx, pkg)
 			m.mu.Lock()
 			record.Source = m.deploySource
+			curInfo := m.info
 			m.mu.Unlock()
+			if err == nil && bin != "" && record.Auto {
+				if realSize := fileSize(bin); realSize > 0 {
+					if limit, blocked := m.queuedRecordBlockedBySizeCliff(curInfo, record, realSize); blocked {
+						err = m.failAutoBootstrapSizeCliff(&record, limit, realSize)
+					} else if record.BootstrapSizeCliff {
+						record.BootstrapSizeCliff = false
+						record.BootstrapSizeCliffLimit = 0
+					}
+				}
+			}
 		}
 	}
 	if err == nil {
@@ -1248,13 +1264,15 @@ func (m *Machine) nodeUpdateConnectedAt(ctx context.Context, peer *rpc.Peer, inf
 					err = i18n.Err("devices-deploy.hub_changed")
 				}
 				if err == nil {
-					if limit, blocked := m.queuedRecordBlockedBySizeCliff(info, record, fileSize(pkg.path)); blocked {
-						m.pauseQueuedSizeCliffRecord(ctx, info, record, limit, fileSize(pkg.path))
-						return
-					}
-					if record.BootstrapSizeCliff {
-						record.BootstrapSizeCliff = false
-						record.BootstrapSizeCliffLimit = 0
+					if pkgSize := packageKnownSize(pkg); pkgSize > 0 {
+						if limit, blocked := m.queuedRecordBlockedBySizeCliff(info, record, pkgSize); blocked {
+							m.pauseQueuedSizeCliffRecord(ctx, peer, info, record, limit, pkgSize)
+							return
+						}
+						if record.BootstrapSizeCliff {
+							record.BootstrapSizeCliff = false
+							record.BootstrapSizeCliffLimit = 0
+						}
 					}
 				}
 			}
@@ -1305,7 +1323,7 @@ func (m *Machine) queueOfflineNodeUpdate(ctx context.Context) error {
 		m.d.logf("update: [%s] build %s is a fallback (not the hub's version): not queued, sent only on Redeploy", m.cfg.ID, pkg.Version)
 		return nil
 	}
-	if limit, blocked := m.autoUpdateBlockedBySizeCliff(ctx, info, fileSize(pkg.path)); blocked {
+	if limit, blocked := m.autoUpdateBlockedBySizeCliff(ctx, info, packageKnownSize(pkg)); blocked {
 		m.d.logf("update: [%s] node %s stays blocked by the %s MiB RPC bootstrap size cliff; skipping queued update to %s",
 			m.cfg.ID, info.Version, formatLimitMiB(limit), pkg.Version)
 		return nil

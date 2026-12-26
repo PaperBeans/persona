@@ -732,7 +732,7 @@ func (h *Hub) markSettledReplyPlaceholders(ctx context.Context, m *Machine, sid 
 	return transcripttext.MarkSettled(callCtx, m.cfg.ID, sid, rows, call)
 }
 
-// refreshSettledReplyProjection republishes the latest page after the manager's missing-reply notice settles a
+// refreshSettledReplyProjection publishes only the changed item after the manager's missing-reply notice settles a
 // placeholder. It runs only for an open subscriber and never sends or resumes a turn.
 func (h *Hub) refreshSettledReplyProjection(sid string) {
 	m, ok := h.assistantMachineForSession(sid)

@@ -255,7 +255,7 @@ func TestRefreshPageReplacesItems(t *testing.T) {
 	if err := json.Unmarshal(out, &page); err != nil {
 		t.Fatal(err)
 	}
-	if page.SessionID != "chat" || !page.MoreAfter || page.Items[1].Kind != proto.KindNotice {
+	if page.SessionID != "chat" || !page.MoreAfter || len(page.Items) != 1 || page.Items[0].Kind != proto.KindNotice {
 		t.Fatalf("refreshed page = %+v", page)
 	}
 }
