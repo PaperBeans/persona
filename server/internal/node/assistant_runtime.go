@@ -833,7 +833,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	}
 	if !hasInput {
 		if localAgy && startedNew {
-			n.observeAgyCompactionsLocked(id, true)
+			n.observeAgyCompactionsLocked(h, id, true)
 		}
 		nodeassistant.AwaitList(n.notifySessionsSoon(), listPushWait)
 		return id, nil
@@ -858,8 +858,8 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	}
 	var agyCompaction *agyCompactionCursor
 	if localAgy {
-		agyCompaction = n.observeAgyCompactionsLocked(id, startedNew)
-		defer n.observeAgyCompactionsLocked(id, false)
+		agyCompaction = n.observeAgyCompactionsLocked(h, id, startedNew)
+		defer n.observeAgyCompactionsLocked(h, id, false)
 	}
 	// A message that is only a slash command goes on its own: with the context block in front, an agent that runs its own
 	// commands (Antigravity's /compact) takes the line for plain text, records it as `/compact/compact` and runs nothing.

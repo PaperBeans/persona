@@ -1,12 +1,24 @@
 package node
 
-import "github.com/nwverse/persona/server/internal/node/agentexec/agy"
+import (
+	"time"
 
-// agyCompactionCursor aliases the pure checkpoint-matching cursor owned by node/agentexec/agy.
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
+)
+
 type agyCompactionCursor = agy.CompactionCursor
 
 func localAgyCompactionRuntime(h *runtimeConn) bool {
-	return h != nil && h.agent() == agyAgent && !h.isDaemon() && !h.remoteAgent()
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	agent := h.hello.Agent
+	if agent == "" {
+		agent = h.hello.Runtime
+	}
+	return agent == agyAgent && h.daemon == "" && !h.hello.Caps.RemoteAgent && h.hello.Runtime != agyDesktopRuntimeID && h.hello.Runtime != agyRemoteRuntimeID
 }
 
 func (n *Node) refreshAgyCompactions(id string, assistant bool, pass *codexListPass) {
@@ -17,32 +29,43 @@ func (n *Node) refreshAgyCompactions(id string, assistant bool, pass *codexListP
 	if !ok || !agy.CompactionSessionEligible(st.RemoteAgent, assistant, st.RuntimeAssistant, st.TaskExecution, st.IsMain) {
 		return
 	}
-	if !localAgyCompactionRuntime(n.runtimes.ownerOf(id)) {
+	h := n.runtimes.ownerOf(id)
+	if !localAgyCompactionRuntime(h) {
 		return
 	}
-	// A list can be built while session.send is still acknowledging an input or /compact.
-	// The send checks again under this lock, so a late list cannot undo its context bookkeeping.
 	unlock, ok := n.execution().Writes().TryTake(id)
 	if !ok {
 		return
 	}
 	defer unlock()
-	n.observeAgyCompactionsLockedIn(id, false, pass)
+	n.observeAgyCompactionsLockedFor(h, id, false, pass)
 }
 
-// observeAgyCompactionsLocked runs with the session's typing lock. The first readable transcript is a
-// baseline after restart. A conversation just created by this node can start with an empty baseline.
-func (n *Node) observeAgyCompactionsLocked(id string, startedNew bool) *agyCompactionCursor {
-	return n.observeAgyCompactionsLockedIn(id, startedNew, nil)
+func (n *Node) observeAgyCompactionsLocked(h *runtimeConn, id string, startedNew bool) *agyCompactionCursor {
+	return n.observeAgyCompactionsLockedFor(h, id, startedNew, nil)
 }
 
 func (n *Node) observeAgyCompactionsLockedIn(id string, startedNew bool, pass *codexListPass) *agyCompactionCursor {
-	conversation, ok := agy.CompactionConversationID(id, validID)
+	return n.observeAgyCompactionsLockedFor(nil, id, startedNew, pass)
+}
+
+func (n *Node) observeAgyCompactionsLockedFor(h *runtimeConn, id string, startedNew bool, pass *codexListPass) *agyCompactionCursor {
+	if h == nil {
+		h = n.runtimes.ownerOf(id)
+	}
+	rtID, dir := "", ""
+	if localAgyCompactionRuntime(h) {
+		rtID, dir = h.id(), h.agyDataDir()
+		n.rememberAgyRoot(dir)
+	}
+	conversation, ok := agy.CompactionConversationIDForRuntime(id, rtID, validID)
 	if !ok {
 		return nil
 	}
-	u, readable := n.agyTranscriptMeta(conversation)
-	// Compaction bookkeeping needs an observation made under the typing lock. Later list readers can share it.
+	if dir == "" || !agy.HasConversation(dir, conversation) {
+		dir = n.agyRootKnownFor(conversation)
+	}
+	u, readable := n.agyTranscriptMetaIn(dir, conversation, time.Now().UTC(), agyTranscriptPath)
 	pass.rememberAgyMeta(conversation, u, readable)
 	n.mu.Lock()
 	cursor := n.agyCompactions[id]
