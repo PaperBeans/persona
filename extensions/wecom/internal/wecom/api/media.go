@@ -113,7 +113,7 @@ func SanitizeFileName(name string) string {
 }
 
 // mediaClient is the HTTP client for media: every redirect must stay on HTTPS and on the media
-// hosts, and must not carry the download credentials to another origin.
+// hosts, and must not carry download credentials or the signed media URL to another origin.
 func (c *Client) mediaClient() *http.Client {
 	hc := *c.opt.HTTP
 	hc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
@@ -135,13 +135,16 @@ func (c *Client) mediaClient() *http.Client {
 			return fmt.Errorf("WeCom's media redirected to an unexpected place %q", req.URL.Hostname())
 		}
 		if mediaCrossOrigin(req.URL, via) {
-			// net/http keeps these headers when it considers the target same-origin, and the
-			// notion of origin there treats sibling subdomains and non-default ports as safe.
-			// A media URL is private, so drop every credential header whenever the redirect
-			// leaves the origin of either the first or the previous request.
+			// net/http keeps the credential headers when it considers the target same-origin,
+			// and its notion of origin there treats sibling subdomains and non-default ports as
+			// safe. It also fills Referer with the previous hop's full URL (signed query
+			// included) before invoking this check. A media URL is private, so drop every
+			// credential header and Referer whenever the redirect leaves the origin of either
+			// the first or the previous request.
 			req.Header.Del("Authorization")
 			req.Header.Del("Cookie")
 			req.Header.Del("Proxy-Authorization")
+			req.Header.Del("Referer")
 		}
 		return nil
 	}

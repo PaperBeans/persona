@@ -1,8 +1,12 @@
 package api
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"sync/atomic"
 	"testing"
 )
 
@@ -43,20 +47,27 @@ func mediaVia(t *testing.T, method, rawURL string) []*http.Request {
 	return []*http.Request{mediaRequest(t, method, rawURL, nil)}
 }
 
-// withMediaCredentials puts the three credential headers a redirect could copy onto a request.
-func withMediaCredentials(h http.Header) http.Header {
+// signedReferer is what net/http fills in before CheckRedirect: the previous hop's full URL,
+// including the signed media query that must not leave the origin.
+const signedReferer = "https://a.qpic.cn/media?sign=signed-query-token"
+
+// withSensitiveHeaders puts the credential headers and the signed-URL Referer a redirect could
+// copy onto a request.
+func withSensitiveHeaders(h http.Header) http.Header {
 	h.Set("Authorization", "Bearer media-token")
 	h.Set("Cookie", "media-session=secret")
 	h.Set("Proxy-Authorization", "Basic cHJveHktYXV0aA==")
+	h.Set("Referer", signedReferer)
 	return h
 }
 
-func assertMediaCredentialsPresent(t *testing.T, req *http.Request) {
+func assertSensitiveHeadersPresent(t *testing.T, req *http.Request) {
 	t.Helper()
 	for _, kv := range []struct{ key, want string }{
 		{"Authorization", "Bearer media-token"},
 		{"Cookie", "media-session=secret"},
 		{"Proxy-Authorization", "Basic cHJveHktYXV0aA=="},
+		{"Referer", signedReferer},
 	} {
 		if got := req.Header.Get(kv.key); got != kv.want {
 			t.Fatalf("same-origin redirect kept %s = %q, want %q", kv.key, got, kv.want)
@@ -64,9 +75,9 @@ func assertMediaCredentialsPresent(t *testing.T, req *http.Request) {
 	}
 }
 
-func assertMediaCredentialsAbsent(t *testing.T, req *http.Request) {
+func assertSensitiveHeadersAbsent(t *testing.T, req *http.Request) {
 	t.Helper()
-	for _, key := range []string{"Authorization", "Cookie", "Proxy-Authorization"} {
+	for _, key := range []string{"Authorization", "Cookie", "Proxy-Authorization", "Referer"} {
 		if got := req.Header.Get(key); got != "" {
 			t.Fatalf("cross-origin redirect still carried %s = %q", key, got)
 		}
@@ -130,11 +141,11 @@ func TestMediaRedirectSameOriginKeepsCredentials(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			check := newMediaTestClient(t).mediaClient().CheckRedirect
-			req := mediaRequest(t, http.MethodGet, tt.to, withMediaCredentials(make(http.Header)))
+			req := mediaRequest(t, http.MethodGet, tt.to, withSensitiveHeaders(make(http.Header)))
 			if err := check(req, mediaVia(t, http.MethodGet, tt.from)); err != nil {
 				t.Fatalf("same-origin redirect rejected: %v", err)
 			}
-			assertMediaCredentialsPresent(t, req)
+			assertSensitiveHeadersPresent(t, req)
 		})
 	}
 }
@@ -172,11 +183,11 @@ func TestMediaRedirectCrossOriginStripsCredentials(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			check := newMediaTestClient(t).mediaClient().CheckRedirect
-			req := mediaRequest(t, http.MethodGet, tt.to, withMediaCredentials(make(http.Header)))
+			req := mediaRequest(t, http.MethodGet, tt.to, withSensitiveHeaders(make(http.Header)))
 			if err := check(req, tt.via); err != nil {
 				t.Fatalf("allowed cross-host redirect rejected: %v", err)
 			}
-			assertMediaCredentialsAbsent(t, req)
+			assertSensitiveHeadersAbsent(t, req)
 		})
 	}
 }
@@ -247,11 +258,11 @@ func TestMediaRedirectHopLimit(t *testing.T) {
 
 func TestMediaRedirectAllowsHead(t *testing.T) {
 	check := newMediaTestClient(t).mediaClient().CheckRedirect
-	req := mediaRequest(t, http.MethodHead, "https://a.qpic.cn/next", withMediaCredentials(make(http.Header)))
+	req := mediaRequest(t, http.MethodHead, "https://a.qpic.cn/next", withSensitiveHeaders(make(http.Header)))
 	if err := check(req, mediaVia(t, http.MethodGet, "https://a.qpic.cn/start")); err != nil {
 		t.Fatalf("HEAD redirect rejected: %v", err)
 	}
-	assertMediaCredentialsPresent(t, req)
+	assertSensitiveHeadersPresent(t, req)
 }
 
 // mediaClient installs its policy on a shallow copy and must not mutate the caller's client.
@@ -269,5 +280,107 @@ func TestMediaClientDoesNotMutateInjectedClient(t *testing.T) {
 	_ = c.mediaClient()
 	if shared.CheckRedirect != nil {
 		t.Fatal("mediaClient modified the injected HTTP client's CheckRedirect")
+	}
+}
+
+// mediaE2EClient builds a client that trusts the given loopback HTTPS servers and allows the
+// loopback host, so a real redirect chain runs offline over TLS.
+func mediaE2EClient(t *testing.T, servers ...*httptest.Server) *Client {
+	t.Helper()
+	pool := x509.NewCertPool()
+	for _, srv := range servers {
+		pool.AddCert(srv.Certificate())
+	}
+	c, err := New(Options{
+		BotID:  "test-bot",
+		Secret: "test-secret",
+		URL:    "wss://openws.work.weixin.qq.com/",
+		HTTP: &http.Client{Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{RootCAs: pool},
+		}},
+		MediaHosts: []string{"127.0.0.1"},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return c
+}
+
+// refererRecorder records how often the target was hit and the Referer it received.
+type refererRecorder struct {
+	hits    atomic.Int64
+	referer atomic.Value
+}
+
+// TestMediaRedirectCrossOriginDoesNotForwardSignedReferer runs a real HTTPS redirect to a
+// different loopback port and proves the signed query in the previous URL does not arrive.
+func TestMediaRedirectCrossOriginDoesNotForwardSignedReferer(t *testing.T) {
+	rec := &refererRecorder{}
+	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		rec.hits.Add(1)
+		rec.referer.Store(req.Header.Get("Referer"))
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(target.Close)
+
+	source := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		http.Redirect(w, req, target.URL+"/media", http.StatusFound)
+	}))
+	t.Cleanup(source.Close)
+
+	c := mediaE2EClient(t, source, target)
+	req, err := http.NewRequest(http.MethodGet, source.URL+"/media?sign=secret-signed-query", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.mediaClient().Do(req)
+	if err != nil {
+		t.Fatalf("follow the cross-origin redirect: %v", err)
+	}
+	resp.Body.Close()
+
+	if got := rec.hits.Load(); got != 1 {
+		t.Fatalf("cross-origin target was hit %d times, want 1", got)
+	}
+	if got, _ := rec.referer.Load().(string); got != "" {
+		t.Fatalf("cross-origin target received Referer %q; the signed media URL leaked", got)
+	}
+}
+
+// TestMediaRedirectSameOriginForwardsReferer preserves the existing same-origin behavior: the
+// signed previous URL is sent to the same origin's next hop.
+func TestMediaRedirectSameOriginForwardsReferer(t *testing.T) {
+	rec := &refererRecorder{}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/start":
+			http.Redirect(w, req, "/target", http.StatusFound)
+		case "/target":
+			rec.hits.Add(1)
+			rec.referer.Store(req.Header.Get("Referer"))
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	c := mediaE2EClient(t, srv)
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/start?sign=secret-signed-query", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.mediaClient().Do(req)
+	if err != nil {
+		t.Fatalf("follow the same-origin redirect: %v", err)
+	}
+	resp.Body.Close()
+
+	if got := rec.hits.Load(); got != 1 {
+		t.Fatalf("same-origin target was hit %d times, want 1", got)
+	}
+	want := srv.URL + "/start?sign=secret-signed-query"
+	if got, _ := rec.referer.Load().(string); got != want {
+		t.Fatalf("same-origin Referer = %q, want %q", got, want)
 	}
 }
