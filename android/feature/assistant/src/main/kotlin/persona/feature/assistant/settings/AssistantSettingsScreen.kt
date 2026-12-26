@@ -739,7 +739,7 @@ private fun SettingsHome(
                         val slims = PromptSlimSwitch.entries.mapNotNull { switch -> switch.value(config)?.let { switch to it } }
                         AssistantOrchestrationPolicyManagedCard(
                             unifiedTier = unifiedTier,
-                            autonomous = policy == OrchestrationPolicy.Autonomous || unifiedTier == persona.core.contracts.api.UnifiedPermissionTiers.FULL_ACCESS,
+                            autonomous = policy == OrchestrationPolicy.Autonomous || unifiedTier == persona.core.contracts.api.PermissionTier.FullAccess,
                             enabled = ownerReady,
                             onOpenPermissions = onStandingAuthorizations,
                             slims = slims,

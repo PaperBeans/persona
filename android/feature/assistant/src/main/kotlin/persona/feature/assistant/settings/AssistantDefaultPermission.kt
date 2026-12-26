@@ -7,16 +7,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import persona.core.contracts.api.UnifiedPermissionTiers
+import persona.core.contracts.api.PermissionTier
 import persona.core.designsystem.*
 import persona.feature.assistant.R
 
 @Composable
-internal fun assistantPermissionTierLabel(tier: String): String = when (UnifiedPermissionTiers.normalize(tier)) {
-    UnifiedPermissionTiers.ACCEPT_EDITS -> stringResource(R.string.assistant_settings_permission_edits)
-    UnifiedPermissionTiers.AUTO -> stringResource(R.string.assistant_settings_permission_auto)
-    UnifiedPermissionTiers.FULL_ACCESS -> stringResource(R.string.assistant_settings_permission_full)
-    else -> stringResource(R.string.assistant_settings_permission_default)
+internal fun assistantPermissionTierLabel(tier: PermissionTier): String = when (tier) {
+    PermissionTier.Default -> stringResource(R.string.assistant_settings_permission_default)
+    PermissionTier.AcceptEdits -> stringResource(R.string.assistant_settings_permission_edits)
+    PermissionTier.Auto -> stringResource(R.string.assistant_settings_permission_auto)
+    PermissionTier.FullAccess -> stringResource(R.string.assistant_settings_permission_full)
+    is PermissionTier.Unknown -> tier.wire
 }
 
 /**
@@ -30,11 +31,11 @@ internal fun AssistantDefaultPermission(
     enabled: Boolean,
     supported: Boolean,
     onPick: (String) -> Unit,
-    unifiedTier: String? = null,
+    unifiedTier: PermissionTier? = null,
     onOpenPermissions: (() -> Unit)? = null,
 ) {
     val title = stringResource(R.string.assistant_settings_permission)
-    if (!unifiedTier.isNullOrBlank()) {
+    if (unifiedTier != null) {
         Column {
             JSectionHeader(title)
             JGroupItem(GroupPosition.Single) {

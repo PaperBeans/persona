@@ -81,7 +81,7 @@ class AssistantConfigUpdateSplitSerializerTest {
             machineId = "machine-1",
             mainTasksQuiet = true,
             defaultPermissionMode = "plan",
-            permissionTier = "acceptEdits",
+            permissionTier = persona.core.contracts.api.PermissionTier.AcceptEdits,
             agentCardSupervision = "all",
             agentCardsToOwner = false,
             supervisionBatchMinutes = 15,

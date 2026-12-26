@@ -29,8 +29,8 @@ import kotlinx.coroutines.launch
 import persona.core.contracts.Machine
 import persona.core.contracts.MessageAuthorization
 import persona.core.contracts.StandingAuthorization
+import persona.core.contracts.api.PermissionTier
 import persona.core.contracts.api.StandingAuthorizationsSource
-import persona.core.contracts.api.UnifiedPermissionTiers
 import persona.core.designsystem.AgentCommunicationGrantCard
 import persona.core.designsystem.AgentCommunicationRevokeDialog
 import persona.core.designsystem.GroupPosition
@@ -146,15 +146,15 @@ internal fun StandingAuthorizationsPage(
         fun checkApproval() {
             scope.launch { model.pollAgentCommunicationApproval() }
         }
-        fun selectUnifiedTier(tier: String) {
+        fun selectUnifiedTier(tier: PermissionTier) {
             val current = agentPermsState ?: return
-            val normalized = UnifiedPermissionTiers.normalize(tier)
-            if (current.saving || (current.unifiedTierExplicit && normalized == current.unifiedTier)) return
-            if (normalized == UnifiedPermissionTiers.FULL_ACCESS) {
+            if (current.saving || tier !in current.unifiedTiers) return
+            if (current.unifiedTierExplicit && tier == current.unifiedTier) return
+            if (tier == PermissionTier.FullAccess) {
                 confirmingFullAccess = true
                 return
             }
-            scope.launch { agentPermsModel?.saveUnifiedTier(normalized, confirmFullAccess = false) }
+            scope.launch { agentPermsModel?.saveUnifiedTier(tier, confirmFullAccess = false) }
         }
         if (wide && selected != null) {
             Row(Modifier.fillMaxSize()) {
@@ -245,7 +245,7 @@ internal fun StandingAuthorizationsPage(
                 onConfirm = {
                     confirmingFullAccess = false
                     scope.launch {
-                        agentPermsModel.saveUnifiedTier(UnifiedPermissionTiers.FULL_ACCESS, confirmFullAccess = true)
+                        agentPermsModel.saveUnifiedTier(PermissionTier.FullAccess, confirmFullAccess = true)
                     }
                 },
             )
@@ -321,7 +321,7 @@ private fun GrantList(
     onTogglePersonaExpanded: () -> Unit = {},
     onOpenPermSheet: (AgentPermissionSheet) -> Unit = {},
     onResetRolePermission: (String) -> Unit = {},
-    onSelectUnifiedTier: (String) -> Unit = {},
+    onSelectUnifiedTier: (PermissionTier) -> Unit = {},
 ) {
     val grants = state.grants
     JListPage(

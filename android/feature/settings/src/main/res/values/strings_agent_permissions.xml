@@ -48,4 +48,5 @@
     <string name="settings_agent_perm_unified_full_confirm_action">Enable Full access</string>
     <string name="settings_agent_perm_unified_cursor_hint">Follows your global Permission level in Settings → Permissions (Auto-review maps safely to Ask per request on Cursor).</string>
     <string name="settings_agent_perm_unified_open_permissions">Open Permissions settings</string>
+    <string name="settings_agent_perm_unified_unknown_notice">This assistant currently reports an unrecognized permission level (%1$s). Choose a level below to replace it.</string>
 </resources>

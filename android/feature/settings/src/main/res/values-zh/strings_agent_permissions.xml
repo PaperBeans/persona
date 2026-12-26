@@ -48,4 +48,5 @@
     <string name="settings_agent_perm_unified_full_confirm_action">开启完全访问</string>
     <string name="settings_agent_perm_unified_cursor_hint">跟随「设置 → 权限」中的全局权限等级（Cursor 原生支持「逐项确认」「允许编辑」「完全访问」，「自动审批」安全回退为「逐项确认」）。</string>
     <string name="settings_agent_perm_unified_open_permissions">前往权限设置</string>
+    <string name="settings_agent_perm_unified_unknown_notice">此助手当前返回了未识别的权限等级（%1$s）。如需更改，请在下方选择一个已知等级。</string>
 </resources>

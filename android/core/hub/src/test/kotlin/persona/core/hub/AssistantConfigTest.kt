@@ -6,8 +6,8 @@ import persona.core.contracts.api.hubCodedFailure
 import persona.core.contracts.api.isAssistantConfigurationConflict
 import persona.core.contracts.api.AutoSupervisionMode
 import persona.core.contracts.api.OrchestrationPolicy
+import persona.core.contracts.api.PermissionTier
 import persona.core.contracts.api.StandingMemoryBytes
-import persona.core.contracts.api.UnifiedPermissionTiers
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -578,9 +578,9 @@ class AssistantConfigTest {
             val getReq = server.takeRequest()
             assertEquals("work", getReq.getHeader(ManagerHeader))
             assertTrue(fresh.supportsPermissionTier)
-            assertEquals("default", fresh.effectivePermissionTier)
+            assertEquals(PermissionTier.Default, fresh.effectivePermissionTier)
             assertEquals(false, fresh.permissionTierExplicit)
-            assertEquals(UnifiedPermissionTiers.ALL, fresh.selectablePermissionTiers)
+            assertEquals(PermissionTier.ALL, fresh.selectablePermissionTiers)
 
             // 2. Writing acceptEdits sends only {"permission_tier":"acceptEdits"}.
             server.enqueue(
@@ -588,12 +588,12 @@ class AssistantConfigTest {
                     """{"manager":"work","permission_tier":"acceptEdits","permission_tier_explicit":true,"permission_tiers":["default","acceptEdits","auto","bypassPermissions"]}""",
                 ),
             )
-            val savedEdits = api.updateConfig(UnifiedPermissionTiers.updateFor("acceptEdits", confirmFullAccess = false))
+            val savedEdits = api.updateConfig(PermissionTier.updateFor(PermissionTier.AcceptEdits, confirmFullAccess = false))
             val editsReq = server.takeRequest()
             assertEquals("PUT", editsReq.method)
             assertEquals("work", editsReq.getHeader(ManagerHeader))
             assertEquals("""{"permission_tier":"acceptEdits"}""", editsReq.body.readUtf8())
-            assertEquals("acceptEdits", savedEdits.permissionTier)
+            assertEquals(PermissionTier.AcceptEdits, savedEdits.permissionTier)
             assertEquals(true, savedEdits.permissionTierExplicit)
 
             // 3. Escalating to bypassPermissions sends confirm_autonomous:true alongside permission_tier only.
@@ -602,16 +602,16 @@ class AssistantConfigTest {
                     """{"manager":"work","permission_tier":"bypassPermissions","permission_tier_explicit":true,"permission_tiers":["default","acceptEdits","auto","bypassPermissions"]}""",
                 ),
             )
-            val savedFull = api.updateConfig(UnifiedPermissionTiers.updateFor("bypassPermissions", confirmFullAccess = true))
+            val savedFull = api.updateConfig(PermissionTier.updateFor(PermissionTier.FullAccess, confirmFullAccess = true))
             val fullReq = server.takeRequest()
             assertEquals("""{"permission_tier":"bypassPermissions","confirm_autonomous":true}""", fullReq.body.readUtf8())
-            assertEquals("bypassPermissions", savedFull.permissionTier)
+            assertEquals(PermissionTier.FullAccess, savedFull.permissionTier)
 
             // 4. Older 3-tier manager omitting permission_tiers limits selectable tiers to 3.
             server.enqueue(MockResponse().setBody("""{"manager":"work","permission_tier":"auto"}"""))
             val threeTier = api.config()
             server.takeRequest()
-            assertEquals(UnifiedPermissionTiers.LEGACY_THREE, threeTier.selectablePermissionTiers)
+            assertEquals(PermissionTier.LEGACY_THREE, threeTier.selectablePermissionTiers)
 
             // 5. Pre-unification manager omitting permission_tier stays null for legacy fallback.
             server.enqueue(MockResponse().setBody("""{"manager":"work","default_permission_mode":"plan"}"""))

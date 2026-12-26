@@ -48,4 +48,5 @@
     <string name="settings_agent_perm_unified_full_confirm_action">フルアクセスを有効にする</string>
     <string name="settings_agent_perm_unified_cursor_hint">「設定 → 権限」のグローバル権限レベルに従います（Cursor は自動レビュー非対応のため安全にリクエストごとの確認へフォールバックします）。</string>
     <string name="settings_agent_perm_unified_open_permissions">権限設定を開く</string>
+    <string name="settings_agent_perm_unified_unknown_notice">このアシスタントは未対応の権限レベル（%1$s）を返しています。置き換えるには下から既知のレベルを選んでください。</string>
 </resources>

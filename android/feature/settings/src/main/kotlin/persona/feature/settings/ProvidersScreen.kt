@@ -20,6 +20,7 @@ import persona.core.contracts.api.HubLauncher
 import persona.core.contracts.api.LauncherCheck
 import persona.core.contracts.api.LauncherImportResult
 import persona.core.contracts.api.ModelConfiguration
+import persona.core.contracts.api.PermissionTier
 import persona.core.contracts.api.ProviderSetup
 import persona.core.contracts.isTraeCliId
 import persona.core.designsystem.*
@@ -253,7 +254,9 @@ internal fun ProviderDetailPage(
                     val authoritativeTier = state.authoritativeUnifiedPermissionTier
                     item("cursor-perm-header") { JSectionHeader(stringResource(R.string.settings_cursor_default_permission_mode_title)) }
                     if (authoritativeTier != null) {
-                        val effectiveMode = l.defaultPermissionMode?.takeIf(String::isNotBlank) ?: authoritativeTier
+                        val effectiveMode = l.defaultPermissionMode?.takeIf(String::isNotBlank)
+                            ?.let(PermissionTier::fromWire)
+                            ?: authoritativeTier
                         item("cursor-perm-row") {
                             JGroupItem(GroupPosition.Single) {
                                 JRow(

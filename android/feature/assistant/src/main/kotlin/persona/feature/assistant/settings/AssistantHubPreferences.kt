@@ -30,6 +30,7 @@ import persona.core.contracts.api.AssistantConfig
 import persona.core.contracts.api.AssistantConfigUpdate
 import persona.core.contracts.api.AutoSupervisionMode
 import persona.core.contracts.api.OrchestrationPolicy
+import persona.core.contracts.api.PermissionTier
 import persona.core.contracts.api.StandingMemoryBytes
 import persona.core.designsystem.GroupPosition
 import persona.core.designsystem.JButton
@@ -165,7 +166,7 @@ internal class OrchestrationNoticeSeen(context: Context) {
  */
 @Composable
 internal fun AssistantOrchestrationPolicyManagedCard(
-    unifiedTier: String,
+    unifiedTier: PermissionTier,
     autonomous: Boolean,
     enabled: Boolean,
     onOpenPermissions: (() -> Unit)? = null,

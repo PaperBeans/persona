@@ -36,7 +36,7 @@ import persona.core.contracts.api.ModelRoleSave
 import persona.core.contracts.api.ModelRoleSaveInput
 import persona.core.contracts.api.ModelRolesView
 import persona.core.contracts.api.ModelPurposeSave
-import persona.core.contracts.api.UnifiedPermissionTiers
+import persona.core.contracts.api.PermissionTier
 import persona.core.designsystem.AgentPermissionCopy
 import persona.core.designsystem.GroupPosition
 import persona.core.designsystem.JAction
@@ -62,34 +62,34 @@ internal data class AgentPermissionsUiState(
     val loading: Boolean = false,
     val saving: Boolean = false,
     val agentDefaultPurpose: ModelPurpose? = null,
-    val catalogPermissionTier: String? = null,
+    val catalogPermissionTier: PermissionTier? = null,
     val config: AssistantConfig? = null,
     val rolesView: ModelRolesView? = null,
     val notice: ResText? = null,
     val noticeError: Boolean = false,
 ) {
     private val modelConfigHasTier: Boolean
-        get() = !catalogPermissionTier.isNullOrBlank()
+        get() = catalogPermissionTier?.wire?.isNotBlank() == true
 
-    private val rawPermissionTier: String?
-        get() = catalogPermissionTier?.takeIf(String::isNotBlank)
-            ?: config?.permissionTier?.takeIf(String::isNotBlank)
+    /**
+     * Authoritative unified permission tier reported by this manager, preserving [PermissionTier.Unknown]
+     * from newer managers without silently coercing it to [PermissionTier.Default]. Null on legacy managers.
+     */
+    val unifiedTier: PermissionTier?
+        get() = catalogPermissionTier?.takeUnless { it.wire.isBlank() }
+            ?: config?.effectivePermissionTier
 
     /** True when the answering manager supports Persona's unified global permission tier (`permission_tier`). */
     val unifiedTierSupported: Boolean
-        get() = rawPermissionTier != null
-
-    /** Normalized canonical global permission tier (`default` | `acceptEdits` | `auto` | `bypassPermissions`). */
-    val unifiedTier: String
-        get() = UnifiedPermissionTiers.normalize(rawPermissionTier)
+        get() = unifiedTier != null
 
     /** True once the global permission tier has been explicitly saved on the server. */
     val unifiedTierExplicit: Boolean
         get() = modelConfigHasTier || config?.permissionTierExplicit == true
 
     /** Canonical selectable tiers supported by this manager (4 tiers on current/intermediate managers; 3 on older 3-tier managers). */
-    val unifiedTiers: List<String>
-        get() = UnifiedPermissionTiers.selectable(
+    val unifiedTiers: List<PermissionTier>
+        get() = PermissionTier.selectable(
             advertised = config?.permissionTiers,
             currentTier = unifiedTier,
             hasExplicitField = config?.permissionTierExplicit != null,
@@ -147,7 +147,7 @@ internal class AgentPermissionsModel(
         if (!available) return
         mutable.update { it.copy(loading = true) }
         var purpose: ModelPurpose? = mutable.value.agentDefaultPurpose
-        var catalogTier: String? = mutable.value.catalogPermissionTier
+        var catalogTier: PermissionTier? = mutable.value.catalogPermissionTier
         var config: AssistantConfig? = mutable.value.config
         var roles: ModelRolesView? = mutable.value.rolesView
         try {
@@ -155,7 +155,7 @@ internal class AgentPermissionsModel(
                 try {
                     val catalog = models.catalog()
                     purpose = catalog.purposes.firstOrNull { it.id == "agent.new" }
-                    catalogTier = catalog.permissionTier?.takeIf(String::isNotBlank)
+                    catalogTier = catalog.permissionTier?.takeUnless { it.wire.isBlank() }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Throwable) {
@@ -196,20 +196,19 @@ internal class AgentPermissionsModel(
         }
     }
 
-    suspend fun saveUnifiedTier(tier: String, confirmFullAccess: Boolean) {
+    suspend fun saveUnifiedTier(tier: PermissionTier, confirmFullAccess: Boolean) {
         val api = assistant ?: return
         val currentState = mutable.value
-        val normalized = UnifiedPermissionTiers.normalize(tier)
-        if (currentState.saving || normalized !in currentState.unifiedTiers) return
-        if (currentState.unifiedTierExplicit && normalized == currentState.unifiedTier) return
-        if (normalized == UnifiedPermissionTiers.FULL_ACCESS && !confirmFullAccess) return
+        if (currentState.saving || tier !in currentState.unifiedTiers) return
+        if (currentState.unifiedTierExplicit && tier == currentState.unifiedTier) return
+        if (tier == PermissionTier.FullAccess && !confirmFullAccess) return
         val expectedManager = currentState.config?.manager?.takeIf(String::isNotBlank)
         mutable.update { it.copy(saving = true, notice = null, noticeError = false) }
         try {
-            val update = UnifiedPermissionTiers.updateFor(normalized, confirmFullAccess)
+            val update = PermissionTier.updateFor(tier, confirmFullAccess)
             val updated = api.updateConfig(update)
             val ownerMatches = expectedManager == null || updated.manager == expectedManager
-            if (!ownerMatches || updated.permissionTier != normalized) {
+            if (!ownerMatches || updated.permissionTier != tier) {
                 mutable.update {
                     it.copy(
                         notice = ResText.of(R.string.settings_agent_perm_unified_unconfirmed),
@@ -324,27 +323,30 @@ internal class AgentPermissionsModel(
     }
 }
 
-internal fun unifiedPermissionTierLabel(tier: String, res: Resources): String = when (UnifiedPermissionTiers.normalize(tier)) {
-    UnifiedPermissionTiers.ACCEPT_EDITS -> res.getString(R.string.settings_agent_perm_unified_tier_accept_edits)
-    UnifiedPermissionTiers.AUTO -> res.getString(R.string.settings_agent_perm_unified_tier_auto)
-    UnifiedPermissionTiers.FULL_ACCESS -> res.getString(R.string.settings_agent_perm_unified_tier_full)
-    else -> res.getString(R.string.settings_agent_perm_unified_tier_default)
+internal fun unifiedPermissionTierLabel(tier: PermissionTier, res: Resources): String = when (tier) {
+    PermissionTier.Default -> res.getString(R.string.settings_agent_perm_unified_tier_default)
+    PermissionTier.AcceptEdits -> res.getString(R.string.settings_agent_perm_unified_tier_accept_edits)
+    PermissionTier.Auto -> res.getString(R.string.settings_agent_perm_unified_tier_auto)
+    PermissionTier.FullAccess -> res.getString(R.string.settings_agent_perm_unified_tier_full)
+    is PermissionTier.Unknown -> tier.wire
 }
 
 @Composable
-internal fun unifiedPermissionTierLabel(tier: String): String = when (UnifiedPermissionTiers.normalize(tier)) {
-    UnifiedPermissionTiers.ACCEPT_EDITS -> stringResource(R.string.settings_agent_perm_unified_tier_accept_edits)
-    UnifiedPermissionTiers.AUTO -> stringResource(R.string.settings_agent_perm_unified_tier_auto)
-    UnifiedPermissionTiers.FULL_ACCESS -> stringResource(R.string.settings_agent_perm_unified_tier_full)
-    else -> stringResource(R.string.settings_agent_perm_unified_tier_default)
+internal fun unifiedPermissionTierLabel(tier: PermissionTier): String = when (tier) {
+    PermissionTier.Default -> stringResource(R.string.settings_agent_perm_unified_tier_default)
+    PermissionTier.AcceptEdits -> stringResource(R.string.settings_agent_perm_unified_tier_accept_edits)
+    PermissionTier.Auto -> stringResource(R.string.settings_agent_perm_unified_tier_auto)
+    PermissionTier.FullAccess -> stringResource(R.string.settings_agent_perm_unified_tier_full)
+    is PermissionTier.Unknown -> tier.wire
 }
 
 @Composable
-internal fun unifiedPermissionTierDetail(tier: String): String = when (UnifiedPermissionTiers.normalize(tier)) {
-    UnifiedPermissionTiers.ACCEPT_EDITS -> stringResource(R.string.settings_agent_perm_unified_accept_edits_detail)
-    UnifiedPermissionTiers.AUTO -> stringResource(R.string.settings_agent_perm_unified_auto_detail)
-    UnifiedPermissionTiers.FULL_ACCESS -> stringResource(R.string.settings_agent_perm_unified_full_detail)
-    else -> stringResource(R.string.settings_agent_perm_unified_ask_detail)
+internal fun unifiedPermissionTierDetail(tier: PermissionTier): String = when (tier) {
+    PermissionTier.Default -> stringResource(R.string.settings_agent_perm_unified_ask_detail)
+    PermissionTier.AcceptEdits -> stringResource(R.string.settings_agent_perm_unified_accept_edits_detail)
+    PermissionTier.Auto -> stringResource(R.string.settings_agent_perm_unified_auto_detail)
+    PermissionTier.FullAccess -> stringResource(R.string.settings_agent_perm_unified_full_detail)
+    is PermissionTier.Unknown -> stringResource(R.string.settings_agent_perm_unified_unknown_notice, tier.wire)
 }
 
 internal fun supervisionScopeLabel(scope: String, res: Resources): String = when (scope) {
@@ -366,7 +368,7 @@ internal fun LazyListScope.agentPermissionsSections(
     onPickRole: (String) -> Unit,
     onResetRole: (String) -> Unit,
     onPickPersonaDefault: () -> Unit,
-    onSelectUnifiedTier: (String) -> Unit = {},
+    onSelectUnifiedTier: (PermissionTier) -> Unit = {},
 ) {
     if (!state.hasAnySection) return
     val enabled = !state.saving
@@ -381,9 +383,9 @@ internal fun LazyListScope.agentPermissionsSections(
         }
     }
 
-    if (state.unifiedTierSupported) {
+    val currentTier = state.unifiedTier
+    if (currentTier != null) {
         val tiers = state.unifiedTiers
-        val currentTier = state.unifiedTier
         val explicit = state.unifiedTierExplicit
         item("unified-perm-header") {
             JSectionHeader(stringResource(R.string.settings_agent_perm_unified_title))
@@ -394,7 +396,16 @@ internal fun LazyListScope.agentPermissionsSections(
                 modifier = Modifier.testTag("unified-permission-tier"),
             )
         }
-        if (!explicit) {
+        if (currentTier is PermissionTier.Unknown) {
+            item("unified-perm-unknown") {
+                Spacer(Modifier.height(Tokens.Space.s))
+                JNotice(
+                    text = stringResource(R.string.settings_agent_perm_unified_unknown_notice, currentTier.wire),
+                    status = Status.NeedsYou,
+                    modifier = Modifier.testTag("unified-permission-tier-unknown"),
+                )
+            }
+        } else if (!explicit) {
             item("unified-perm-unpersisted") {
                 Spacer(Modifier.height(Tokens.Space.s))
                 val label = unifiedPermissionTierLabel(currentTier)
@@ -410,7 +421,7 @@ internal fun LazyListScope.agentPermissionsSections(
         tiers.forEachIndexed { index, option ->
             val selected = option == currentTier
             val canTap = enabled && (!explicit || !selected)
-            item("unified-perm-tier-$option") {
+            item("unified-perm-tier-${option.wire}") {
                 JGroupItem(
                     GroupPosition.of(index, tiers.size),
                     modifier = Modifier.padding(top = if (index == 0) Tokens.Space.s else Tokens.Space.flush),
@@ -425,13 +436,13 @@ internal fun LazyListScope.agentPermissionsSections(
                         selected = selected,
                         enabled = enabled,
                         role = Role.RadioButton,
-                        modifier = Modifier.testTag("unified-permission-tier-$option"),
+                        modifier = Modifier.testTag("unified-permission-tier-${option.wire}"),
                         onClick = if (canTap) ({ onSelectUnifiedTier(option) }) else null,
                     )
                 }
             }
         }
-        if (currentTier == UnifiedPermissionTiers.FULL_ACCESS) {
+        if (currentTier == PermissionTier.FullAccess) {
             item("unified-perm-full-warning") {
                 Spacer(Modifier.height(Tokens.Space.s))
                 JNotice(

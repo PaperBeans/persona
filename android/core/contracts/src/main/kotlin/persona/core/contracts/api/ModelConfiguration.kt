@@ -383,7 +383,8 @@ data class ModelCatalog(
      * Explicitly persisted unified global permission tier projected by `GET /api/v1/model-config`
      * (#41305 / #41534 / #41590); null when unset or on an older manager.
      */
-    @SerialName("permission_tier") val permissionTier: String? = null,
+    @Serializable(with = StrictOptionalPermissionTierSerializer::class)
+    @SerialName("permission_tier") val permissionTier: PermissionTier? = null,
 ) {
     val hasInheritanceLayout: Boolean
         get() = layoutVersion == 1 && !overridesRevision.isNullOrBlank() && counts != null

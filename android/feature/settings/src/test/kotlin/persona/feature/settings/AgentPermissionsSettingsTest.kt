@@ -45,10 +45,10 @@ import persona.core.contracts.api.ModelRole
 import persona.core.contracts.api.ModelRoleSave
 import persona.core.contracts.api.ModelRoleSaveInput
 import persona.core.contracts.api.ModelRolesView
+import persona.core.contracts.api.PermissionTier
 import persona.core.contracts.api.ProviderModels
 import persona.core.contracts.api.ProviderSetup
 import persona.core.contracts.api.ResolvedPermission
-import persona.core.contracts.api.UnifiedPermissionTiers
 import persona.core.designsystem.PersonaTheme
 
 @RunWith(AndroidJUnit4::class)
@@ -178,7 +178,7 @@ class AgentPermissionsSettingsTest {
     }
 
     @Test fun unifiedTierModelSavesSparseTierVerifiesEchoAndRequiresConfirmationForFullAccess() = runBlocking {
-        var currentTier = "default"
+        var currentTier: PermissionTier = PermissionTier.Default
         var explicit = false
         val writes = mutableListOf<AssistantConfigUpdate>()
         val assistant = object : AssistantManagement {
@@ -198,7 +198,7 @@ class AgentPermissionsSettingsTest {
                 manager = "assistant",
                 permissionTier = currentTier,
                 permissionTierExplicit = explicit,
-                permissionTiers = UnifiedPermissionTiers.ALL,
+                permissionTiers = PermissionTier.ALL,
                 agentCardSupervision = "main_only",
             )
             override suspend fun updateConfig(update: AssistantConfigUpdate): AssistantConfig {
@@ -216,34 +216,34 @@ class AgentPermissionsSettingsTest {
         model.load()
         assertTrue(model.state.value.unifiedTierSupported)
         assertFalse(model.state.value.unifiedTierExplicit)
-        assertEquals(UnifiedPermissionTiers.ALL, model.state.value.unifiedTiers)
+        assertEquals(PermissionTier.ALL, model.state.value.unifiedTiers)
 
         // Unpersisted default can be saved explicitly.
-        model.saveUnifiedTier("default", confirmFullAccess = false)
-        assertEquals(AssistantConfigUpdate(permissionTier = "default"), writes.last())
+        model.saveUnifiedTier(PermissionTier.Default, confirmFullAccess = false)
+        assertEquals(AssistantConfigUpdate(permissionTier = PermissionTier.Default), writes.last())
         assertTrue(model.state.value.unifiedTierExplicit)
 
         // Switching to acceptEdits sends only permission_tier.
-        model.saveUnifiedTier("acceptEdits", confirmFullAccess = false)
-        assertEquals(AssistantConfigUpdate(permissionTier = "acceptEdits"), writes.last())
-        assertEquals("acceptEdits", model.state.value.unifiedTier)
+        model.saveUnifiedTier(PermissionTier.AcceptEdits, confirmFullAccess = false)
+        assertEquals(AssistantConfigUpdate(permissionTier = PermissionTier.AcceptEdits), writes.last())
+        assertEquals(PermissionTier.AcceptEdits, model.state.value.unifiedTier)
 
         // Full access without confirmFullAccess is refused client-side without writing.
         val beforeFull = writes.size
-        model.saveUnifiedTier("bypassPermissions", confirmFullAccess = false)
+        model.saveUnifiedTier(PermissionTier.FullAccess, confirmFullAccess = false)
         assertEquals(beforeFull, writes.size)
 
         // Full access with confirmFullAccess sends permission_tier + confirm_autonomous.
-        model.saveUnifiedTier("bypassPermissions", confirmFullAccess = true)
+        model.saveUnifiedTier(PermissionTier.FullAccess, confirmFullAccess = true)
         assertEquals(
-            AssistantConfigUpdate(permissionTier = "bypassPermissions", confirmAutonomous = true),
+            AssistantConfigUpdate(permissionTier = PermissionTier.FullAccess, confirmAutonomous = true),
             writes.last(),
         )
-        assertEquals("bypassPermissions", model.state.value.unifiedTier)
+        assertEquals(PermissionTier.FullAccess, model.state.value.unifiedTier)
     }
 
     @Test fun unifiedPermissionsUiConvergesFourTiersHidesLegacyControlsAndSupportsThreeTierCompat() {
-        val selected = mutableListOf<String>()
+        val selected = mutableListOf<PermissionTier>()
         val unpersistedState = AgentPermissionsUiState(
             agentDefaultPurpose = ModelPurpose(
                 id = "agent.new",
@@ -254,9 +254,9 @@ class AgentPermissionsSettingsTest {
             ),
             config = AssistantConfig(
                 manager = "assistant",
-                permissionTier = "default",
+                permissionTier = PermissionTier.Default,
                 permissionTierExplicit = false,
-                permissionTiers = UnifiedPermissionTiers.ALL,
+                permissionTiers = PermissionTier.ALL,
                 agentCardSupervision = "main_only",
                 permissionDefaults = AssistantPermissionDefaults(version = 1, manager = "assistant", modes = AssistantPermissionDefaults.MODES),
             ),
@@ -284,7 +284,7 @@ class AgentPermissionsSettingsTest {
                             onPickPersonaDefault = {},
                             onSelectUnifiedTier = { tier ->
                                 selected += tier
-                                if (tier == UnifiedPermissionTiers.FULL_ACCESS) confirmOpen.value = true
+                                if (tier == PermissionTier.FullAccess) confirmOpen.value = true
                             },
                         )
                     }
@@ -312,7 +312,7 @@ class AgentPermissionsSettingsTest {
 
         // Clicking pre-highlighted tier while unpersisted triggers save.
         rule.onNodeWithTag("unified-permission-tier-default").performClick()
-        assertEquals(listOf("default"), selected)
+        assertEquals(listOf(PermissionTier.Default), selected)
 
         // Selecting Full access opens confirmation dialog.
         rule.onNodeWithTag("unified-permission-tier-bypassPermissions").performClick()
@@ -323,10 +323,10 @@ class AgentPermissionsSettingsTest {
         rule.runOnIdle {
             confirmOpen.value = false
             shownState.value = AgentPermissionsUiState(
-                catalogPermissionTier = "auto",
+                catalogPermissionTier = PermissionTier.Auto,
                 config = AssistantConfig(
                     manager = "assistant",
-                    permissionTier = "auto",
+                    permissionTier = PermissionTier.Auto,
                     agentCardSupervision = "main_only",
                 ),
             )
@@ -336,6 +336,19 @@ class AgentPermissionsSettingsTest {
         rule.onNodeWithTag("unified-permission-tier-auto").assertIsDisplayed()
         rule.onNodeWithTag("unified-permission-tier-bypassPermissions").assertIsDisplayed()
         rule.onAllNodesWithTag("unified-permission-tier-unpersisted").assertCountEquals(0)
+
+        // Unrecognized future tier surfaces an explicit unknown notice instead of appearing as Default.
+        rule.runOnIdle {
+            shownState.value = AgentPermissionsUiState(
+                config = AssistantConfig(
+                    manager = "assistant",
+                    permissionTier = PermissionTier.Unknown("future_tier"),
+                    permissionTierExplicit = true,
+                    permissionTiers = PermissionTier.ALL,
+                ),
+            )
+        }
+        rule.onNodeWithTag("unified-permission-tier-unknown").assertIsDisplayed()
     }
 
     @Test fun cursorProviderDetailFollowsAuthoritativeTierAndPreservesLegacyUnpersistedFallback() = runBlocking {
@@ -377,7 +390,7 @@ class AgentPermissionsSettingsTest {
             override suspend fun memoryCards() = error("unused")
             override suspend fun deleteMemory(name: String) = error("unused")
         }
-        fun fakeModels(catalogTier: String?) = object : ModelConfiguration {
+        fun fakeModels(catalogTier: PermissionTier?) = object : ModelConfiguration {
             override suspend fun catalog() = ModelCatalog(permissionTier = catalogTier)
             override suspend fun purpose(id: String) = error("unused")
             override suspend fun save(purpose: ModelPurpose, draft: ModelConfigurationDraft) = error("unused")
@@ -388,11 +401,11 @@ class AgentPermissionsSettingsTest {
         val persistedModel = ProviderDetailModel(
             api = providerApi,
             name = "cursor",
-            assistant = fakeAssistant(AssistantConfig(permissionTier = "auto", permissionTierExplicit = true)),
-            models = fakeModels("auto"),
+            assistant = fakeAssistant(AssistantConfig(permissionTier = PermissionTier.Auto, permissionTierExplicit = true)),
+            models = fakeModels(PermissionTier.Auto),
         )
         persistedModel.load()
-        assertEquals("auto", persistedModel.state.value.authoritativeUnifiedPermissionTier)
+        assertEquals(PermissionTier.Auto, persistedModel.state.value.authoritativeUnifiedPermissionTier)
         assertFalse(persistedModel.setDefaultPermissionMode("default"))
         assertEquals(0, providerApi.writes)
 
@@ -400,7 +413,7 @@ class AgentPermissionsSettingsTest {
         val unpersistedModel = ProviderDetailModel(
             api = providerApi,
             name = "cursor",
-            assistant = fakeAssistant(AssistantConfig(permissionTier = "default", permissionTierExplicit = false)),
+            assistant = fakeAssistant(AssistantConfig(permissionTier = PermissionTier.Default, permissionTierExplicit = false)),
             models = fakeModels(null),
         )
         unpersistedModel.load()
@@ -412,11 +425,11 @@ class AgentPermissionsSettingsTest {
         val legacyThreeTierConfigured = ProviderDetailModel(
             api = providerApi,
             name = "cursor",
-            assistant = fakeAssistant(AssistantConfig(permissionTier = "bypassPermissions")),
-            models = fakeModels("bypassPermissions"),
+            assistant = fakeAssistant(AssistantConfig(permissionTier = PermissionTier.FullAccess)),
+            models = fakeModels(PermissionTier.FullAccess),
         )
         legacyThreeTierConfigured.load()
-        assertEquals("bypassPermissions", legacyThreeTierConfigured.state.value.authoritativeUnifiedPermissionTier)
+        assertEquals(PermissionTier.FullAccess, legacyThreeTierConfigured.state.value.authoritativeUnifiedPermissionTier)
         assertFalse(legacyThreeTierConfigured.setDefaultPermissionMode("default"))
         assertEquals(1, providerApi.writes)
 
@@ -424,7 +437,7 @@ class AgentPermissionsSettingsTest {
         val legacyThreeTierUnconfigured = ProviderDetailModel(
             api = providerApi,
             name = "cursor",
-            assistant = fakeAssistant(AssistantConfig(permissionTier = "default")),
+            assistant = fakeAssistant(AssistantConfig(permissionTier = PermissionTier.Default)),
             models = fakeModels(null),
         )
         legacyThreeTierUnconfigured.load()

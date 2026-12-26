@@ -534,9 +534,9 @@ class AssistantHubPreferencesTest {
             "assistant" to AssistantConfig(
                 manager = "assistant",
                 machineId = "server",
-                permissionTier = "acceptEdits",
+                permissionTier = persona.core.contracts.api.PermissionTier.AcceptEdits,
                 permissionTierExplicit = true,
-                permissionTiers = persona.core.contracts.api.UnifiedPermissionTiers.ALL,
+                permissionTiers = persona.core.contracts.api.PermissionTier.ALL,
                 defaultPermissionMode = "acceptEdits",
                 permissionDefaults = persona.core.contracts.api.AssistantPermissionDefaults(
                     version = 1,

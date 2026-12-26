@@ -9,7 +9,6 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.descriptors.SerialDescriptor
@@ -101,10 +100,11 @@ data class AssistantConfig(
     @SerialName("permission_defaults") val permissionDefaults: AssistantPermissionDefaults? = null,
     /**
      * Unified global permission tier (`permission_tier` on `GET` / `PUT /api/v1/assistant`, #41305 / #41534):
-     * `"default"`, `"acceptEdits"`, `"auto"`, or `"bypassPermissions"`. Null on older managers before unification.
+     * [PermissionTier.Default], [PermissionTier.AcceptEdits], [PermissionTier.Auto], [PermissionTier.FullAccess],
+     * or [PermissionTier.Unknown] for unrecognized values from a newer manager. Null on older managers before unification.
      */
-    @Serializable(with = StrictOptionalStringSerializer::class)
-    @SerialName("permission_tier") val permissionTier: String? = null,
+    @Serializable(with = StrictOptionalPermissionTierSerializer::class)
+    @SerialName("permission_tier") val permissionTier: PermissionTier? = null,
     /**
      * Whether [permissionTier] is explicitly persisted on the server (`permission_tier_explicit`);
      * null on older three-tier or pre-unification managers, or when omitted as false.
@@ -115,8 +115,8 @@ data class AssistantConfig(
      * Canonical permission tiers advertised by this manager (`permission_tiers`, #41590);
      * null on older three-tier or pre-unification managers.
      */
-    @Serializable(with = StrictOptionalStringListSerializer::class)
-    @SerialName("permission_tiers") val permissionTiers: List<String>? = null,
+    @Serializable(with = StrictOptionalPermissionTierListSerializer::class)
+    @SerialName("permission_tiers") val permissionTiers: List<PermissionTier>? = null,
     /** Exact one-shot owner replies and persistent proposals; null hides these controls on an older hub. */
     @SerialName("owner_reply_approval") val ownerReplyApproval: Boolean? = null,
     @SerialName("persistent_owner_action_cards") val persistentOwnerActionCards: Boolean? = null,
@@ -342,15 +342,18 @@ data class AssistantConfig(
 
     /** Whether this manager advertises the unified global permission tier (`permission_tier`). */
     val supportsPermissionTier: Boolean
-        get() = !permissionTier.isNullOrBlank()
+        get() = permissionTier?.wire?.isNotBlank() == true
 
-    /** Normalized canonical global permission tier when [supportsPermissionTier] is true; null on older managers. */
-    val effectivePermissionTier: String?
-        get() = permissionTier?.takeIf(String::isNotBlank)?.let(UnifiedPermissionTiers::normalize)
+    /**
+     * The unified global permission tier reported by this manager, preserving [PermissionTier.Unknown]
+     * from newer managers without coercing unknown values to [PermissionTier.Default]. Null on older managers.
+     */
+    val effectivePermissionTier: PermissionTier?
+        get() = permissionTier?.takeUnless { it.wire.isBlank() }
 
     /** Selectable canonical tiers accepted by this manager (4 tiers on current/intermediate managers, 3 on older 3-tier managers). */
-    val selectablePermissionTiers: List<String>
-        get() = UnifiedPermissionTiers.selectable(
+    val selectablePermissionTiers: List<PermissionTier>
+        get() = PermissionTier.selectable(
             advertised = permissionTiers,
             currentTier = effectivePermissionTier,
             hasExplicitField = permissionTierExplicit != null,
@@ -450,11 +453,11 @@ data class AssistantConfigUpdate(
     @SerialName("close_ended_terminals") val closeEndedTerminals: Boolean? = null,
     @SerialName("default_permission_mode") val defaultPermissionMode: String? = null,
     /**
-     * Unified global permission tier (`permission_tier` on `PUT /api/v1/assistant`, #41305 / #41534):
-     * `"default"`, `"acceptEdits"`, `"auto"`, or `"bypassPermissions"`. Never mixed with legacy permission fields;
-     * escalating to `"bypassPermissions"` pairs only with [confirmAutonomous] = `true`.
+     * Unified global permission tier (`permission_tier` on `PUT /api/v1/assistant`, #41305 / #41534).
+     * Never mixed with legacy permission fields; escalating to [PermissionTier.FullAccess] pairs only with
+     * [confirmAutonomous] = `true`.
      */
-    @SerialName("permission_tier") val permissionTier: String? = null,
+    @SerialName("permission_tier") val permissionTier: PermissionTier? = null,
     @SerialName("agent_card_supervision") val agentCardSupervision: String? = null,
     @SerialName("agent_cards_to_owner") val agentCardsToOwner: Boolean? = null,
     @SerialName("owner_reply_approval") val ownerReplyApproval: Boolean? = null,
@@ -600,101 +603,127 @@ private object StrictOptionalBooleanSerializer : KSerializer<Boolean?> {
 }
 
 /**
- * Decodes strictly string JSON primitives and degrades explicit null or malformed non-string values
- * to null so unexpected hub payloads never break config reads.
+ * Closed-set typed contract for Persona's unified global permission tier (`permission_tier` on
+ * `GET` / `PUT /api/v1/assistant` and `GET /api/v1/model-config`, #41305 / #41534 / #41590), aligned with
+ * `server/internal/assistant/dispatchcap/tier_policy.go` and `web/src/views/settings/UnifiedPermissionTierControl.tsx`.
+ * Preserves unrecognized values from newer managers as [Unknown] without coercing them to [Default].
  */
-private object StrictOptionalStringSerializer : KSerializer<String?> {
-    override val descriptor: SerialDescriptor =
-        PrimitiveSerialDescriptor("persona.core.contracts.api.StrictOptionalString", PrimitiveKind.STRING).nullable
+@Serializable(with = PermissionTierSerializer::class)
+sealed interface PermissionTier {
+    val wire: String
 
-    override fun deserialize(decoder: Decoder): String? {
+    data object Default : PermissionTier { override val wire: String = "default" }
+    data object AcceptEdits : PermissionTier { override val wire: String = "acceptEdits" }
+    data object Auto : PermissionTier { override val wire: String = "auto" }
+    data object FullAccess : PermissionTier { override val wire: String = "bypassPermissions" }
+    data class Unknown(override val wire: String) : PermissionTier
+
+    companion object {
+        /** The four canonical tiers in ascending authority order. */
+        val ALL: List<PermissionTier> = listOf(Default, AcceptEdits, Auto, FullAccess)
+
+        /** The three tiers accepted by older 3-tier managers that predate `acceptEdits` in `permission_tier`. */
+        val LEGACY_THREE: List<PermissionTier> = listOf(Default, Auto, FullAccess)
+
+        /**
+         * Decodes a wire string into the exact canonical [PermissionTier], mapping known legacy aliases
+         * (`plan`/`guided`/`model_led` -> [Default], `bypass`/`danger`/`full`/`autonomous` -> [FullAccess])
+         * and preserving any unrecognized future value as [Unknown] rather than coercing it to [Default].
+         */
+        fun fromWire(raw: String): PermissionTier {
+            val trimmed = raw.trim()
+            return when (trimmed.lowercase()) {
+                "default", "plan", "guided", "model_led" -> Default
+                "acceptedits" -> AcceptEdits
+                "auto" -> Auto
+                "bypasspermissions", "bypass", "danger", "full", "autonomous" -> FullAccess
+                else -> Unknown(trimmed)
+            }
+        }
+
+        /**
+         * Filters selectable canonical tiers to those the answering manager supports:
+         * - Current managers advertise `permission_tiers` explicitly.
+         * - Intermediate 4-tier managers emit `permission_tier_explicit` without `permission_tiers`.
+         * - Older 3-tier managers emit neither, so they offer the 3 tiers they accept unless [currentTier] is [AcceptEdits].
+         */
+        fun selectable(
+            advertised: List<PermissionTier>?,
+            currentTier: PermissionTier? = null,
+            hasExplicitField: Boolean = false,
+        ): List<PermissionTier> {
+            if (!advertised.isNullOrEmpty()) {
+                val filtered = ALL.filter { it in advertised }
+                if (filtered.isNotEmpty()) return filtered
+            }
+            if (hasExplicitField || currentTier == AcceptEdits) {
+                return ALL
+            }
+            return LEGACY_THREE
+        }
+
+        /** Builds the sparse `PUT /api/v1/assistant` update for a canonical [tier] without mixing legacy permission fields. */
+        fun updateFor(tier: PermissionTier, confirmFullAccess: Boolean): AssistantConfigUpdate {
+            require(tier in ALL) { "Cannot write unknown permission tier: ${tier.wire}" }
+            return if (tier == FullAccess && confirmFullAccess) {
+                AssistantConfigUpdate(permissionTier = tier, confirmAutonomous = true)
+            } else {
+                AssistantConfigUpdate(permissionTier = tier)
+            }
+        }
+    }
+}
+
+object PermissionTierSerializer : KSerializer<PermissionTier> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("persona.core.contracts.api.PermissionTier", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): PermissionTier = PermissionTier.fromWire(decoder.decodeString())
+
+    override fun serialize(encoder: Encoder, value: PermissionTier) = encoder.encodeString(value.wire)
+}
+
+/**
+ * Decodes an optional [PermissionTier] from a strict non-blank JSON string primitive, degrading null,
+ * blank strings, or malformed non-string payloads to null so unexpected hub payloads never break reads.
+ */
+object StrictOptionalPermissionTierSerializer : KSerializer<PermissionTier?> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("persona.core.contracts.api.StrictOptionalPermissionTier", PrimitiveKind.STRING).nullable
+
+    override fun deserialize(decoder: Decoder): PermissionTier? {
         val jsonDecoder = decoder as? JsonDecoder
-            ?: return if (decoder.decodeNotNullMark()) decoder.decodeString() else decoder.decodeNull()
-        val element = jsonDecoder.decodeJsonElement()
-        return (element as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?: return if (decoder.decodeNotNullMark()) decoder.decodeString().trim().takeIf(String::isNotEmpty)?.let(PermissionTier::fromWire)
+            else decoder.decodeNull()
+        val raw = (jsonDecoder.decodeJsonElement() as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content?.trim()
+        return raw?.takeIf(String::isNotEmpty)?.let(PermissionTier::fromWire)
     }
 
-    override fun serialize(encoder: Encoder, value: String?) {
-        if (value == null) encoder.encodeNull() else encoder.encodeString(value)
+    override fun serialize(encoder: Encoder, value: PermissionTier?) {
+        if (value == null) encoder.encodeNull() else encoder.encodeString(value.wire)
     }
 }
 
 /**
- * Decodes an optional JSON array of strings, filtering non-string elements and degrading explicit null or
- * malformed non-array payloads to null so unexpected hub payloads never break config reads.
+ * Decodes an optional JSON array of [PermissionTier] strings, filtering non-string/blank elements and degrading
+ * explicit null or malformed non-array payloads to null so unexpected hub payloads never break config reads.
  */
-private object StrictOptionalStringListSerializer : KSerializer<List<String>?> {
-    private val delegate = ListSerializer(String.serializer())
+private object StrictOptionalPermissionTierListSerializer : KSerializer<List<PermissionTier>?> {
+    private val delegate = ListSerializer(PermissionTierSerializer)
     override val descriptor: SerialDescriptor = delegate.descriptor.nullable
 
-    override fun deserialize(decoder: Decoder): List<String>? {
+    override fun deserialize(decoder: Decoder): List<PermissionTier>? {
         val jsonDecoder = decoder as? JsonDecoder
             ?: return if (decoder.decodeNotNullMark()) decoder.decodeSerializableValue(delegate) else decoder.decodeNull()
         val array = jsonDecoder.decodeJsonElement() as? JsonArray ?: return null
-        return array.mapNotNull { (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content }
+        return array.mapNotNull {
+            (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content?.trim()
+                ?.takeIf(String::isNotEmpty)?.let(PermissionTier::fromWire)
+        }
     }
 
-    override fun serialize(encoder: Encoder, value: List<String>?) {
+    override fun serialize(encoder: Encoder, value: List<PermissionTier>?) {
         if (value == null) encoder.encodeNull() else encoder.encodeSerializableValue(delegate, value)
-    }
-}
-
-/**
- * Canonical four-tier global permission policy constants and compatibility helpers aligned with
- * `server/internal/assistant/dispatchcap/tier_policy.go` and `web/src/views/settings/UnifiedPermissionTierControl.tsx`.
- */
-object UnifiedPermissionTiers {
-    const val DEFAULT = "default"
-    const val ACCEPT_EDITS = "acceptEdits"
-    const val AUTO = "auto"
-    const val FULL_ACCESS = "bypassPermissions"
-
-    /** The four canonical tiers in ascending authority order. */
-    val ALL: List<String> = listOf(DEFAULT, ACCEPT_EDITS, AUTO, FULL_ACCESS)
-
-    /** The three tiers accepted by older 3-tier managers that predate `acceptEdits` in `permission_tier`. */
-    val LEGACY_THREE: List<String> = listOf(DEFAULT, AUTO, FULL_ACCESS)
-
-    /**
-     * Normalizes any current or legacy permission tier/mode/policy string into one of the four canonical tiers,
-     * failing closed to [DEFAULT] on blank or unknown values (never silently escalates).
-     */
-    fun normalize(raw: String?): String = when (raw?.trim()?.lowercase()) {
-        "acceptedits" -> ACCEPT_EDITS
-        "auto" -> AUTO
-        "bypasspermissions", "bypass", "danger", "full", "autonomous" -> FULL_ACCESS
-        else -> DEFAULT
-    }
-
-    /**
-     * Filters selectable tiers to those the answering manager supports:
-     * - Current managers advertise `permission_tiers` explicitly.
-     * - Intermediate 4-tier managers emit `permission_tier_explicit` without `permission_tiers`.
-     * - Older 3-tier managers emit neither, so they offer the 3 tiers they accept unless [currentTier] is already `acceptEdits`.
-     */
-    fun selectable(
-        advertised: List<String>?,
-        currentTier: String? = null,
-        hasExplicitField: Boolean = false,
-    ): List<String> {
-        if (!advertised.isNullOrEmpty()) {
-            val filtered = ALL.filter { it in advertised }
-            if (filtered.isNotEmpty()) return filtered
-        }
-        if (hasExplicitField || currentTier == ACCEPT_EDITS) {
-            return ALL
-        }
-        return LEGACY_THREE
-    }
-
-    /** Builds the sparse `PUT /api/v1/assistant` update for [tier] without mixing legacy permission fields. */
-    fun updateFor(tier: String, confirmFullAccess: Boolean): AssistantConfigUpdate {
-        val normalized = normalize(tier)
-        return if (normalized == FULL_ACCESS && confirmFullAccess) {
-            AssistantConfigUpdate(permissionTier = normalized, confirmAutonomous = true)
-        } else {
-            AssistantConfigUpdate(permissionTier = normalized)
-        }
     }
 }
 

@@ -12,6 +12,7 @@ import persona.core.contracts.api.ImportedProvider
 import persona.core.contracts.api.LauncherCheck
 import persona.core.contracts.api.LauncherImportResult
 import persona.core.contracts.api.ModelConfiguration
+import persona.core.contracts.api.PermissionTier
 import persona.core.contracts.api.ProviderSetup
 import persona.core.contracts.isTraeCliId
 import persona.core.designsystem.UiText
@@ -101,7 +102,7 @@ internal data class ProviderDetailUiState(
      * Authoritative persisted global `permission_tier` governing Cursor when set (null on older managers or
      * unpersisted fresh installs so legacy Cursor defaults stay truthful).
      */
-    val authoritativeUnifiedPermissionTier: String? = null,
+    val authoritativeUnifiedPermissionTier: PermissionTier? = null,
     /** "Test availability" by machine id ("" for a direct API, the hub's machine when none was picked): null while it runs. */
     val checks: Map<String, LauncherCheck?> = emptyMap(),
     /** Why a machine's check did not come back, in the page's language (keyed like [checks]). */
@@ -149,7 +150,7 @@ internal class ProviderDetailModel(
      *   older 3-tier manager that omits `permission_tier_explicit`), `/model-config` only projects `permission_tier`
      *   when explicitly persisted, distinguishing configured managers from unpersisted fresh installs.
      */
-    private suspend fun resolveAuthoritativePermissionTier(): String? {
+    private suspend fun resolveAuthoritativePermissionTier(): PermissionTier? {
         val cfg = assistant?.let {
             try {
                 it.config()
@@ -159,7 +160,7 @@ internal class ProviderDetailModel(
                 null
             }
         }
-        val assistantTier = cfg?.permissionTier?.takeIf(String::isNotBlank)
+        val assistantTier = cfg?.effectivePermissionTier
         if (cfg?.permissionTierExplicit == true && assistantTier != null) {
             return assistantTier
         }
@@ -169,7 +170,7 @@ internal class ProviderDetailModel(
         if (assistantTier != null || cfg == null) {
             val modelTier = models?.let {
                 try {
-                    it.catalog().permissionTier?.takeIf(String::isNotBlank)
+                    it.catalog().permissionTier?.takeUnless { tier -> tier.wire.isBlank() }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Throwable) {

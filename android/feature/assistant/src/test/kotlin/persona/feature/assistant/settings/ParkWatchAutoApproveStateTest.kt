@@ -67,7 +67,7 @@ class ParkWatchAutoApproveStateTest {
     @Test fun unifiedPermissionTierBlocksLegacyParkWatchAndOrchestrationWrites() = runTest {
         val api = Api().apply {
             stored = stored.copy(
-                permissionTier = "auto",
+                permissionTier = persona.core.contracts.api.PermissionTier.Auto,
                 permissionTierExplicit = true,
                 parkWatchAutoApprove = false,
                 orchestrationPolicy = persona.core.contracts.api.OrchestrationPolicy.Guided,
