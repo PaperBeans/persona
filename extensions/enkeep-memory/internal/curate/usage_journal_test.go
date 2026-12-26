@@ -137,12 +137,13 @@ const (
 	stopCrash        = "crash"          // the process ends before call at is answered
 	stopCrashSaved   = "crash_saved"    // the process ends inside the commit, after the state is written
 	stopReset        = "discard"        // cancel, then the checkpoint is found to be another prompt's: its replies go
+	stopChanged      = "changed"        // cancel, then the next pass's requests are others: the replies kept match none
 	stopReload       = "cancel_reload"  // cancel, and the same process resumes the day
 	stopCommitted    = "stop_committed" // the pass ends right after its commit, before the stance pass
 )
 
 var usageStops = []string{stopCancel, stopCancelPaid, stopPause, stopPauseUnsaved, stopPauseSaved, stopCrash,
-	stopCrashSaved, stopReset, stopReload, stopCommitted}
+	stopCrashSaved, stopReset, stopChanged, stopReload, stopCommitted}
 
 type usageStop struct {
 	kind string
@@ -179,7 +180,7 @@ func runUsagePlan(t *testing.T, plan []usageStop) (steps []string) {
 		paused := false
 		var journal []byte
 		switch stop.kind {
-		case stopCancel, stopReset, stopReload:
+		case stopCancel, stopReset, stopChanged, stopReload:
 			mdl.before = func() error { cancel(); return context.Canceled }
 		case stopCancelPaid:
 			mdl.after = cancel
@@ -252,6 +253,21 @@ func runUsagePlan(t *testing.T, plan []usageStop) (steps []string) {
 				}
 			}
 		}
+		if stop.kind == stopChanged {
+			for _, name := range dailyStageFiles {
+				path := filepath.Join(DailyCheckpointDir(dir, ckptDay), name)
+				b, rerr := os.ReadFile(path)
+				if errors.Is(rerr, os.ErrNotExist) {
+					continue
+				}
+				if rerr == nil {
+					rerr = os.WriteFile(path, bytes.ReplaceAll(b, []byte(`"key":"`), []byte(`"key":"other-`)), 0o600)
+				}
+				if rerr != nil {
+					t.Fatal(rerr)
+				}
+			}
+		}
 		if stop.kind != stopReload && stop.kind != stopPause {
 			c = nil // the next pass is a new process
 		}
@@ -285,6 +301,7 @@ func TestDailyUsage_EveryStopCountsEachCallOnce(t *testing.T) {
 		{"found_commit_then_stance", []usageStop{{stopCrashSaved, 5}, {stopCommitted, 9}}, []string{"daily", ""}},
 		{"found_pause_pause_crash", []usageStop{{stopPause, 30}, {stopPause, 5}, {stopCrash, 9}}, []string{"stance", "", ""}},
 		{"found_discard_then_commit", []usageStop{{stopReload, 26}, {stopReset, 8}, {stopCrashSaved, 2}}, []string{"export_emptiness", "stance", "export_emptiness"}},
+		{"requests_changed", []usageStop{{stopChanged, 17}, {stopCancel, 3}}, []string{"consolidate", "consolidate"}},
 		{"pause_crash_pause", []usageStop{{stopPause, 3}, {stopCrash, 3}, {stopPauseSaved, 3}}, []string{"daily", "daily", "daily"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
