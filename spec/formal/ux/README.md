@@ -1,4 +1,4 @@
-# D4 UX state machines - bounded TLA+ models and U7 chat timeline contract
+# D4 UX state machines - bounded TLA+ models and U7/U8 contracts
 
 This directory holds the bounded L1 TLA+ models for the cross-client UX state machines of
 `docs/review/ux-invariants.md` (issue #40625):
@@ -8,6 +8,7 @@ This directory holds the bounded L1 TLA+ models for the cross-client UX state ma
 | `spec/formal/ux/chat-scroll/ChatScrollU4.tla` | **U4 [P1] History scroll, send and undo** | `web/src/lib/chat-scroll-fsm.ts` and the scroll mode transitions in `web/src/views/shell/chat/ChatView.tsx` |
 | `spec/formal/ux/approval-wait/ApprovalWaitU2.tla` | **U2 [P0] Native approval cards and terminal screen cards are mutually exclusive** | `web/src/lib/approval-wait.ts` |
 | `spec/formal/ux/chat-timeline/ChatTimelineU7.tla` | **U7 [P1] Chat timeline causal ordering and convergence** | Wave 5 PR 1 specification and shared contract data (`spec/fixtures/chat-timeline/`); Wave 5 PR 2 adds the server causal-anchor helpers and real-code Go trace emitter (`server/internal/assistant/feedwindow/causal.go`, `formal_trace_test.go`). Four-client adoption follows in Wave 5 PR 3-6. |
+| `spec/formal/ux/needs-you/NeedsYouU8.tla` | **U8 [P1] Needs-you / owner-attention cross-surface conservation** | Wave U8 PR 1 specification and shared contract data (`spec/fixtures/needs-you/u8/`); production Server and client fixes follow in later U8 waves. |
 
 All modules reuse the shared L1 harness under `spec/formal/harness/` directly: no Python or shell helper
 is copied. The harness supplies the four anti-vacuity gates (`spec/formal/harness/anti_vacuity.py`), the
@@ -48,6 +49,15 @@ client adoption remains in Wave 5 PR 2-6.
   (`server/internal/assistant/feedwindow/formal_trace_test.go`); client emitters follow in Wave 5 PR 3-6.
 - `spec/fixtures/chat-timeline/` - shared cross-client contract fixtures (`README.md`, `schema.json`,
   `cases.json`, 13 scenarios) and `scripts/test/test_chat_timeline_fixtures.py`.
+- `spec/formal/ux/needs-you/NeedsYouU8.tla` - bounded needs-you lifecycle and cross-surface count policy:
+  two requests, partitioned scope surfaces (`mainTray`/`mainBadge`/`d1Tree`) and a non-additive pipeline
+  dock, parent-child rollup, visibility policy (`listed` vs `listed_not_counted`), generation-fenced
+  snapshot reads and pushes, unknown-not-zero reporting and single-source projection reconciliation.
+- `spec/formal/ux/needs-you/module.json` - descriptor for the shared harness.
+- `spec/formal/ux/needs-you/cfg/` - `normal.cfg`, `fault.cfg`, `deadlock.cfg`, `graph.cfg`, `ablate.cfg`,
+  and one `probe_<Name>.cfg` per reachability probe.
+- `spec/fixtures/needs-you/u8/` - shared cross-client contract fixtures (`README.md`, `schema.json`,
+  `cases.json`, 24 scenarios) and `scripts/test/test_needs_you_u8_fixtures.py`.
 - `web/src/lib/ux-formal-trace.test.ts` - real-code JSONL trace emitter. It drives the production
   functions with deterministic targeted scenarios and a seeded Mulberry32 PRNG (no `Math.random`, no
   stubs, no production edits) and writes traces only when `PERSONA_UX_TRACE_DIR` is set.
@@ -56,7 +66,7 @@ client adoption remains in Wave 5 PR 2-6.
   writes traces only when `PERSONA_CHAT_TIMELINE_TRACE_DIR` is set and validates them with
   `spec/formal/harness/trace_validator.py --tamper-selftest` when `PERSONA_CHAT_TIMELINE_GRAPH_DOT`
   names a fresh TLC graph.
-- `scripts/ci/verify_formal_ux.sh` - local opt-in runner for all three modules: Gates 1-4, real
+- `scripts/ci/verify_formal_ux.sh` - local opt-in runner for all four modules: Gates 1-4, real
   TypeScript trace export for the Wave 3 models, trace refinement and `--tamper-selftest`.
 
 ## ChatScrollU4
@@ -179,6 +189,71 @@ mutants, each killing exactly its directed invariant:
 | `M5_clear_floor_keeps_old_visible` | clear floor leaves `visibleItems` unchanged | `ClearFloorHonored` |
 | `M6_resolved_out_of_domain` | `ResolveAnchor` adds an out-of-domain id to `resolved` | `TypeOK` |
 
+## NeedsYouU8
+
+### State abstraction and invariants
+
+The bounded model has two owner requests (`r1` owned by the main scope, `r2` owned by direction `d1`),
+the nine lifecycle phases for `r1` (`r2` bounded to `active` and `canWait`), the `r1` visibility
+classes (`visible`, `folded`, `overflow`, `archived`, `muted`), `r1`'s slot (`mainTray`, `mainBadge` or
+`dock`) with the cardless `pipeline` flag, the parent-child `rollup`
+(`none`/`parentWaiting`/`parentParked`), server and applied generations in `0..1`, at most one
+in-flight snapshot read (`{}`, `{0}` or `{1}`), the bounded push outcome (`lastPush`), the client view
+abstraction (`viewActive1`, `viewSynced1`), the fence bit (`fenced1`), `serverKnown` and the independent
+client report state (`reported`), and the single-source projection variables (`clientRows`,
+`coreSummary`, `legacyTree`). `clientRows` is refreshed dynamically from the listed rows (values `0..2`);
+`coreSummary` follows the canonical total eagerly while phase/rollup transitions in a non-converged state
+leave `legacyTree` lagging, making transient `coreSummary /= legacyTree` drift reachable; every next
+transition and convergence (`ApplySnapshot`, `PushSnapshot`, `ReadTimeout`) plus `ReconcileProjections`
+synchronize the summaries. `Strict = TRUE` models the current guards; `Strict = FALSE` is the
+ablation. The full graph has 12671 states / 163833 edges / 1 initial state.
+
+| Invariant | Meaning |
+| --- | --- |
+| `TypeOK` | Bounded domains and slot/owner/pipeline/rollup/projection consistency (type invariant, not a U8 clause) |
+| `NoDoubleCount` | Partitioned scope surfaces sum to at most one per request and scope |
+| `ConservationAtConvergence` | At convergence every countable active request is counted on at least one surface |
+| `SuppressedZero` | Suppressed phases count zero on every surface |
+| `ParentChildOnce` | Carried child zero, parked parent zero, parent-child pair at most one |
+| `PipelineOnce` | The pipeline dock is the owning surface or a non-additive view, never a second count |
+| `ScopeDisjoint` | A request never counts on a surface outside its owner scope |
+| `NoStaleResurrection` | A fenced client view is never active after a stale snapshot or push |
+| `VisibilityPolicy` | Muted/archived/overflow/visible/folded listing and counting rules |
+| `UnknownNotZero` | Unknown server counts keep the independent client `reported` state at `unknown` |
+| `SingleSource` | `clientRows <= 2` and at convergence `coreSummary = legacyTree` (no invented requests, no summary/tree drift at convergence; transient drift is reachable before reconciliation) |
+
+### Probes, ablation and mutants
+
+Gate 2 probes cover the supervised and unsupervised failed-start paths, supersession, the cardless
+pipeline dock view and dock-owning slot, parent-parked child action, briefing-held and Can wait
+suppression, dismissal and Later deferral, stale snapshot and push fencing, overflow/muted/archived
+visibility, quiet supervisor handoff, unknown count reporting, snapshot convergence, fresh push
+convergence, stale push fencing, single-source projection reconciliation and reachable transient
+projection drift: `SupervisedFailedStart` (1), `UnsupervisedFailedStartCounted` (1), `SupersededFenced` (1),
+`CardlessPipelineOwnerAction` (1), `PipelineDockOwnsSlot` (2), `ParentParkedChildAction` (2),
+`BriefingHeldSuppressed` (1), `CanWaitSuppressed` (1), `DismissedSuppressed` (1), `LaterDeferred` (1),
+`StaleSnapshotFenced` (2), `OverflowVisibility` (1), `MutedListedNotCounted` (1),
+`ArchivedSuppressed` (1), `QuietSupervisorHandoff` (1), `UnknownCountReported` (1),
+`ConvergedAfterSnapshot` (3), `PushSnapshotConverged` (2), `StalePushFenced` (2),
+`SingleSourceReconciled` (2) and `ProjectionDriftObserved` (1). `cfg/ablate.cfg` sets `Strict = FALSE`, which disables the suppression,
+visibility, rollup carrying, scope fencing, dock view ownership and snapshot fencing guards after a
+transition; TLC must violate `AllSafe` and does. Gate 4 runs eleven single-line mutants, each killing
+exactly its directed invariant:
+
+| Mutant | Perturbation | Killed invariant |
+| --- | --- | --- |
+| `M1_type_out_of_domain` | `SetCanWait` writes phase `"bogus"` for `r1` | `TypeOK` |
+| `M2_double_count_main_badge` | main badge also counts a main request when rollup is none | `NoDoubleCount` |
+| `M3_conservation_drops_overflow` | counted visibility drops `overflow` | `ConservationAtConvergence` |
+| `M4_suppressed_dismissed_counts` | suppression set drops `dismissed` | `SuppressedZero` |
+| `M5_parent_child_double_count` | carried child is never suppressed | `ParentChildOnce` |
+| `M6_pipeline_dock_additive` | the dock counts whenever a pipeline is present | `PipelineOnce` |
+| `M7_scope_leak_to_direction` | `InScope` ignores owner scope after the generation advances | `ScopeDisjoint` |
+| `M8_stale_snapshot_resurrects` | `ApplySnapshot` drops the `g >= appliedGen` fence | `NoStaleResurrection` |
+| `M9_header_counts_overflow` | the section header count includes overflow rows | `VisibilityPolicy` |
+| `M10_unknown_collapses_zero` | `ServerCountUnknown` writes `reported' = "zero"` | `UnknownNotZero` |
+| `M11_single_source_drift` | `PushSnapshot` keeps the stale `legacyTree` on convergence | `SingleSource` |
+
 ## Real TypeScript JSONL trace refinement
 
 `web/src/lib/ux-formal-trace.test.ts` imports the production functions from `web/src/lib/chat-scroll-fsm.ts`
@@ -223,7 +298,7 @@ emitters.
 ## Running it
 
 ```sh
-# Full local opt-in lane for all three models (JDK 17+/21 required; never installs Java):
+# Full local opt-in lane for all four models (JDK 17+/21 required; never installs Java):
 /bin/bash scripts/ci/verify_formal_ux.sh
 
 # Use a preinstalled pinned tla2tools.jar (TLA2TOOLS_JAR wins over TLA_JAR):

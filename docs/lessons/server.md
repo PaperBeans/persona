@@ -3047,6 +3047,13 @@ A controlled Hub restart can come between the database commit and the built-in M
 Keep the matching candidate's pending record while it waits. Claim it by renaming it to the adoption receipt
 before resolving the attempt, so a restart during finalization can still publish the packages and record history.
 
+## Unfinished work needs a reader before a writer, and an unread setting is not "off" (#42316)
+
+The record of an ordinary update's finishing work ships in two releases: first every reader, then the write. A Hub that
+does not know the record would keep it forever and refuse each later update. When the work resumes, settings that could not
+be read must count as a failure: `nodesEnabled` answers false for them, so the packages were skipped, and if the database
+came back a moment later the history was saved and the record that asked for the packages was removed.
+
 ## Notification choices must bind to complete, current options (#5113)
 
 - Display text is not answer data: an alert may clip labels that a runtime would silently accept as a custom answer. Carry complete labels separately, submit indexes with a revision, and map them to the current card's labels before forwarding through resolve. Hash an unambiguous encoding such as JSON; NUL-separated labels collide structurally when a label contains NUL.

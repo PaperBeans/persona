@@ -678,10 +678,14 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 	for key, p := range combined {
 		owners[key] = p.Full
 	}
+	held := repositoryHostsOf(combined)
 	for _, plan := range plans {
 		m := plan.preview.Manifest
 		if errs := claimClashes(m, owners); len(errs) > 0 {
 			return nil, errors.Join(errs...)
+		}
+		if err := checkRepositoryHostClash(m, combined[m.ID].Record.Config, held); err != nil {
+			return nil, err
 		}
 		if errs := r.mcpToolFamilyClashes(m); len(errs) > 0 {
 			return nil, errors.Join(errs...)

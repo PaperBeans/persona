@@ -36,11 +36,13 @@ Don't use GitHub's assign (many people don't have triage permission, and it isn'
 - The current owner is the author of the latest "Claim:" or "Take over:" comment, provided that account hasn't posted "Abandon:" since.
 - **Update**: any new comment by the owner on this issue, or a new push or comment on a linked PR (a PR whose description has `Fixes` / `Closes` / `Refs` for this issue).
 - The claim is valid for 24 hours from the owner's **last update**; after 24 hours with no update, it counts as abandoned.
-- Two people claim at almost the same time: the earlier one wins. After posting your claim, read the comments again; if yours wasn't first, delete it (`gh issue comment <number> --delete-last --yes`) and do something else.
+- If two people claim at almost the same time, the earlier claim wins. Read the comments again after posting.
+  If someone else was first, open your claim by its permalink on the issue. Check the author, text and Agent line
+  (if present), then delete only that comment. Another Agent sharing the account may have posted a later comment.
 
 ## Comment templates
 
-Claim (Agents copy it as is; if a person is doing it, drop the "Agent" line):
+Claim (fill in the fields, omit Acceptance when it does not apply and drop the Agent line for a human):
 
 ```text
 Claim: <what you're doing, one sentence>
@@ -79,49 +81,50 @@ Note: <repro steps, logs, leads, relevant code locations>
 
 ## Commands (Agents can copy these directly)
 
-Run them in the repository directory; `gh` uses the current repository automatically, and gh fills in `{owner}/{repo}` in `gh api` paths. All times are UTC.
+Run each step separately from the repository root. Check the current GitHub account and target repository.
+`gh api` fills in `{owner}/{repo}`. All times are UTC.
 
 ### 1. Check for duplicates
 
+Set the shell variable `keywords` to your search terms.
+
 ```sh
-# Open issues / open PRs about the same thing (searches titles, bodies and comments)
-gh issue list --state open --search "<keywords>"
-gh pr list --state open --search "<keywords>"
+# Include closed issues and PRs, even those closed without merging.
+gh issue list --state all --search "${keywords:?}"
+gh pr list --state all --search "${keywords:?}"
 # Search issues and PRs at once
-gh search issues "<keywords>" --repo "$(gh repo view --json nameWithOwner -q .nameWithOwner)" --state open --include-prs
+gh search issues "${keywords:?}" --repo "$(gh repo view --json nameWithOwner -q .nameWithOwner)" --state open --include-prs
 # Recently closed issues, merged PRs, commits on main: don't redo finished work
-gh issue list --state closed --search "<keywords>" --limit 10
-gh pr list --state merged --search "<keywords>" --limit 10
-git fetch origin && git log origin/main --oneline -i --grep "<keywords>" | head
+gh issue list --state closed --search "${keywords:?}" --limit 10
+gh pr list --state merged --search "${keywords:?}" --limit 10
+git fetch origin && git log origin/main --oneline -i --grep "${keywords:?}" | head
 ```
 
 If you find an issue that means the same thing (whoever created it, however the title is worded), claim it there instead of creating another; if someone else has claimed it, follow the "Take over" rules. Create a new one only if there really is none.
 
 ### 2. Check whether an issue is claimed and whether the claim has expired
 
+Set `issue` to the issue number. Read the full comments to distinguish Agents sharing an account.
+
 ```sh
-gh issue view <number> --comments
-# Only Claim / Progress / Take over / Abandon (time, account, first line)
-gh issue view <number> --json comments --jq '.comments[] | select(.body | test("^(Claim|Progress|Take over|Abandon):")) | "\(.createdAt)  \(.author.login)  \(.body | split("\n")[0])"'
-# PRs linked to this issue and when they were last updated
-gh api 'repos/{owner}/{repo}/issues/<number>/timeline' --paginate --jq '.[] | select(.event == "cross-referenced" and .source.issue.pull_request != null) | .source.issue | "#\(.number)  \(.state)  \(.updated_at)  \(.user.login)  \(.title)"'
+gh issue view "${issue:?Set issue to the issue number}" --comments
+# Use cross-references as leads. Check the PR body and activity against the claim rules above.
+gh api "repos/{owner}/{repo}/issues/${issue:?}/timeline" --paginate --jq '.[] | select(.event == "cross-referenced" and .source.issue.pull_request != null) | .source.issue | "#\(.number)  \(.state)  \(.updated_at)  \(.user.login)  \(.title)"'
 ```
 
 If the author of the latest "Claim:" / "Take over:" hasn't posted "Abandon:" since, and the owner's last comment or the linked PR's last update is within 24 hours: don't work on it; add a note instead.
 
 ### 3. Create an issue
 
-```sh
-gh issue create --title "<one sentence saying what to do>" --label bug --body-file - <<'EOF'
-## Symptom / requirement
-<what it is, why>
+Set `issue_title` to the issue title, `issue_body` to the path of the completed issue description and `issue_label` to `enhancement`
+for features, `bug` for fixes or `documentation` for docs. Explain the requirement or symptom and include steps to reproduce a bug.
+For TestFlight reports, use the separate instructions below.
 
-## Repro
-<steps, logs>
-EOF
+```sh
+gh issue create --title "${issue_title:?}" --label "${issue_label:?}" --body-file "${issue_body:?}"
 ```
 
-Requirements get `enhancement`, fixes get `bug`, docs get `documentation`. The command prints the issue link at the end; the trailing number is the issue number.
+Set `issue` to the number at the end of the returned issue URL.
 
 When creating an issue on the web, choose the `Bug report` or `Feature request` form (`.github/ISSUE_TEMPLATE/`) to add the `bug` / `enhancement` label automatically. Field names and issue bodies are in English. You can also use a blank issue or the command above.
 
@@ -137,45 +140,45 @@ Issues created from TestFlight feedback (crash reports in App Store Connect, tes
   the specific build number and raw attachments; raw logs stay only in a 0600 file on your machine. End the body with a "Privacy handling" section saying what was removed.
   Examples: #752, #1144.
 
+For a crash report, set `redacted_title` and `redacted_body` to the scrubbed title and the path to the scrubbed report.
+
 ```sh
-gh issue create --label bug --label testflight --title "<one sentence describing the symptom>" --body-file <redacted body>
+gh issue create --label bug --label testflight --title "${redacted_title:?}" --body-file "${redacted_body:?}"
 ```
 
 ### 4. Claim, renew, take over, abandon
 
+Choose one [comment template](#comment-templates). Set `comment_file` to the path of the completed comment for this issue.
+Use `Progress:` to renew. Use `Abandon:` only when giving up the work.
+
 ```sh
-gh issue comment <number> --body-file - <<'EOF'
-Claim: <what you're doing>
-Plan: <how you'll change it>
-ETA: <how long>
-Acceptance: <only for UI, settings / defaults or counts: principles from docs/design/PRINCIPLES.md and their evidence>
-Agent: yes (<machine id> / <branch or session>)
-EOF
-
-# Read again after posting to confirm the earliest valid claim is yours (if not, delete yours with --delete-last --yes)
-gh issue view <number> --json comments --jq '.comments[] | select(.body | test("^(Claim|Take over|Abandon):")) | "\(.createdAt)  \(.author.login)  \(.body | split("\n")[0])"'
-
-gh issue comment <number> --body "Progress: <how far you've got, next step, new ETA>"
-gh issue comment <number> --body "Abandon: <how far you got, what's left, where the branch / PR is>"
+gh issue comment "${issue:?}" --body-file "${comment_file:?}" &&
+gh issue view "$issue" --comments
 ```
 
-Take over uses the template above, also posted with `--body-file -`.
+After claiming, [check who claimed first](#what-counts-as-a-valid-claim) before starting.
 
 ### 5. Link the issue when opening a PR
 
+Check that the claim is still yours and the issue still needs work.
+
 ```sh
-# Check once more before opening: the issue's comments, and whether someone already fixed it on main
-gh issue view <number> --comments
-git fetch origin && git merge origin/main   # prefer merge to rebase, see below
-
-gh pr create --title "fix(ios): <English title>" --body-file - <<'EOF'
-<English: what changed and why>
-
-Fixes #<number>
-EOF
+gh issue view "${issue:?}" --comments
 ```
 
-`gh pr create --body-file` skips `.github/pull_request_template.md`; copy its sections (including the design principles self-check when the change touches UI, settings / defaults or counts) into the body yourself.
+On your issue branch, bring in the latest changes. Resolve conflicts before proceeding. Stop if `main` already contains the fix.
+
+```sh
+git fetch origin && git merge origin/main
+```
+
+`gh pr create --body-file` skips the [PR template](../../.github/pull_request_template.md).
+Use a completed copy with the issue link and applicable checks, including the design self-check for UI, settings, defaults or counts.
+Set `pr_title` to the English title and `pr_body` to that copy's path.
+
+```sh
+gh pr create --title "${pr_title:?}" --body-file "${pr_body:?}"
+```
 
 - Updating a PR branch with `main`: prefer `git merge origin/main` on the branch to a rebase. PRs are squash-merged, so the merge commit never reaches `main`;
   conflicts are resolved once instead of once per commit, and the push is a plain push with no force while other Agents work in the repository (#5988).

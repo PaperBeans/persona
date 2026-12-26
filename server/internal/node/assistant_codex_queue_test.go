@@ -247,7 +247,7 @@ func TestAssistantCodexSendNowStartsPausedQueue(t *testing.T) {
 // the omitted entry is deleted.
 func TestAssistantCodexEditQueueDelete(t *testing.T) {
 	n, _, _, _, q := newAssistantCodexQueueProc(t, "a", "b", "c")
-	answer, err := n.assistantEditQueue(context.Background(), testThread, []int{0, 2})
+	answer, err := n.assistantEditQueue(context.Background(), testThread, []int{0, 2}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,7 @@ func TestAssistantCodexEditQueueDelete(t *testing.T) {
 // and the original inputs.
 func TestAssistantCodexEditQueueReorder(t *testing.T) {
 	n, _, _, _, q := newAssistantCodexQueueProc(t, "a", "b", "c")
-	answer, err := n.assistantEditQueue(context.Background(), testThread, []int{1, 0})
+	answer, err := n.assistantEditQueue(context.Background(), testThread, []int{1, 0}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,13 +295,13 @@ func TestAssistantCodexEditQueueReorder(t *testing.T) {
 
 func TestAssistantCodexEditQueueRejectsBadIndexes(t *testing.T) {
 	n, _, _, _, _ := newAssistantCodexQueueProc(t, "a", "b", "c")
-	if _, err := n.assistantEditQueue(context.Background(), testThread, []int{5}); refusalCode(err) != "queue_changed" {
+	if _, err := n.assistantEditQueue(context.Background(), testThread, []int{5}, nil); refusalCode(err) != "queue_changed" {
 		t.Fatalf("out-of-range = %v, want queue_changed", err)
 	}
-	if _, err := n.assistantEditQueue(context.Background(), testThread, []int{0, 0}); refusalCode(err) != "queue_changed" {
+	if _, err := n.assistantEditQueue(context.Background(), testThread, []int{0, 0}, nil); refusalCode(err) != "queue_changed" {
 		t.Fatalf("duplicate index = %v, want queue_changed", err)
 	}
-	if _, err := n.assistantEditQueue(context.Background(), testThread, nil); err != nil {
+	if _, err := n.assistantEditQueue(context.Background(), testThread, nil, nil); err != nil {
 		t.Fatalf("keep nothing deletes all without refusal: %v", err)
 	}
 }
@@ -352,7 +352,7 @@ func TestAssistantCodexQueueConcurrentAccess(t *testing.T) {
 		go func() { defer wg.Done(); _ = n.assistantSendNow(context.Background(), testThread) }()
 		go func() {
 			defer wg.Done()
-			_, _ = n.assistantEditQueue(context.Background(), testThread, []int{0})
+			_, _ = n.assistantEditQueue(context.Background(), testThread, []int{0}, nil)
 		}()
 	}
 	wg.Wait()

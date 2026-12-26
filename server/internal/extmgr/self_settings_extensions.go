@@ -687,6 +687,9 @@ func (h *Manager) setExtensionSettings(id, title string, v json.RawMessage) (*se
 	if len(lines) == 0 {
 		return &selfChange{summary: ss(l, "no_change", i18n.Args{"title": title})}, nil
 	}
+	if h.extensions.reg.RepositoryAddressMoves(context.Background(), p, raw) { // said before it is approved, not only after
+		lines = append(lines, i18n.T(l, "extension-status.repository_address_warning"))
+	}
 	patchedBefore := map[string]json.RawMessage{}
 	patchedAfter := map[string]json.RawMessage{}
 	for k := range patch {
@@ -744,6 +747,9 @@ func (h *Manager) setExtensionSettings(id, title string, v json.RawMessage) (*se
 				return "", settingsError(err)
 			}
 			out := title + " updated; " + extensionDisplayName(p) + " restarts with them."
+			if now := reg.Snapshot(id); p.Record.Enabled && now != nil && !now.Record.Enabled {
+				out = title + " updated; " + extensionDisplayName(p) + " is switched off because its repository address changed. The user enters the secret for the new address, checks the permissions and switches it on in Settings › Extensions."
+			}
 			if len(cleared) > 0 {
 				out += " Secrets bound to the old settings were deleted: " + strings.Join(cleared, ", ") + "."
 			}

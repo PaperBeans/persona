@@ -673,3 +673,343 @@ describe("ChatView U7 branch rewind", () => {
     expect(getFeedState().feeds[conversation]?.some((item) => item.id === "f-view-late-stale")).toBe(false);
   });
 });
+
+describe("ChatView U7 branch rewind with unloaded earlier history", () => {
+  const legacyNotice = (id: string, conversation: string, at: string, text: string, after: string): FeedItem => ({
+    id, conversation, at, kind: "notice", body: { text }, after_item_id: after,
+  });
+  const renderWindow = async (conversation: string, transcript: Item[], cards: FeedItem[], hasMore = true) => {
+    receiveFeedItems(cards);
+    transcriptState.reset({ items: transcript, hasMore, loading: false, firstRead: true, history: "h1", replaceEpoch: 0 });
+    upsertSession({ machine_id: "m", session_id: conversation, title: "Persona", status: "idle", state: "idle", assistant: true } as Session);
+    act(() => root.render(<ChatView mid="m" sid={conversation} assistant />));
+    await settle();
+  };
+  const windowFixtures = (conversation: string) => {
+    const u1 = userItem("u1", 1, "U7 window earlier question one", "2026-12-20T10:00:01Z", 1);
+    const u2 = userItem("u2", 2, "U7 window earlier question two", "2026-12-20T10:00:02Z", 2);
+    const u3 = userItem("u3", 3, "U7 window earlier question three", "2026-12-20T10:00:03Z", 3);
+    const u4 = userItem("u4", 4, "U7 window question four", "2026-12-20T10:00:04Z", 4);
+    const u5 = userItem("u5", 5, "U7 window retracted question five", "2026-12-20T10:00:05Z", 5);
+    const u6 = userItem("u6", 6, "U7 window forward question six", "2026-12-20T10:06:00Z", 6);
+    // Divergent coordinate spaces: c1's independent feed counter (44) is far above transcript toTurn (4), and
+    // tail7's independent feed counter (1) is below it.
+    const f4 = notice("f4", conversation, "2026-12-20T10:00:04.100Z", "U7 window retained card", 71, "u4");
+    const f5 = notice("f5", conversation, "2026-12-20T10:00:05.100Z", "U7 window retracted card", 72, "u5");
+    const c1 = notice("c1", conversation, "2026-12-20T10:00:01.100Z", "U7 window older causal card", 44, "u1");
+    const legacyC1 = legacyNotice("legacy-c1", conversation, "2026-12-20T10:00:01.200Z", "U7 window older legacy card", "u1");
+    const c3 = notice("c3", conversation, "2026-12-20T10:00:03.100Z", "U7 window older card three", 33, "u3");
+    const c4 = notice("c4", conversation, "2026-12-20T10:00:04.050Z", "U7 window card four", 34, "u4");
+    const tail7: FeedItem = {
+      id: "tail-7", conversation, at: "2026-12-20T10:05:02Z", kind: "notice",
+      body: { text: "U7 window unloaded tail card" }, after_item_id: "u7", causal_seq: 1, causal_epoch: 1,
+    };
+    const staleTurn: FeedItem = {
+      id: "stale-turn-5", conversation, at: "2026-12-20T10:05:01Z", kind: "notice",
+      body: { text: "U7 window stale turn card" }, turn_id: "u5", causal_seq: 90, causal_epoch: 1,
+    };
+    return { u1, u2, u3, u4, u5, u6, f4, f5, c1, legacyC1, c3, c4, tail7, staleTurn };
+  };
+
+  it("defers a divergent-coordinate older card that arrives before its anchor and promotes it when u1 loads", async () => {
+    const conversation = "u7-chat-rewind-earlier-feed-first";
+    const fx = windowFixtures(conversation);
+    await renderWindow(conversation, [fx.u4, fx.u5], [fx.f4, fx.f5]);
+    expect(host.textContent).toContain("U7 window retained card");
+    expect(host.textContent).toContain("U7 window retracted card");
+
+    await act(async () => {
+      transcriptState.update({ items: [fx.u4] });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["f4"]);
+    expect(host.textContent).not.toContain("U7 window retracted card");
+
+    await act(async () => {
+      receiveFeedItems([fx.c1, fx.legacyC1, fx.tail7, fx.staleTurn, { ...fx.f5, at: "2026-12-20T10:05:00Z" }]);
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    // Unknown anchors stay deferred and invisible; retracted replays are dropped.
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["f4"]);
+    const before = host.textContent ?? "";
+    expect(before).not.toContain("U7 window older causal card");
+    expect(before).not.toContain("U7 window older legacy card");
+    expect(before).not.toContain("U7 window unloaded tail card");
+    expect(before).not.toContain("U7 window stale turn card");
+    expect(before).not.toContain("U7 window retracted card");
+
+    await act(async () => {
+      transcriptState.update({ items: [fx.u1, fx.u2, fx.u3, fx.u4], hasMore: false });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["c1", "legacy-c1", "f4"]);
+    const after = host.textContent ?? "";
+    expect(after).toContain("U7 window earlier question one");
+    expect(after).toContain("U7 window older causal card");
+    expect(after).toContain("U7 window older legacy card");
+    expect(after).not.toContain("U7 window unloaded tail card");
+    expect(after).not.toContain("U7 window stale turn card");
+    expect(after).not.toContain("U7 window retracted card");
+  });
+
+  it("keeps a divergent-coordinate older card when the earlier transcript page loads before the feed page", async () => {
+    const conversation = "u7-chat-rewind-earlier-transcript-first";
+    const fx = windowFixtures(conversation);
+    await renderWindow(conversation, [fx.u4, fx.u5], [fx.f4, fx.f5]);
+    await act(async () => {
+      transcriptState.update({ items: [fx.u4] });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    await act(async () => {
+      transcriptState.update({ items: [fx.u1, fx.u2, fx.u3, fx.u4], hasMore: false });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    expect(host.textContent).not.toContain("U7 window older causal card");
+    await act(async () => {
+      receiveFeedItems([fx.c1, fx.legacyC1, fx.tail7, fx.staleTurn]);
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["c1", "legacy-c1", "f4"]);
+    const after = host.textContent ?? "";
+    expect(after).toContain("U7 window older causal card");
+    expect(after).toContain("U7 window older legacy card");
+    expect(after).not.toContain("U7 window unloaded tail card");
+    expect(after).not.toContain("U7 window stale turn card");
+  });
+
+  it("defers an already-stored older-history card across rewind and promotes it after u1 loads", async () => {
+    const conversation = "u7-chat-rewind-earlier-stored";
+    const fx = windowFixtures(conversation);
+    await renderWindow(conversation, [fx.u4, fx.u5], [fx.c1, fx.legacyC1, fx.f4, fx.f5]);
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["c1", "legacy-c1", "f4", "f5"]);
+
+    await act(async () => {
+      transcriptState.update({ items: [fx.u4] });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["f4"]);
+    expect(host.textContent).not.toContain("U7 window older causal card");
+    expect(host.textContent).not.toContain("U7 window older legacy card");
+
+    await act(async () => {
+      receiveFeedItems([fx.tail7, fx.staleTurn, fx.f5]);
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["f4"]);
+
+    await act(async () => {
+      transcriptState.update({ items: [fx.u1, fx.u2, fx.u3, fx.u4], hasMore: false });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["c1", "legacy-c1", "f4"]);
+    const after = host.textContent ?? "";
+    expect(after).toContain("U7 window older causal card");
+    expect(after).toContain("U7 window older legacy card");
+    expect(after).not.toContain("U7 window unloaded tail card");
+    expect(after).not.toContain("U7 window stale turn card");
+    expect(after).not.toContain("U7 window retracted card");
+  });
+
+  it("keeps a forward-anchor card across history exhaustion until its transcript item arrives", async () => {
+    const conversation = "u7-chat-rewind-forward-race";
+    const fx = windowFixtures(conversation);
+    const forward: FeedItem = {
+      id: "f6", conversation, at: "2026-12-20T10:06:00.100Z", kind: "notice",
+      body: { text: "U7 window forward anchored card" }, after_item_id: "u6", causal_seq: 66, causal_epoch: 1,
+    };
+    const vanished: FeedItem = {
+      id: "f-gone", conversation, at: "2026-12-20T10:06:01Z", kind: "notice",
+      body: { text: "U7 window vanished forward card" }, after_item_id: "u-gone", causal_seq: 67, causal_epoch: 1,
+    };
+    const newerEpoch: FeedItem = {
+      id: "f-new-epoch", conversation, at: "2026-12-20T10:06:02Z", kind: "notice",
+      body: { text: "U7 window newer epoch card" }, after_item_id: "u9", causal_seq: 1, causal_epoch: 2,
+    };
+    await renderWindow(conversation, [fx.u4, fx.u5], [fx.f4, fx.f5], false);
+    await act(async () => {
+      transcriptState.update({ items: [fx.u4] });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    await act(async () => {
+      receiveFeedItems([forward, vanished, newerEpoch]);
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["f4", "f-new-epoch"]);
+    const before = host.textContent ?? "";
+    expect(before).not.toContain("U7 window forward anchored card");
+    expect(before).not.toContain("U7 window vanished forward card");
+
+    await act(async () => {
+      transcriptState.update({ items: [fx.u4, fx.u6] });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["f4", "f6", "f-new-epoch"]);
+    const after = host.textContent ?? "";
+    expect(after).toContain("U7 window forward anchored card");
+    expect(after).not.toContain("U7 window vanished forward card");
+  });
+
+  it("reclassifies deferred cards across chained rewinds while retiring newly retracted cards", async () => {
+    const conversation = "u7-chat-rewind-chained-earlier";
+    const fx = windowFixtures(conversation);
+    await renderWindow(conversation, [fx.u4, fx.u5], [fx.f4, fx.f5, fx.c1, fx.legacyC1, fx.c3, fx.c4]);
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual([
+      "c1", "legacy-c1", "c3", "c4", "f4", "f5",
+    ]);
+
+    await act(async () => {
+      transcriptState.update({ items: [fx.u4] });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["c4", "f4"]);
+    const afterFirst = host.textContent ?? "";
+    expect(afterFirst).not.toContain("U7 window older causal card");
+    expect(afterFirst).not.toContain("U7 window older card three");
+    expect(afterFirst).not.toContain("U7 window retracted card");
+
+    await act(async () => {
+      transcriptState.update({ items: [fx.u3, fx.u4] });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["c3", "c4", "f4"]);
+    const afterPage = host.textContent ?? "";
+    expect(afterPage).toContain("U7 window older card three");
+    expect(afterPage).not.toContain("U7 window older causal card");
+    expect(afterPage).not.toContain("U7 window older legacy card");
+
+    await act(async () => {
+      transcriptState.update({ items: [fx.u1, fx.u2], hasMore: false });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["c1", "legacy-c1"]);
+    const after = host.textContent ?? "";
+    expect(after).toContain("U7 window older causal card");
+    expect(after).toContain("U7 window older legacy card");
+    expect(after).not.toContain("U7 window older card three");
+    expect(after).not.toContain("U7 window card four");
+    expect(after).not.toContain("U7 window retained card");
+    expect(after).not.toContain("U7 window retracted card");
+  });
+
+  it("hides a vanished unknown anchor on a full-window rewrite with no unloaded earlier history", async () => {
+    const conversation = "u7-chat-rewind-full-window-vanished";
+    const u1 = userItem("u1", 1, "U7 full window kept question", "2026-12-20T10:00:01Z", 1);
+    const u2 = userItem("u2", 2, "U7 full window removed question", "2026-12-20T10:00:02Z", 2);
+    const f1 = notice("f1", conversation, "2026-12-20T10:00:01.100Z", "U7 full window kept card", 71, "u1");
+    const f2 = notice("f2", conversation, "2026-12-20T10:00:02.100Z", "U7 full window removed card", 72, "u2");
+    const ghost: FeedItem = {
+      id: "ghost", conversation, at: "2026-12-20T10:00:01.500Z", kind: "notice",
+      body: { text: "U7 full window vanished card" }, after_item_id: "u-missing", causal_seq: 1, causal_epoch: 1,
+    };
+    receiveFeedItems([f1, f2]);
+    transcriptState.reset({ items: [u1, u2], hasMore: false, loading: false, firstRead: true, history: "h1", replaceEpoch: 0 });
+    upsertSession({ machine_id: "m", session_id: conversation, title: "Persona", status: "idle", state: "idle", assistant: true } as Session);
+    act(() => root.render(<ChatView mid="m" sid={conversation} assistant />));
+    await settle();
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["f1", "f2"]);
+
+    await act(async () => {
+      transcriptState.update({ items: [u1] });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["f1"]);
+
+    await act(async () => {
+      receiveFeedItems([ghost]);
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["f1"]);
+    expect(host.textContent).not.toContain("U7 full window vanished card");
+  });
+
+  it("keeps a newer-epoch forward card immediately and promotes a same-epoch forward card when u6 arrives", async () => {
+    const conversation = "u7-chat-rewind-post-forward";
+    const fx = windowFixtures(conversation);
+    const newEpoch = notice("f-new-epoch", conversation, "2026-12-20T10:06:01Z", "U7 forward new epoch card", 1, "u9", 2);
+    const forward = notice("f-forward", conversation, "2026-12-20T10:06:02Z", "U7 forward anchored card", 66, "u6", 1);
+    const forwardSameId = notice("f-forward-same", conversation, "2026-12-20T10:06:03Z", "U7 forward same epoch card", 67, "u6", 1);
+    await renderWindow(conversation, [fx.u4, fx.u5], [fx.f4, fx.f5], false);
+    await act(async () => {
+      transcriptState.update({ items: [fx.u4] });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    await act(async () => {
+      receiveFeedItems([newEpoch, forward, forwardSameId]);
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["f4", "f-new-epoch"]);
+
+    await act(async () => {
+      transcriptState.update({ items: [fx.u4, fx.u6] });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual([
+      "f4", "f-new-epoch", "f-forward", "f-forward-same",
+    ]);
+    const after = host.textContent ?? "";
+    expect(after).toContain("U7 forward new epoch card");
+    expect(after).toContain("U7 forward anchored card");
+    expect(after).toContain("U7 forward same epoch card");
+    expect(after).not.toContain("U7 forward retracted card");
+  });
+
+  it("keeps earlier-history results across a later clear boundary without reviving pre-clear cards", async () => {
+    const conversation = "u7-chat-rewind-clear-earlier";
+    const fx = windowFixtures(conversation);
+    await renderWindow(conversation, [fx.u4, fx.u5], [fx.f4, fx.f5]);
+    await act(async () => {
+      transcriptState.update({ items: [fx.u4] });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    await act(async () => {
+      transcriptState.update({ items: [fx.u1, fx.u2, fx.u3, fx.u4], hasMore: false });
+      receiveFeedItems([fx.c1, fx.legacyC1]);
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["c1", "legacy-c1", "f4"]);
+    expect(host.textContent).toContain("U7 window older causal card");
+
+    await act(async () => {
+      setFeedClearBoundary(conversation, { at: "2026-12-20T10:05:00Z", seq: 202 });
+      transcriptState.update({ items: [], history: "h-clear", clearFloorSeq: 202, replaceEpoch: 1 });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    expect(getFeedState().feeds[conversation]?.filter((item) => item.causal_epoch === 1) ?? []).toEqual([]);
+    const u9 = userItem("u9", 203, "U7 clear earlier post question", "2026-12-20T10:06:00Z", 203);
+    const post = notice("f-post", conversation, "2026-12-20T10:06:01Z", "U7 clear earlier post card", 204, "u9", 3);
+    await act(async () => {
+      transcriptState.update({ items: [u9], history: "h-clear", clearFloorSeq: 202, replaceEpoch: 1 });
+      receiveFeedItems([post]);
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await settle();
+    expect(getFeedState().feeds[conversation]?.map((item) => item.id)).toEqual(["f-post"]);
+    const after = host.textContent ?? "";
+    expect(after).toContain("U7 clear earlier post card");
+    expect(after).not.toContain("U7 window older causal card");
+    expect(after).not.toContain("U7 window older legacy card");
+  });
+});

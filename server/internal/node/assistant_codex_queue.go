@@ -147,7 +147,7 @@ func (d w123SendNowDeps) NotifySessions() { d.n.notifySessions() }
 // assistantEditQueue against the Codex persistent queue: omitted entries are
 // deleted, and a reorder deletes the moved suffix and re-adds the kept entries
 // in the new order with their original inputs (#40262).
-func (n *Node) assistantCodexEditQueue(ctx context.Context, p *assistantProc, keep []int) (proto.QueueEdit, error) {
+func (n *Node) assistantCodexEditQueue(ctx context.Context, p *assistantProc, keep []int, expected []string) (proto.QueueEdit, error) {
 	c := p.cx
 	if c == nil {
 		return proto.QueueEdit{}, refusal("queue_unsupported", "this conversation's agent takes messages as they come: nothing waits", nil)
@@ -158,5 +158,5 @@ func (n *Node) assistantCodexEditQueue(ctx context.Context, p *assistantProc, ke
 	if thread == "" {
 		return proto.QueueEdit{}, refusal("nothing_queued", "nothing is queued for the conversation any more", nil)
 	}
-	return nodeassistant.CodexEditQueue(ctx, w123QueueCall(c), w123SendNowDeps{n: n, c: c, p: p}, thread, keep, func() string { return newUUID() })
+	return nodeassistant.CodexEditQueue(ctx, w123QueueCall(c), w123SendNowDeps{n: n, c: c, p: p}, thread, keep, expected, func() string { return newUUID() })
 }

@@ -88,10 +88,8 @@ func LinkBotRuns(list []proto.Session, homes *BotHomes) {
 			}
 		}
 	}
-	listed := make(map[string]bool, len(list))
 	for i := range list {
 		s := &list[i]
-		listed[s.SessionID] = true
 		if b := s.Bot(); b != nil && b.Home && s.Host == proto.EngineOrca {
 			folder := firstOf(s.Cwd, s.WorkspaceCwd)
 			if folder != "" {
@@ -104,7 +102,11 @@ func LinkBotRuns(list []proto.Session, homes *BotHomes) {
 		}
 	}
 	if len(allHomes) == 0 {
-		return
+		return // no bot home known (from the bridge or a listed Orca Home Chat): nothing to fold, so no index of the list
+	}
+	listed := make(map[string]bool, len(list))
+	for i := range list {
+		listed[list[i].SessionID] = true
 	}
 	for i := range list {
 		s := &list[i]

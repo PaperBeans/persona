@@ -302,6 +302,16 @@ func gapsInAudioSpans(held [][2]float64, from, to float64) [][2]float64 {
 	return out
 }
 
+// transcriptionGaps is the audio of a recording that ends at end (0: with its
+// last audio) the hub does not hold, given the spans it does; never nil.
+func transcriptionGaps(spans [][2]int64, end float64) [][2]float64 {
+	held := spansToSeconds(spans)
+	if gaps := gapsInAudioSpans(held, 0, audioGapsTo(held, end)); gaps != nil {
+		return gaps
+	}
+	return [][2]float64{}
+}
+
 func audioGapsTo(held [][2]float64, end float64) float64 {
 	if end > 0 {
 		if math.IsInf(end, 0) || end >= float64(maxAudioSeconds) {
@@ -335,6 +345,9 @@ func (a *recordingAPI) handleAudioPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	// The final pass starts under the same lock: audio answered 200 is in it.
+	unlock := a.app.lockPhoneID(id)
+	defer unlock()
 	state, err := a.readAudioRecord(r.Context(), id)
 	if err != nil {
 		writeMeetingRouteError(w, err)
@@ -384,15 +397,11 @@ func (a *recordingAPI) handleAudioPut(w http.ResponseWriter, r *http.Request) {
 		writeAudioPutError(w, err)
 		return
 	}
-	held := spansToSeconds(st.Spans())
 	end := 0.0
 	if state.transcription != nil {
 		end = state.transcription.End
 	}
-	gaps := gapsInAudioSpans(held, 0, audioGapsTo(held, end))
-	if gaps == nil {
-		gaps = [][2]float64{}
-	}
+	gaps := transcriptionGaps(st.Spans(), end)
 	// Keep meeting.json's transcription gaps current (best effort, as legacy
 	// refreshGaps computes them even if the meeting write fails).
 	if writer, ok := a.app.docs.(audioTranscriptionWriter); ok && writer != nil {
@@ -944,12 +953,7 @@ func (a *recordingAPI) handleAudioSocket(w http.ResponseWriter, r *http.Request)
 				if latest.transcription != nil {
 					end = latest.transcription.End
 				}
-				heldNow := spansToSeconds(synced.Spans())
-				gapsNow := gapsInAudioSpans(heldNow, 0, audioGapsTo(heldNow, end))
-				if gapsNow == nil {
-					gapsNow = [][2]float64{}
-				}
-				_ = writer.SetTranscriptionGaps(ctx, id, gapsNow)
+				_ = writer.SetTranscriptionGaps(ctx, id, transcriptionGaps(synced.Spans(), end))
 			}
 			if a.app.capture != nil {
 				a.app.capture.IngestPhoneAudio(ctx, id, raw)
@@ -1028,6 +1032,7 @@ func (a *recordingAPI) handleAudioSocket(w http.ResponseWriter, r *http.Request)
 				_ = a.app.capture.CloseLiveTranscription(closeCtx, id)
 				closeCancel()
 			}
+			a.detachPhone(id, p) // nothing more comes: the final pass need not wait for the close
 			a.app.kickFinal(ctx, id)
 			p.closeWith(websocket.StatusNormalClosure)
 			return

@@ -665,7 +665,7 @@ export struct PhoneSettingsOptions {
   }
   build() {
     if (this.page === 'phone_agent_templates') {
-      PhoneAgentSettingsPage({ model: this.model, page: this.page, elevated: this.elevated, onTemplateApplied: () => this.onTemplateApplied() })
+      PhoneAgentSettingsPage({ model: this.model, page: this.page, elevated: this.elevated, onTemplateApplied: () => this.onTemplateApplied(), onOpenPage: (nextPage: string) => this.onOpen(nextPage) })
     } else List() {
       if (this.page === 'phone_agent_options') {
         PhoneDefaultPermissionSection({model:this.model,elevated:this.elevated,emptyInset:17.5})

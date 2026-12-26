@@ -1161,7 +1161,13 @@ func (r UndeliveredReason) Valid() bool {
 type QueueEdit struct {
 	Queue  []string  `json:"queue"`
 	Images [][]Image `json:"images,omitempty"`
+	// ClientMsgID names the message session.queue.withdraw took back, the only one in Queue.
+	ClientMsgID wireids.ClientMsgID `json:"client_msg_id,omitempty"`
 }
+
+// MethodSessionQueueWithdraw takes back one message by its client_msg_id. It is no form of session.queue.edit: a node
+// that knows positions only must refuse it, not read a missing keep list as an empty one.
+const MethodSessionQueueWithdraw = "session.queue.withdraw"
 
 // ServiceTier is an advertised running-session speed or a native Codex catalog tier.
 type ServiceTier struct {

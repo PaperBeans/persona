@@ -203,10 +203,23 @@ func newFakeAudio(t *testing.T) (*fakeAudioServer, *audioport.Client) {
 		if !auth(w, r) {
 			return
 		}
-		w.Header().Set("X-Audio-From", r.URL.Query().Get("from"))
-		w.Header().Set("X-Audio-Next", r.URL.Query().Get("from"))
-		w.Header().Set("X-Audio-EOF", "true")
+		// Silence for the held span the read starts in, as the host answers: nothing at a hole.
+		from, _ := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
+		most, _ := strconv.ParseInt(r.URL.Query().Get("max_bytes"), 10, 64)
+		f.mu.Lock()
+		next, eof := from, true
+		for _, s := range f.spans {
+			if s[0] <= from && from < s[1] {
+				next = min(s[1], from+most/2)
+			}
+			eof = eof && s[1] <= from
+		}
+		f.mu.Unlock()
+		w.Header().Set("X-Audio-From", strconv.FormatInt(from, 10))
+		w.Header().Set("X-Audio-Next", strconv.FormatInt(next, 10))
+		w.Header().Set("X-Audio-EOF", strconv.FormatBool(eof))
 		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(make([]byte, 2*(next-from)))
 	})
 	mux.HandleFunc("/audio/final", func(w http.ResponseWriter, r *http.Request) {
 		if !auth(w, r) {

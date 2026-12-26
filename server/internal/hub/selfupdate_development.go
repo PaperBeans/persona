@@ -101,7 +101,7 @@ func (u *updater) developmentRequestConfig() *update.DevelopmentConfig {
 func (u *updater) developmentLocked() bool { return u.settings.Source == "web-dev" }
 
 func (u *updater) adoptionUnresolved() bool {
-	return updateprogram.AdoptionUnresolved(u.dir)
+	return update.AdoptionUnresolved(u.dir)
 }
 
 func (u *updater) autoLocked() bool {

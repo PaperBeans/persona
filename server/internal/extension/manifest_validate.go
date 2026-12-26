@@ -221,6 +221,9 @@ func (m *Manifest) validate(installed bool) error {
 			if err := checkReservedRepositoryHosts(m, true); err != nil {
 				bad("contributes.%v", err)
 			}
+			for _, err := range m.checkRepositoryHostSettings() {
+				bad("contributes.%v", err)
+			}
 		}
 		if name == "deployment_verifiers" {
 			// One (environment, repository) or (environment, host) pair is one verifier's, within a manifest as

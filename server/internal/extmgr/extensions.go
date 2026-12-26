@@ -843,13 +843,7 @@ func hasUnconfirmedUpgrade(dir string, build update.Build) bool {
 
 func hasHubUpgradeMarker(home string) bool {
 	updateDir := filepath.Join(home, "update")
-	if update.HasPendingRecovery(updateDir) {
-		return true
-	}
-	if _, err := os.Lstat(update.DevelopmentAdoptionPath(updateDir)); !errors.Is(err, os.ErrNotExist) {
-		return true
-	}
-	return false
+	return update.HasPendingRecovery(updateDir) || update.AdoptionUnresolved(updateDir)
 }
 
 // hasHubRollbackMarker reports whether a rollback marker (update/rolledback.json) is present for dir

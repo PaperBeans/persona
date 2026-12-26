@@ -421,13 +421,13 @@ func TestAgyDirectReadSteeredClearsWakeAndCompactStateFixes(t *testing.T) {
 		if err := f.call("session.items", map[string]any{"session_id": subSID, "limit": 50}, &page); err != nil {
 			t.Fatalf("session.items: %v", err)
 		}
-		if !strings.HasSuffix(page.History, ":projection-v3") {
-			t.Fatalf("history token = %q, want :projection-v3 suffix", page.History)
+		if !strings.HasSuffix(page.History, ":projection-v4") {
+			t.Fatalf("history token = %q, want :projection-v4 suffix", page.History)
 		}
 		if idx := itemIndex(page.Items, func(it proto.Item) bool { return it.Role == "assistant" && it.Text == "Done." }); idx < 0 {
 			t.Fatalf("assistant items did not strip leaked Swarm hint: %+v", page.Items)
 		}
-		preFixHistory := strings.Replace(page.History, ":projection-v3", ":projection-v2", 1)
+		preFixHistory := strings.Replace(page.History, ":projection-v4", ":projection-v3", 1)
 		var watchRes struct{}
 		if err := f.call("session.watch", map[string]any{"session_id": subSID, "since_seq": page.ToSeq, "history": preFixHistory}, &watchRes); err != nil {
 			t.Fatalf("session.watch: %v", err)

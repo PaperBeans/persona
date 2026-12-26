@@ -559,8 +559,8 @@ resolved. Generation 1 still accepts ordinary program restores.
 
 If confirmation stops after the cutover resolves, keep
 `update/development/adopting.json`. The installed candidate uses that receipt to resume
-package publication, history recording and detached Web cleanup. Serving continues on the
-confirmed build.
+package publication, history recording and detached Web cleanup, at the next start or update check.
+Serving continues on the confirmed build.
 
 1. Disable development automation. Stop every data writer and the Hub through their original
    service controls (including its socket/edge), and preserve the failed attempt's markers/logs.
@@ -1315,7 +1315,24 @@ Download → Verify → Prepare → Wait for idle → Replace → Restart → Co
    - The database is connected;
    - Every machine that was online before restart reconnects within 2 minutes (offline machines do not count).
    After confirmation cleanup, a local slot checks every 30 seconds for idle before [refreshing the replaced edge](hub-restart.md#blue-green-switching-the-hubs-edge-internalhubedge).
+   An ordinary confirmation still deletes `pending.json` first and keeps no record of the work after it. This version already reads
+   such a record (below), so that a later one can start writing it.
    This separate handoff never uses the earlier **Update Now** override. The replacement edge advertises its own controlled cutover protocol.
+
+   **Finishing record**: `update/development/adopting.json` with `install_complete: true` and either no `controlled_attempt` or one
+   that the switch journal has resolved belongs to a *confirmed* update whose node packages, history or cleanup are not done. While
+   its attempt is still `committed`, the same file belongs to an update that waits for *confirmation*, and only confirming may go on.
+   - The build it installed takes the work up when it starts and at every update check. One goroutine does it at a time.
+   - The packages can be published again without a change, and the history keeps one entry per installation (source, build, commit
+     and start time). The file goes last, and `<build>/` only after it.
+   - If publishing a release's packages, saving the history or removing the file fails, the file and `<build>/` stay, and the update
+     status shows the reason until a later try succeeds. A development build whose packages fail is recorded with that reason and
+     finished, because the next development build brings its own.
+   - When the packages can never be published (a damaged release, for example), turn off automatic node updates. The next check then
+     finishes without them, and a newer release can be installed.
+   - Until the file is gone, new updates, `hub switch`, `deploy.sh`, a Manager that follows the Hub's programs and the conversion of
+     reused tools all wait, whatever the file says (`update.AdoptionUnresolved`). A file for another build is never finished or removed
+     automatically.
 8. **Rollback**, two layers:
    - **The new process itself**: if conditions are not met within 2 minutes, or startup count exceeds 3 (repeated crashes under a service manager), replace with `.prev` and `exec` it.
      If the startup count cannot be written to `pending.json` (disk full, read-only, wrong directory owner), roll back immediately too: without a stored count, repeated crashes can never reach 3 (#2613).

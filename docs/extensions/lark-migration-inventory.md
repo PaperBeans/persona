@@ -69,6 +69,7 @@ Paths are relative to `server/internal/modules/lark`. The prefixes `all/` and `e
 | B-L12b | Turn streaming | core.go, progress.go, stream.go, turn.go, cot.go, cot_worker.go, timings.go, feishubot/cot.go | One writer per run and agent message. Keep the selected worker or synchronous cursor through fold, recall, restart and final answer. Drain workers before replacement. |
 | B-L12c | Push delivery | push.go, card_design.go, feishubot/source_answer.go | One keyed push or mirror destination per notice. Keep retry state, result card limits and inline or file fallback on the same delivery. |
 | B-L13 | Provider activation | module.go, all/lark.go, all/node/lark.go | Switch the module, assistant layer and node providers together only after every domain has drained. Verify disabled, pruned, upgrade and rollback paths. |
+| B-L13 | Provider activation | extensions/lark/program.go, extensions/lark/cmd/lark/main.go | The candidate that will take over. It reports that it is not enabled, and no host registers it. See [Moving to a standalone extension](lark-migration.md#moving-to-a-standalone-extension). |
 
 B-L12 is split into B-L12a, B-L12b and B-L12c. Review each separately. B-L14 owns deletion after B-L13 proves the replacement
 and rollback paths. Remove the retired module files, nine host adapters and unused ports as their callers disappear.
@@ -209,6 +210,7 @@ both `persona_without_lark` and `persona_core_only` builds.
 | A-L03 | all/lark.go | cliport.Provider.NewRunner | Construct the configured runner. |
 | B-L01 | all/lark.go | cliport.Provider.NewConnector | Publish the connector for the selected profile. |
 | A-L02 | all/node/lark.go | init, larkgateport.Provide, larkgate.New | Install one stateless rule set on the node. |
+| B-L13 | extensions/lark/program.go | Program, Run | Serve the one status page over the extension protocol. Neither has a caller in the server. |
 | B-L13 | module.go | NewModule, Module.Info, Module.Register, h.AddHubRoute | One registration loop for the four manifest routes under /api/v1/assistant/feishu. |
 | B-L11 | module.go | routeCompanions=core.putCompanions, routeNotices=core.getNotices | PUT companions replaces the list. GET notices follows one boot and sequence. |
 | B-L11 | module.go | routeNoticesAction=core.postNoticesAction, routeWorkbenchPost=core.postWorkbench | POST notices/action or workbench through the request layer. Approvals stay in the owner chat. |

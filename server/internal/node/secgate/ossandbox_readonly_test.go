@@ -63,6 +63,7 @@ func TestEvaluateWithOSSandboxAllowsReadonlyCommandsAndKeepsRedlines(t *testing.
 		`gh issue list --search 'hub.json'`,
 		`go list -export=false ./...`,
 		`go list -json=ImportPath,Dir ./...`,
+		`go doc crypto/hkdf.Key`,
 	} {
 		if v := EvaluateWithOSSandbox("Bash", "", bash(cmd), cwd); !v.Allowed {
 			t.Errorf("OS-sandboxed Bash %q denied (%s: %s), want allowed", cmd, v.Code, v.Subject)
@@ -105,8 +106,10 @@ func TestEvaluateWithOSSandboxAllowsReadonlyCommandsAndKeepsRedlines(t *testing.
 		`git show HEAD:.env`,
 		`git diff -- .env`,
 		`awk 'BEGIN{ARGV[1]=".env";ARGC=2}{print}'`,
+		`awk 'BEGIN{SYMTAB["ARGV"][1]=".env";SYMTAB["ARGC"]=2}{print}'`,
 		`go doc --src -u ./.claude/worktrees/other/pkg`,
 		`go doc --src -u ./innocent_link`,
+		`go doc --src -u ./innocent_link.Key`,
 		"echo " + filepath.Join(home, ".ssh", "*"),
 		`echo /etc/*`,
 	} {

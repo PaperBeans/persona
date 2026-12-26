@@ -27,9 +27,20 @@ func CompactionSessionEligible(remoteAgent, assistant, runtimeAssistant, taskExe
 }
 
 // CompactionConversationID extracts the valid AGY conversation UUID from a
-// companion session ID ("agy-<uuid>").
+// default companion session ID ("agy-<uuid>").
 func CompactionConversationID(id string, validID func(string) bool) (string, bool) {
-	conversation, ok := strings.CutPrefix(id, "agy-")
+	return CompactionConversationIDForRuntime(id, "", validID)
+}
+
+// CompactionConversationIDForRuntime extracts the valid AGY conversation UUID
+// from a companion session ID belonging to runtimeID ("<runtimeID>-<uuid>"),
+// falling back to the default "agy-" prefix when runtimeID is empty.
+func CompactionConversationIDForRuntime(id, runtimeID string, validID func(string) bool) (string, bool) {
+	prefix := "agy-"
+	if runtimeID != "" {
+		prefix = runtimeID + "-"
+	}
+	conversation, ok := strings.CutPrefix(id, prefix)
 	if !ok || (validID != nil && !validID(conversation)) {
 		return "", false
 	}

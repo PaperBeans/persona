@@ -993,7 +993,7 @@ private fun KnowledgeMarkdown(text: String) {
                     highlightText = palette.onMarker, highlightBackground = palette.marker),
                 typography = markdownTypography(h1 = type.largeTitle, h2 = type.title, h3 = type.headline,
                     h4 = type.bodyStrong, h5 = type.callout, h6 = type.caption,
-                    text = body, paragraph = body, code = type.code, inlineCode = type.code,
+                    text = body, paragraph = body, code = type.code, inlineCode = type.markdownInlineCode(body),
                     quote = type.callout.copy(color = palette.ink2), ordered = body,
                     bullet = body, list = body, table = body, alertTitle = type.bodyStrong,
                     textLink = TextLinkStyles(SpanStyle(color = palette.accent, textDecoration = TextDecoration.Underline))),

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
+import { ownQueuedSlice } from "./queue-handoff";
 import { matchesQueuedEntry } from "./queue-match";
 import type { Session } from "../../lib/types";
 
@@ -44,7 +45,12 @@ function matchesRows(raw: string[], rows: QueueEntry[]): boolean {
 function reconcile(previous: QueueSnapshot, source: string[] | undefined, own: number, pending: QueueCandidate[]): QueueSnapshot {
   const rawRows = (source ?? []).slice(0, own);
   const owned = new Set(previous.rows.filter((r) => !r.id.startsWith("server:")).map((r) => r.id));
-  const candidates = pending.filter((p) => p.before && !owned.has(p.id));
+  // Pending and outbox entries can describe the same send. Keep its first dispatch snapshot.
+  const candidates = pending.filter(p => {
+    if (!p.before || owned.has(p.id)) return false;
+    owned.add(p.id);
+    return true;
+  });
   const edit = previous.edit;
   // When our edit is reflected in the push, prefer the exact retained occurrences over the wire's identical strings.
   const unchanged = edit && matchesRows(rawRows, edit.before);
@@ -62,20 +68,35 @@ function reconcile(previous: QueueSnapshot, source: string[] | undefined, own: n
   });
   const accepted: string[] = [];
   let next = previous.next;
-  const rows = rawRows.map((raw, index) => {
-    const old = available.findIndex((r) => r.raw === raw);
-    const retained = old !== -1 ? available.splice(old, 1)[0] : undefined;
-    if (retained && !retained.id.startsWith("server:")) return retained;
-    // A push may precede the POST callback that supplies `before`. Revisit server rows, but never claim an
-    // occurrence already present at dispatch (including an older message with exactly the same quote cards).
-    const occurrence = rawRows.slice(0, index + 1).filter((text) => text === raw).length;
-    const eligible = (p: QueueCandidate) => occurrence > p.before!.filter((text) => text === raw).length;
-    const match = candidates.findIndex((p) => eligible(p) && p.raw === raw && (raw || p.images?.length));
-    const i = match !== -1 ? match : candidates.findIndex((p) => eligible(p) && matches(raw, p));
-    if (i === -1) return retained ?? { id: `server:${next++}`, raw };
-    const [local] = candidates.splice(i, 1);
+  const rows: QueueEntry[] = rawRows.map(raw => {
+    const old = available.findIndex(r => r.raw === raw);
+    return old !== -1 ? available.splice(old, 1)[0] : { id: `server:${next++}`, raw };
+  });
+  // Reserve exact occurrences across the whole queue before a clipped preview can claim a send.
+  // A push may precede dispatch metadata. Only occurrences added after dispatch are eligible.
+  const counts = new Map<string, number>();
+  const occurrence = rawRows.map(raw => {
+    const n = (counts.get(raw) ?? 0) + 1;
+    counts.set(raw, n);
+    return n;
+  });
+  const eligible = (i: number, p: QueueCandidate) =>
+    rows[i].id.startsWith("server:") && occurrence[i] > p.before!.filter(text => text === rawRows[i]).length;
+  const claim = (i: number, local: QueueCandidate) => {
+    candidates.splice(candidates.indexOf(local), 1);
     accepted.push(local.id);
-    return { id: local.id, raw, images: local.images };
+    rows[i] = { id: local.id, raw: rawRows[i], images: local.images };
+  };
+  rows.forEach(({ raw }, i) => {
+    const exact = candidates.find(p => p.raw === raw && (raw || p.images?.length) && eligible(i, p));
+    if (exact) claim(i, exact);
+  });
+  // A preview must identify one send and that send must identify one remaining row.
+  const previews = rows.map(({ raw }, i) => candidates.filter(p => eligible(i, p) && matches(raw, p)));
+  previews.forEach((options, i) => {
+    if (options.length === 1 && !previews.some((other, j) => j !== i && other.includes(options[0]))) {
+      claim(i, options[0]);
+    }
   });
   return { source, own, rows, next, accepted, edit: unchanged ? edit : undefined };
 }
@@ -104,9 +125,17 @@ export function useQueueEntries(session: Session, pending: QueueCandidate[], mem
     if (accepted.length) onAccepted?.(accepted);
   }, [accepted, onAccepted]);
 
+  // Preview a complete read without publishing it over a newer push. Use the same occurrence
+  // ownership as rendering, including the queue that was present when each send started.
+  const preview = (fresh: Session, local: QueueCandidate[]) => {
+    const before = rows.map(row => row.raw);
+    const extra = local.filter(p => !pending.some(c => c.id === p.id)).map(p => ({ before, ...p }));
+    return reconcile(snapshot, fresh.queued, ownQueuedSlice(fresh).length, [...pending, ...extra]).rows;
+  };
+
   // A local edit tells us exactly which occurrence survived, even if equal strings changed places.
-  const planEdit = (keep: number[]) => {
-    const edit = { before: rows, kept: keep.map((i) => rows[i]) };
+  const planEdit = (keep: number[], before = rows) => {
+    const edit = { before, kept: keep.map((i) => before[i]) };
     setPrevious((s) => ({ ...s, edit }));
     return (ok: boolean) => setPrevious((s) => {
       if (s.edit !== edit) return s;
@@ -115,7 +144,7 @@ export function useQueueEntries(session: Session, pending: QueueCandidate[], mem
       return s; // the successful edit's push is still on the way
     });
   };
-  return { rows, accepted, planEdit };
+  return { rows, accepted, planEdit, preview };
 }
 
 /** Keep local sends tied to the server's queue when the queue strip is hidden. */

@@ -27,6 +27,7 @@ type draftFeedHub struct {
 	mu          sync.Mutex
 	feedEvents  []assistantwire.FeedEvent
 	mailReplies []map[string]any
+	onBroadcast func(assistantwire.FeedEvent)
 }
 
 func (*draftFeedHub) Hello(context.Context) (assistant.Hello, error) {
@@ -53,6 +54,12 @@ func (h *draftFeedHub) Broadcast(_ context.Context, b assistant.Broadcast) {
 	var ev assistantwire.FeedEvent
 	if json.Unmarshal(b.Message, &ev) == nil && ev.Type == assistantwire.FeedItemChanged && ev.Item.ID != "" {
 		h.mu.Lock()
+		hook := h.onBroadcast
+		h.mu.Unlock()
+		if hook != nil {
+			hook(ev)
+		}
+		h.mu.Lock()
 		h.feedEvents = append(h.feedEvents, ev)
 		h.mu.Unlock()
 	}
@@ -78,10 +85,11 @@ func (h *draftFeedHub) takeFeedEvents() []assistantwire.FeedEvent {
 
 type draftFeedMemStore struct {
 	*platformtest.MemStore
-	mu          sync.Mutex
-	feed        []db.FeedRow
-	inbox       map[string]db.InboxRow
-	failNextPut map[string]error
+	mu           sync.Mutex
+	feed         []db.FeedRow
+	inbox        map[string]db.InboxRow
+	failNextPut  map[string]error
+	onUnsentFeed func([]string)
 }
 
 func newDraftFeedMemStore() *draftFeedMemStore {
@@ -179,6 +187,12 @@ func (s *draftFeedMemStore) MarkFeedSent(_ context.Context, kind, ref string, at
 }
 
 func (s *draftFeedMemStore) UnsentFeedByRefs(_ context.Context, kind string, refs []string) ([]db.FeedRow, error) {
+	s.mu.Lock()
+	hook := s.onUnsentFeed
+	s.mu.Unlock()
+	if hook != nil {
+		hook(slices.Clone(refs))
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []db.FeedRow
@@ -883,4 +897,245 @@ func TestFiledDraftCardStateMachineRapid(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestConcurrentFilingBroadcastPreservesCommitOrder(t *testing.T) {
+	t.Run("delayed_query_drops_superseded_done", func(t *testing.T) {
+		now := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+		f := newDraftFixture(t, assistant.InboxItem{
+			ID: "mail:race-1", Source: "mail", Kind: assistant.KindMail, Title: "Concurrent filing",
+			Tier: assistant.TierAction, Last: "u1", StartedAt: now, UpdatedAt: now,
+		})
+		f.seedCard(t, "card-race-1", "mail:race-1", "Draft reply.", now.Add(time.Minute))
+
+		doneQueryEntered := make(chan struct{})
+		releaseDoneQuery := make(chan struct{})
+		var queryCount int
+		var hookMu sync.Mutex
+		f.store.mu.Lock()
+		f.store.onUnsentFeed = func(_ []string) {
+			hookMu.Lock()
+			queryCount++
+			n := queryCount
+			hookMu.Unlock()
+			if n == 1 {
+				close(doneQueryEntered)
+				<-releaseDoneQuery
+			}
+		}
+		f.store.mu.Unlock()
+
+		doneErr := make(chan int, 1)
+		go func() {
+			code, _ := doJSON(t, f.svc, http.MethodPost, "/api/v1/inbox/mail:race-1/done", map[string]any{"done": true})
+			doneErr <- code
+		}()
+
+		<-doneQueryEntered
+		// Reopen commits and finishes broadcasting while the earlier done query is still paused.
+		reopenCode, reopenOut := doJSON(t, f.svc, http.MethodPost, "/api/v1/inbox/mail:race-1/done", map[string]any{"done": false})
+		if reopenCode != http.StatusOK {
+			t.Fatalf("reopen while done query paused: %d %v", reopenCode, reopenOut)
+		}
+
+		close(releaseDoneQuery)
+		if code := <-doneErr; code != http.StatusOK {
+			t.Fatalf("done request: %d", code)
+		}
+
+		events := f.hub.takeFeedEvents()
+		if len(events) == 0 {
+			t.Fatal("expected at least one broadcast event for reopen")
+		}
+		last := decodeCardBody(t, events[len(events)-1].Item.Body)
+		if last.FiledAt != nil {
+			t.Fatalf("final broadcast left card falsely closed after reopen: events=%+v", events)
+		}
+		cards := readFeedCards(t, f.svc)
+		if len(cards) != 1 || decodeCardBody(t, cards[0].Body).FiledAt != nil {
+			t.Fatalf("GET feed after concurrent done/reopen = %+v, want open", cards)
+		}
+	})
+
+	t.Run("delayed_send_orders_reopen_last", func(t *testing.T) {
+		now := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+		f := newDraftFixture(t, assistant.InboxItem{
+			ID: "mail:race-2", Source: "mail", Kind: assistant.KindMail, Title: "Concurrent broadcast",
+			Tier: assistant.TierAction, Last: "u1", StartedAt: now, UpdatedAt: now,
+		})
+		f.seedCard(t, "card-race-2", "mail:race-2", "Draft reply.", now.Add(time.Minute))
+
+		doneSendEntered := make(chan struct{})
+		releaseDoneSend := make(chan struct{})
+		reopenQueried := make(chan struct{})
+
+		var queryCount int
+		var hookMu sync.Mutex
+		f.store.mu.Lock()
+		f.store.onUnsentFeed = func(_ []string) {
+			hookMu.Lock()
+			queryCount++
+			n := queryCount
+			hookMu.Unlock()
+			if n == 2 {
+				close(reopenQueried)
+			}
+		}
+		f.store.mu.Unlock()
+
+		var sendOnce sync.Once
+		f.hub.mu.Lock()
+		f.hub.onBroadcast = func(ev assistantwire.FeedEvent) {
+			if ev.Item.ID == "card-race-2" && decodeCardBody(t, ev.Item.Body).FiledAt != nil {
+				sendOnce.Do(func() {
+					close(doneSendEntered)
+					<-releaseDoneSend
+				})
+			}
+		}
+		f.hub.mu.Unlock()
+
+		doneStatus := make(chan int, 1)
+		go func() {
+			code, _ := doJSON(t, f.svc, http.MethodPost, "/api/v1/inbox/mail:race-2/done", map[string]any{"done": true})
+			doneStatus <- code
+		}()
+
+		<-doneSendEntered
+		reopenStatus := make(chan int, 1)
+		go func() {
+			code, _ := doJSON(t, f.svc, http.MethodPost, "/api/v1/inbox/mail:race-2/done", map[string]any{"done": false})
+			reopenStatus <- code
+		}()
+
+		// Reopen must commit to storage and reach feed query without being blocked by done's hub send.
+		<-reopenQueried
+		close(releaseDoneSend)
+		if code := <-doneStatus; code != http.StatusOK {
+			t.Fatalf("done status = %d", code)
+		}
+		if code := <-reopenStatus; code != http.StatusOK {
+			t.Fatalf("reopen status = %d", code)
+		}
+
+		events := f.hub.takeFeedEvents()
+		if len(events) == 0 {
+			t.Fatal("expected feed events")
+		}
+		last := decodeCardBody(t, events[len(events)-1].Item.Body)
+		if last.FiledAt != nil {
+			t.Fatalf("final broadcast left card falsely closed after reopen: events=%+v", events)
+		}
+	})
+}
+
+func TestPartialBatchFailureUsesRestoredSurvivorState(t *testing.T) {
+	now := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	f := newDraftFixture(t,
+		assistant.InboxItem{
+			ID: "mail:member-pf", Source: "mail", Kind: assistant.KindMail, Title: "Member thread",
+			Tier: assistant.TierAction, Last: "m1", StartedAt: now, UpdatedAt: now,
+		},
+		assistant.InboxItem{
+			ID: "mail:survivor-pf", Source: "mail", Kind: assistant.KindMail, Title: "Survivor thread",
+			Tier: assistant.TierAction, Last: "s1", StartedAt: now, UpdatedAt: now.Add(time.Minute),
+		},
+	)
+	f.seedCard(t, "card-member-pf", "mail:member-pf", "Member draft.", now.Add(2*time.Minute))
+	f.seedCard(t, "card-survivor-pf", "mail:survivor-pf", "Survivor draft.", now.Add(3*time.Minute))
+
+	code, mergeOut := doJSON(t, f.svc, http.MethodPost, "/api/v1/inbox/merge", map[string]any{
+		"items": []map[string]string{{"id": "mail:member-pf"}, {"id": "mail:survivor-pf"}},
+	})
+	if code != http.StatusOK {
+		t.Fatalf("merge: %d %v", code, mergeOut)
+	}
+	// File the survivor first so both survivor and member cards are filed.
+	if code, doneOut := doJSON(t, f.svc, http.MethodPost, "/api/v1/inbox/mail:survivor-pf/done", map[string]any{"done": true}); code != http.StatusOK {
+		t.Fatalf("file survivor: %d %v", code, doneOut)
+	}
+	f.hub.takeFeedEvents()
+
+	// Bulk reopen includes both survivor and merged member in one prepared batch.
+	// Inject a write failure on survivor while member write succeeds: member must still resolve
+	// survivor's restored DoneAt and emit no false clear broadcast.
+	f.store.mu.Lock()
+	f.store.failNextPut = map[string]error{"mail:survivor-pf": errors.New("survivor disk error")}
+	f.store.mu.Unlock()
+
+	code, bulkOut := doJSON(t, f.svc, http.MethodPost, "/api/v1/inbox/done", map[string]any{
+		"done":  false,
+		"items": []map[string]string{{"id": "mail:survivor-pf"}, {"id": "mail:member-pf"}},
+	})
+	if code != http.StatusOK {
+		t.Fatalf("bulk reopen: %d %v", code, bulkOut)
+	}
+
+	if events := f.hub.takeFeedEvents(); len(events) != 0 {
+		t.Fatalf("failed survivor reopen falsely broadcast member transition: %+v", events)
+	}
+	cards := readFeedCards(t, f.svc)
+	for _, c := range cards {
+		if body := decodeCardBody(t, c.Body); body.FiledAt == nil {
+			t.Fatalf("card %s lost filed_at after survivor reopen failed: %+v", c.ID, body)
+		}
+	}
+}
+
+func TestRestoredFiledSurvivorReopenClearsMergedMemberCard(t *testing.T) {
+	// Survivor was filed older than inboxForget (8 days), so restart loadInbox omits it while still
+	// loading the unfinished merged member (DoneAt == nil).
+	now := time.Now().UTC().Truncate(time.Second)
+	oldDone := now.Add(-10 * 24 * time.Hour)
+	memberAt := oldDone.Add(-time.Hour)
+
+	f := newDraftFixture(t,
+		assistant.InboxItem{
+			ID: "mail:old-survivor", Source: "mail", Kind: assistant.KindMail, Title: "Archived survivor",
+			Tier: assistant.TierAction, Last: "s1", StartedAt: memberAt, UpdatedAt: oldDone,
+			DoneAt: &oldDone, DoneBy: "user",
+			MergedFrom: []assistant.InboxMergeRef{{ID: "mail:old-member", Source: "mail", Title: "Merged member"}},
+		},
+		assistant.InboxItem{
+			ID: "mail:old-member", Source: "mail", Kind: assistant.KindMail, Title: "Merged member",
+			Tier: assistant.TierAction, Last: "m1", StartedAt: memberAt, UpdatedAt: memberAt,
+			MergedInto: "mail:old-survivor",
+		},
+	)
+	cardAt := now.Add(-time.Hour)
+	f.seedCard(t, "card-old-survivor", "mail:old-survivor", "Survivor draft.", cardAt)
+	f.seedCard(t, "card-old-member", "mail:old-member", "Member draft.", cardAt.Add(time.Minute))
+
+	// Initial read projects filed_at onto both survivor and member cards via stored survivor fallback.
+	cards := readFeedCards(t, f.svc)
+	if len(cards) != 2 {
+		t.Fatalf("initial cards = %+v, want 2", cards)
+	}
+	for _, c := range cards {
+		if body := decodeCardBody(t, c.Body); body.FiledAt == nil {
+			t.Fatalf("initial card %s missing filed_at: %+v", c.ID, body)
+		}
+	}
+	f.hub.takeFeedEvents()
+
+	// Reopening the evicted survivor restores it via restoreInbox; both survivor and merged member
+	// cards must receive live clear broadcasts (filed_at removed).
+	code, out := doJSON(t, f.svc, http.MethodPost, "/api/v1/inbox/mail:old-survivor/done", map[string]any{"done": false})
+	if code != http.StatusOK {
+		t.Fatalf("reopen restored survivor: %d %v", code, out)
+	}
+	events := f.hub.takeFeedEvents()
+	seen := map[string]cardBodyFields{}
+	for _, ev := range events {
+		seen[ev.Item.ID] = decodeCardBody(t, ev.Item.Body)
+	}
+	if len(seen) != 2 || seen["card-old-survivor"].FiledAt != nil || seen["card-old-member"].FiledAt != nil {
+		t.Fatalf("reopen restored survivor broadcasts = %+v, want cleared filed_at on both survivor and member", events)
+	}
+	cards = readFeedCards(t, f.svc)
+	for _, c := range cards {
+		if body := decodeCardBody(t, c.Body); body.FiledAt != nil {
+			t.Fatalf("card %s still filed after reopening restored survivor: %+v", c.ID, body)
+		}
+	}
 }

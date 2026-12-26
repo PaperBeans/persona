@@ -1,4 +1,4 @@
-import { isObject } from "./extension-ui-read";
+import { isObject } from "./is-object";
 import { sameManager } from "./manager-choice";
 import { decisionDismissed, reviewState } from "./supervision";
 import { byTime } from "./times";

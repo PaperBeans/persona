@@ -564,6 +564,7 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 		preserveEntries := r.URL.Query().Get("preserve_entries") == "1"
 		preserveLists := r.URL.Query().Get("entry_lists") != "1" || preserveEntries
 		preserveObjects := r.URL.Query().Get("object_lists") != "1" || preserveEntries
+		before := reg.Snapshot(p.Record.ID)
 		cleared, err := reg.SaveConfigPreserving(r.Context(), p.Record.ID, in.Config, actor(r), preserveLists, preserveObjects, revision)
 		if err != nil {
 			var fe *extension.FieldError
@@ -611,6 +612,9 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 		d := ps().detail(r.Context(), p)
 		if len(cleared) > 0 {
 			d.SecretsCleared = cleared
+		}
+		if before != nil && before.Record.Enabled && !p.Record.Enabled { // only another repository address does that
+			d.Warnings = append(slices.Clone(d.Warnings), i18n.T(h.contextLang(r.Context()), "extension-status.repository_address_moved"))
 		}
 		writeExtensionJSON(w, r, detailOut(r, d))
 	}))

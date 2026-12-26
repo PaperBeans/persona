@@ -235,11 +235,16 @@ struct LarkMeetingJoinSheet: View {
 
             if pending {
                 if let link {
-                    // Opened directly from the owner's tap (Safari / iOS blocks opening after an await).
+                    // Opened directly from the owner's tap. Browser OAuth returns to /lark-oauth and is handled
+                    // in-app; the device-code page still opens in Safari and the hub polls it.
                     Button {
                         Haptics.tap()
-                        joinModel.markGrantLinkOpened()
-                        openURL(link)
+                        if joinModel.grantUsesBrowser(link) {
+                            Task { await joinModel.openGrantBrowser() }
+                        } else {
+                            joinModel.markGrantLinkOpened()
+                            openURL(link)
+                        }
                     } label: {
                         HStack(spacing: Theme.Space.xs) {
                             ThemedIcon(Theme.Icon.openExternal)

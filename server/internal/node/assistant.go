@@ -246,6 +246,7 @@ type assistantProc struct {
 	// written: the user's messages written to Claude, in order, until its command_lifecycle says it started, cancelled
 	// or finished them; the ones it said it queued are the conversation's queue (assistant_queue.go, #4342).
 	written []assistantInput
+	waiting []string // ids of the ones an interactive Claude Code's bridge has not started typing (inputWaiting)
 	// lifecycle: it printed a command_lifecycle line, so it says what became of every message (Claude Code 2.1.322
 	// says queued within a millisecond of the write, measured); until it says it, a message may still be on its way in
 	// (workingLocked). turns: which turn it runs, as its reader sees its lines (the reports of turnStarted).
@@ -2229,7 +2230,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		}
 		p.mu.Lock()
 		wasBusy := p.busy
-		p.busy = true
+		in.midTurn, p.busy = wasBusy, true
 		p.printed() // Claude's idle record and transcript can still describe the previous turn.
 		p.turnInterrupted = false
 		p.turnError = ""
@@ -2450,6 +2451,8 @@ func (n *Node) readAssistant(p *assistantProc, r io.Reader) {
 			InterruptAt     string                          `json:"interrupt_at"`
 			Errors          json.RawMessage                 `json:"errors"`
 			LocalCommand    string                          `json:"local_command_source"`
+			Waiting         []string                        `json:"waiting"` // tuiWaitingType
+			Withdrawn       string                          `json:"withdrawn"`
 			Reason          string                          `json:"reason"` // tuiFallbackSubtype: why interactive did not start
 			ModelUsage      map[string]assistant.ModelUsage `json:"modelUsage"`
 		}
@@ -2475,7 +2478,7 @@ func (n *Node) readAssistant(p *assistantProc, r io.Reader) {
 			// the bridge's notice that it runs claude -p instead (assistant_tui_bridge.go fallback) is no start: the
 			// print-mode command's own first line is, and one that exits before printing any fails the start as it
 			// would without the bridge
-		case ev.Type == "persona_input_delivery" || ev.Type == "persona_input_recovery_warning":
+		case ev.Type == tuisubmit.WaitingType || ev.Type == "persona_input_delivery" || ev.Type == "persona_input_recovery_warning":
 			// Recovery can speak before the interactive or print-mode process starts.
 		default:
 			p.started()
@@ -2569,6 +2572,8 @@ func (n *Node) readAssistant(p *assistantProc, r io.Reader) {
 			p.controlResponse(ev.Response)
 		case "persona_input_delivery":
 			n.scheduleTUIInputReports(p.id)
+		case tuisubmit.WaitingType:
+			n.inputWaiting(p, ev.Waiting, ev.Withdrawn)
 		case "persona_input_recovery_warning":
 			n.warnTUIInputRecovery(p.id, p)
 		case "command_lifecycle":
@@ -3024,8 +3029,10 @@ func (n *Node) assistantSessionsIn(pass *codexListPass) []proto.Session {
 		if busy {
 			queued = nodeassistant.W122QueueTexts(p.queuedLocked()) // typed while it works and not taken yet (assistant_queue.go)
 		}
+		interactive, withdrawable := p.tui && p.tuiNote == "", tuisubmit.Withdrawable(p.ownerInputsLocked(), p.waiting)
 		liveTasks := p.backgroundTaskDetailsLocked()
 		procModel := p.model.Model
+		checksQueue := p.agent == "claude" && (!p.tui || p.tuiNote != "") // interactive Claude Code lists no queue
 		p.mu.Unlock()
 		if !busy {
 			if st, ok := n.state.get(p.id); ok && st.AwaitingFirstMessage {
@@ -3095,9 +3102,16 @@ func (n *Node) assistantSessionsIn(pass *codexListPass) []proto.Session {
 		}
 		// A queue-only capability set would suppress the headless defaults in assistantRewindCaps.
 		n.decorateIn(&s, pass)
+		if s.Capabilities != nil {
+			s.Capabilities.QueueExpected = checksQueue || liveCodex
+		}
 		if liveCodex && s.Capabilities != nil {
 			s.Capabilities.QueueEdit = proto.Bool(true)
 			s.Capabilities.QueueSendNow = proto.Bool(true)
+		}
+		if interactive && s.Capabilities != nil {
+			s.Capabilities.QueueEdit, s.Capabilities.QueueWithdraw = proto.Bool(false), &withdrawable
+			s.SetWithdrawnQueuedIDs(n.withdrawnQueuedIDs(p.id))
 		}
 		if s.RequestedModel == nil {
 			requestedModel := procModel
@@ -3135,12 +3149,13 @@ func (n *Node) publishSessionsSoon() <-chan struct{} {
 
 func (n *Node) scheduleSessionsSoon(notify bool) <-chan struct{} {
 	done := make(chan struct{})
-	if n.peer == nil {
+	b := &n.listPush
+	b.mu.Lock()
+	if b.stopped || n.peer == nil {
+		b.mu.Unlock()
 		close(done)
 		return done
 	}
-	b := &n.listPush
-	b.mu.Lock()
 	if b.building {
 		b.again = true
 		b.nextNotify = b.nextNotify || notify
@@ -3150,8 +3165,7 @@ func (n *Node) scheduleSessionsSoon(notify bool) <-chan struct{} {
 	}
 	b.building = true
 	b.current = append(b.current, done)
-	b.mu.Unlock()
-	go func() {
+	b.wg.Go(func() {
 		for {
 			if notify {
 				n.notifySessions()
@@ -3174,20 +3188,19 @@ func (n *Node) scheduleSessionsSoon(notify bool) <-chan struct{} {
 			b.again, b.current, b.next = false, b.next, nil
 			b.mu.Unlock()
 		}
-	}()
+	})
+	b.mu.Unlock()
 	return done
 }
 
-// listPush is notifySessionsSoon's state: a build running, an ask that came during it, who waits for which build,
-// and how many builds went out.
+// listPush coalesces requests into the running build and at most one queued build.
 type listPush struct {
-	mu         sync.Mutex
-	building   bool
-	again      bool
-	nextNotify bool            // an assistant ask requires the next build to send all changed fields
-	current    []chan struct{} // closed when the build running now has gone out
-	next       []chan struct{} // closed when the build after it has
-	pushed     int
+	mu                       sync.Mutex
+	wg                       sync.WaitGroup
+	stopped, building, again bool
+	nextNotify               bool            // an assistant ask requires the next build to send all changed fields
+	current, next            []chan struct{} // closed when the corresponding build has gone out
+	pushed                   int
 }
 
 // listPushWait is how long a send waits for the list that shows its conversation working, so its answer goes after

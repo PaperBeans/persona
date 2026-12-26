@@ -431,4 +431,194 @@ func TestInterruptedRoundCrossMachineSafetyGuards(t *testing.T) {
 			t.Fatalf("acceptTask refused after worker 3 finished: %v", err)
 		}
 	})
+
+	t.Run("stopped_main_online_superseded_by_newer_stopped_clean_main", func(t *testing.T) {
+		for _, sweepOnly := range []bool{false, true} {
+			name := "turn_ended"
+			if sweepOnly {
+				name = "sweep_only"
+			}
+			t.Run(name, func(t *testing.T) {
+				s, hub, _, todoID, parentID := setupCrossMachineRRTask(t)
+				t1 := time.Now().UTC()
+				hub.setItems(parentID, closedCodexItems(t1, "sm-p1", "Round 1 done.")...)
+				runDoneCheck(t, s, todoID)
+				waitSettleUntil(t, "round 1 pending_review", 3*time.Second, func() bool {
+					return readStaleTodo(t, s, todoID).Supervision.State == "pending_review"
+				})
+				s.TurnStarted(t.Context(), assistant.SessionRef{MachineID: "box", SessionID: parentID})
+				waitSettleUntil(t, "round 2 resumed", 3*time.Second, func() bool {
+					return readStaleTodo(t, s, todoID).Supervision.ResumedAt != nil
+				})
+				t2 := time.Now().UTC().Add(time.Second)
+				hub.setItems(parentID, abortedCodexItems(t2, "sm-p2-abort", "Main worker aborted halfway")...)
+				abortedMain := stoppedRow("box", parentID, "Codex parent", "codex", false, "", t2, 18)
+				hub.setSessions("box", abortedMain)
+				rr5NodeSessions(s, "box", abortedMain)
+				runSupervisionSweeps(t, s, hub.settleIntegrationHub, 6)
+				if err := acceptTask(t, s, todoID); err == nil {
+					t.Fatal("task_review(accepted) succeeded on interrupted stopped main")
+				}
+				callsBefore := hub.judgeCalls.Load()
+
+				otherID := "01a27902-box2-stopped-main"
+				t3 := t2.Add(4 * time.Second)
+				hub.setSessions("box2", proto.Session{
+					SessionID: otherID, MachineID: "box2", Agent: "codex", SourceKind: "codex_app_server",
+					Title: "Box2 replacement main", Status: proto.StatusWorking, State: proto.StateWorking, Cwd: "/code/app",
+					Capabilities: &proto.SessionCapabilities{Read: true, Send: true}, UpdatedAt: t3.Add(-time.Second), Rev: 1,
+				})
+				if code, body := resumeHTTPJSON(t, s, http.MethodPut, "/api/v1/todos/"+todoID+"/agents/box2/"+otherID, nil); code != http.StatusOK {
+					t.Fatalf("PUT link box2 main = %d: %s", code, body)
+				}
+				if !sweepOnly {
+					s.TurnStarted(t.Context(), assistant.SessionRef{MachineID: "box2", SessionID: otherID})
+				}
+				const reply = "Box2 replacement main finished round 2 cleanly."
+				hub.setItems(otherID, closedCodexItems(t3, "sm-box2-done", reply)...)
+				otherStopped := stoppedRow("box2", otherID, "Box2 replacement main", "codex", false, "", t3, 6)
+				hub.setSessions("box2", otherStopped)
+				rr5NodeSessions(s, "box2", otherStopped)
+				if !sweepOnly {
+					s.TurnEnded(t.Context(), assistant.SessionRef{MachineID: "box2", SessionID: otherID})
+				}
+				runLoopUntil(t, s, "newer stopped main supersedes older interrupted main", func() bool {
+					v := readStaleTodo(t, s, todoID).Supervision
+					return v != nil && v.ResumedAt == nil && v.State == "pending_review"
+				})
+				if got := hub.judgeCalls.Load() - callsBefore; got != 1 {
+					t.Fatalf("judge calls = %d, want 1", got)
+				}
+				if !strings.Contains(lastJudgeBody(hub), reply) {
+					t.Fatalf("judge did not evaluate replacement main: %s", lastJudgeBody(hub))
+				}
+				if err := acceptTask(t, s, todoID); err != nil {
+					t.Fatalf("acceptTask refused after replacement main finished: %v", err)
+				}
+			})
+		}
+	})
+
+	t.Run("earlier_clean_stopped_main_does_not_release_later_aborted_stopped_main", func(t *testing.T) {
+		s, hub, _, todoID, parentID := setupCrossMachineRRTask(t)
+		t1 := time.Now().UTC()
+		hub.setItems(parentID, closedCodexItems(t1, "ec-p1", "Round 1 done.")...)
+		runDoneCheck(t, s, todoID)
+		waitSettleUntil(t, "round 1 pending_review", 3*time.Second, func() bool {
+			return readStaleTodo(t, s, todoID).Supervision.State == "pending_review"
+		})
+		s.TurnStarted(t.Context(), assistant.SessionRef{MachineID: "box", SessionID: parentID})
+		waitSettleUntil(t, "round 2 resumed", 3*time.Second, func() bool {
+			return readStaleTodo(t, s, todoID).Supervision.ResumedAt != nil
+		})
+		callsBefore := hub.judgeCalls.Load()
+
+		// Link a later main worker on box2 before either finishes round 2.
+		w2ID := "01a27902-box2-later-main"
+		t2 := time.Now().UTC().Add(time.Second)
+		hub.setSessions("box2", proto.Session{
+			SessionID: w2ID, MachineID: "box2", Agent: "codex", SourceKind: "codex_app_server",
+			Title: "Box2 later main", Status: proto.StatusWorking, State: proto.StateWorking, Cwd: "/code/app",
+			Capabilities: &proto.SessionCapabilities{Read: true, Send: true}, UpdatedAt: t2, Rev: 1,
+		})
+		if code, body := resumeHTTPJSON(t, s, http.MethodPut, "/api/v1/todos/"+todoID+"/agents/box2/"+w2ID, nil); code != http.StatusOK {
+			t.Fatalf("PUT link box2 later main = %d: %s", code, body)
+		}
+		// Earlier main closes cleanly and exits; later main is interrupted and exits.
+		hub.setItems(parentID, closedCodexItems(t2.Add(time.Second), "ec-p2", "Earlier main finished its half.")...)
+		hub.setItems(w2ID, abortedCodexItems(t2.Add(2*time.Second), "ec-w2-abort", "Later main interrupted halfway")...)
+		pStopped := stoppedRow("box", parentID, "Codex parent", "codex", false, "", t2.Add(time.Second), 20)
+		w2Stopped := stoppedRow("box2", w2ID, "Box2 later main", "codex", false, "", t2.Add(2*time.Second), 8)
+		hub.setSessions("box", pStopped)
+		hub.setSessions("box2", w2Stopped)
+		rr5NodeSessions(s, "box", pStopped)
+		rr5NodeSessions(s, "box2", w2Stopped)
+		s.TurnEnded(t.Context(), assistant.SessionRef{MachineID: "box", SessionID: parentID})
+		runSupervisionSweeps(t, s, hub.settleIntegrationHub, 6)
+
+		if got := hub.judgeCalls.Load() - callsBefore; got != 0 {
+			t.Fatalf("earlier clean stopped main must not release later aborted stopped main: judge calls=%d", got)
+		}
+		if err := acceptTask(t, s, todoID); err == nil {
+			t.Fatal("task_review(accepted) succeeded despite later interrupted stopped main")
+		}
+	})
+
+	t.Run("stopped_clean_subagent_does_not_supersede_aborted_main", func(t *testing.T) {
+		s, hub, _, todoID, parentID := setupCrossMachineRRTask(t)
+		t1 := time.Now().UTC()
+		hub.setItems(parentID, closedCodexItems(t1, "sc-p1", "Round 1 done.")...)
+		runDoneCheck(t, s, todoID)
+		waitSettleUntil(t, "round 1 pending_review", 3*time.Second, func() bool {
+			return readStaleTodo(t, s, todoID).Supervision.State == "pending_review"
+		})
+		childID := "01a27901-clean-sub"
+		linkSpawnedChild(t, s, todoID, "box", childID, "Clean sub-agent", "box/"+parentID)
+		s.TurnStarted(t.Context(), assistant.SessionRef{MachineID: "box", SessionID: parentID})
+		waitSettleUntil(t, "round 2 resumed", 3*time.Second, func() bool {
+			return readStaleTodo(t, s, todoID).Supervision.ResumedAt != nil
+		})
+		callsBefore := hub.judgeCalls.Load()
+
+		t2 := time.Now().UTC().Add(time.Second)
+		hub.setItems(parentID, abortedCodexItems(t2, "sc-p2-abort", "Main session aborted")...)
+		hub.setItems(childID, closedCodexItems(t2.Add(time.Second), "sc-c2-done", "Sub-agent finished lint.")...)
+		rows := []proto.Session{
+			stoppedRow("box", childID, "Clean sub-agent", "codex", true, parentID, t2.Add(time.Second), 8),
+			stoppedRow("box", parentID, "Codex parent", "codex", false, "", t2, 20),
+		}
+		hub.setSessions("box", rows...)
+		rr5NodeSessions(s, "box", rows...)
+		s.TurnEnded(t.Context(), assistant.SessionRef{MachineID: "box", SessionID: parentID})
+		runSupervisionSweeps(t, s, hub.settleIntegrationHub, 6)
+
+		if got := hub.judgeCalls.Load() - callsBefore; got != 0 {
+			t.Fatalf("clean stopped sub-agent must not supersede aborted main: judge calls=%d", got)
+		}
+		if err := acceptTask(t, s, todoID); err == nil {
+			t.Fatal("task_review(accepted) succeeded on aborted main next to clean sub-agent")
+		}
+	})
+
+	t.Run("live_idle_round1_parent_does_not_swallow_round2_interrupted_child", func(t *testing.T) {
+		s, hub, _, todoID, parentID := setupCrossMachineRRTask(t)
+		t1 := time.Now().UTC()
+		hub.setItems(parentID, closedCodexItems(t1, "li-p1", "Round 1 done.")...)
+		runDoneCheck(t, s, todoID)
+		waitSettleUntil(t, "round 1 pending_review", 3*time.Second, func() bool {
+			return readStaleTodo(t, s, todoID).Supervision.State == "pending_review"
+		})
+		childID := "01a27901-round2-int-child"
+		linkSpawnedChild(t, s, todoID, "box", childID, "Round 2 child", "box/"+parentID)
+		s.TurnStarted(t.Context(), assistant.SessionRef{MachineID: "box", SessionID: childID})
+		waitSettleUntil(t, "round 2 resumed", 3*time.Second, func() bool {
+			return readStaleTodo(t, s, todoID).Supervision.ResumedAt != nil
+		})
+		callsBefore := hub.judgeCalls.Load()
+
+		// Parent stays live/idle with its Round 1 transcript; Round 2 child is interrupted and idle.
+		t2 := time.Now().UTC().Add(time.Second)
+		hub.setItems(childID, abortedCodexItems(t2, "li-c2-abort", "Round 2 child aborted")...)
+		parentLiveIdle := proto.Session{
+			SessionID: parentID, MachineID: "box", Agent: "claude",
+			Title: "Codex parent", Status: proto.StatusIdle, State: proto.StateIdle, Cwd: "/code/app",
+			Capabilities: &proto.SessionCapabilities{Read: true, Send: true}, UpdatedAt: t1, Rev: 10,
+		}
+		rows := []proto.Session{idleChild(parentID, childID, t2), parentLiveIdle}
+		hub.setSessions("box", rows...)
+		rr5NodeSessions(s, "box", rows...)
+		s.TurnEnded(t.Context(), assistant.SessionRef{MachineID: "box", SessionID: childID})
+		runSupervisionSweeps(t, s, hub.settleIntegrationHub, 6)
+
+		if got := hub.judgeCalls.Load() - callsBefore; got != 0 {
+			t.Fatalf("round 1 live idle parent must not trigger round 2 judgment: judge calls=%d", got)
+		}
+		err := acceptTask(t, s, todoID)
+		if err == nil {
+			t.Fatal("task_review(accepted) succeeded when round 2 child was interrupted next to round 1 live parent")
+		}
+		if !strings.Contains(err.Error(), "run this round again, or ask the owner to decide") {
+			t.Fatalf("refusal must still report interrupted round: %v", err)
+		}
+	})
 }

@@ -112,19 +112,77 @@ func SanitizeFileName(name string) string {
 	}, name))
 }
 
-// mediaClient is the HTTP client for media: every redirect must stay on HTTPS and on the media hosts.
+// mediaClient is the HTTP client for media: every redirect must stay on HTTPS and on the media
+// hosts, and must not carry download credentials or the signed media URL to another origin.
 func (c *Client) mediaClient() *http.Client {
 	hc := *c.opt.HTTP
 	hc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
 			return errors.New("WeCom's media redirected too many times")
 		}
-		if req.URL.Scheme != "https" || req.URL.User != nil || !hostAllowed(req.URL.Hostname(), c.opt.MediaHosts) {
+		// Media downloads are GET requests (HEAD is harmless); a 301/302/307 that changes the
+		// method must not turn the fetch into a body-bearing request. Check both the hop about
+		// to be sent and the first request, so a client built for another purpose cannot reuse
+		// this policy to follow a non-GET chain.
+		if req.Method != http.MethodGet && req.Method != http.MethodHead {
+			return fmt.Errorf("WeCom's media redirected to a %s request", req.Method)
+		}
+		if len(via) > 0 && via[0].Method != http.MethodGet && via[0].Method != http.MethodHead {
+			return errors.New("WeCom's media download did not start with GET or HEAD")
+		}
+		if !strings.EqualFold(req.URL.Scheme, "https") || req.URL.User != nil ||
+			!hostAllowed(req.URL.Hostname(), c.opt.MediaHosts) {
 			return fmt.Errorf("WeCom's media redirected to an unexpected place %q", req.URL.Hostname())
+		}
+		if mediaCrossOrigin(req.URL, via) {
+			// net/http keeps the credential headers when it considers the target same-origin,
+			// and its notion of origin there treats sibling subdomains and non-default ports as
+			// safe. It also fills Referer with the previous hop's full URL (signed query
+			// included) before invoking this check. A media URL is private, so drop every
+			// credential header and Referer whenever the redirect leaves the origin of either
+			// the first or the previous request.
+			req.Header.Del("Authorization")
+			req.Header.Del("Cookie")
+			req.Header.Del("Proxy-Authorization")
+			req.Header.Del("Referer")
 		}
 		return nil
 	}
 	return &hc
+}
+
+// mediaCrossOrigin reports whether target differs from the origin of the first or the most
+// recent redirect request. Origins compare scheme case-insensitively, a canonical host and the
+// effective default port (443 for https, 80 for http), so an explicit default port or a
+// different case is not a different origin, while another port or a sibling host is.
+func mediaCrossOrigin(target *url.URL, via []*http.Request) bool {
+	if len(via) == 0 || target == nil {
+		return false
+	}
+	want := mediaOrigin(target)
+	if first := via[0]; first != nil && first.URL != nil && want != mediaOrigin(first.URL) {
+		return true
+	}
+	if last := via[len(via)-1]; last != nil && last.URL != nil && want != mediaOrigin(last.URL) {
+		return true
+	}
+	return false
+}
+
+// mediaOrigin renders the canonical origin of u.
+func mediaOrigin(u *url.URL) string {
+	scheme := strings.ToLower(u.Scheme)
+	host := canonicalMediaHost(u.Hostname())
+	port := u.Port()
+	if port == "" {
+		switch scheme {
+		case "https":
+			port = "443"
+		case "http":
+			port = "80"
+		}
+	}
+	return scheme + "://" + host + ":" + port
 }
 
 // Redact is err for a log line without a request's URL: media addresses carry signed queries.
@@ -207,21 +265,50 @@ func bytesOf(b byte, n int) []byte {
 	return out
 }
 
-// hostAllowed says host matches one of hosts ("example.com" exactly, "*.example.com" any subdomain).
+// hostAllowed says host matches one of hosts ("example.com" exactly, "*.example.com" any
+// non-empty subdomain). Both sides are canonicalized first: lower-cased, trimmed, IPv6
+// brackets removed and any number of trailing dots stripped. Malformed hosts (empty, leading
+// dot or an empty label such as "a..example.com") never match, and a wildcard with an empty
+// suffix ("*.") is not a valid entry.
 func hostAllowed(host string, hosts []string) bool {
-	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
-	if host == "" {
+	h := canonicalMediaHost(host)
+	if h == "" || strings.HasPrefix(h, ".") || strings.Contains(h, "..") {
 		return false
 	}
-	for _, h := range hosts {
-		h = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), ".")
-		if suffix, ok := strings.CutPrefix(h, "*."); ok {
-			if strings.HasSuffix(host, "."+suffix) {
+	for _, pattern := range hosts {
+		p := canonicalMediaHost(pattern)
+		if p == "" {
+			continue
+		}
+		if suffix, ok := strings.CutPrefix(p, "*."); ok {
+			// Reject degenerate ("*.") or malformed ("*..example.com") wildcard suffixes.
+			if suffix == "" || strings.HasPrefix(suffix, ".") || strings.Contains(suffix, "..") {
+				continue
+			}
+			boundary := "." + suffix
+			// Strictly longer than the suffix boundary so ".example.com" (an empty subdomain)
+			// and "example.com" itself do not match "*.example.com".
+			if len(h) > len(boundary) && strings.HasSuffix(h, boundary) {
 				return true
 			}
-		} else if host == h {
+			continue
+		}
+		if h == p {
 			return true
 		}
 	}
 	return false
+}
+
+// canonicalMediaHost normalizes a host for allowlist comparison without validating it:
+// surrounding whitespace and IPv6 brackets are removed, the name is lower-cased and every
+// trailing dot (FQDN spelling, including repeated ones) is stripped.
+func canonicalMediaHost(host string) string {
+	host = strings.ToLower(strings.TrimSpace(host))
+	host = strings.TrimPrefix(host, "[")
+	host = strings.TrimSuffix(host, "]")
+	for strings.HasSuffix(host, ".") {
+		host = strings.TrimSuffix(host, ".")
+	}
+	return host
 }

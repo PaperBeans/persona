@@ -603,3 +603,76 @@ func TestDevelopmentCannotBeCancelledAfterGoingBackToWaiting(t *testing.T) {
 	awaitDone(t, handed, 5*time.Second, "the switch was not tried again")
 	awaitDone(t, done, 5*time.Second, "the installer did not end after the handover")
 }
+
+// ordinaryConfirmation is a hub running an ordinary update that has only its last steps left, and what breaks them.
+func ordinaryConfirmation(t *testing.T, failure string) (*updater, *updateSettingsErrorStore, update.Pending, string) {
+	t.Helper()
+	u, store, _ := updaterWithStoredSettings(t)
+	u.h.build.Number, u.h.cfg.AutoUpdateNodes = 202611021800, true
+	nodes := filepath.Join(t.TempDir(), "nodes")
+	t.Setenv("PERSONA_NODE_BINARIES", nodes)
+	p := update.Pending{FromBuild: 1, ToVersion: u.h.version, ToBuild: u.h.build.Number, Started: time.Now(), InstallComplete: true,
+		Nodes: filepath.Join(u.stagedDir(u.h.build.Number), "nodes")}
+	if err := errors.Join(os.MkdirAll(p.Nodes, 0o700), update.Save(update.PendingPath(u.dir), p)); err != nil {
+		t.Fatal(err)
+	}
+	if failure == "packages" {
+		if err := os.WriteFile(nodes, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return u, store, p, nodes
+}
+
+func TestUnfinishedOrdinaryUpdateResumesAtStartAndCheck(t *testing.T) {
+	u, _, _, nodes := ordinaryConfirmation(t, "packages")
+	if err := update.ClaimConfirmation(u.dir); err != nil {
+		t.Fatal(err)
+	}
+	source := t.TempDir() // a check that works would otherwise clear the message
+	if err := update.Save(filepath.Join(source, "latest.json"), update.Manifest{Version: u.h.version, Build: u.h.build.Number,
+		Files: map[string]update.File{"linux-amd64": {Name: "personad-linux-amd64.gz"}}}); err != nil {
+		t.Fatal(err)
+	}
+	u.h.build.UpdateURL = "file://" + source
+	if bootUpdater(t, u) {
+		t.Fatal("a confirmed update asked for another confirmation")
+	}
+	u.start(t.Context())
+	waitForUpdate(t, u, "the first try", func() bool { return u.view().Error != "" })
+	if _, err := u.check(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if v := u.view(); v.State != "updated" || v.Error == "" || !v.Confirmed || !u.adoptionUnresolved() {
+		t.Fatalf("the unfinished update is not shown after a check: %q %q", v.State, v.Error)
+	}
+	if err := os.Remove(nodes); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = u.check(t.Context())
+	if history := u.settings.History; u.adoptionUnresolved() || len(history) != 2 || history[1].Result != "updated" || history[1].Reason != "" {
+		t.Fatalf("the check did not finish the update: %+v", history)
+	}
+}
+
+// This version only reads the record: an ordinary confirmation leaves the same files as before it could.
+func TestOrdinaryConfirmationWritesNoFinishingRecord(t *testing.T) {
+	for _, failure := range []string{"", "packages", "history"} {
+		t.Run("failure="+failure, func(t *testing.T) {
+			u, store, p, _ := ordinaryConfirmation(t, failure)
+			if failure == "history" {
+				store.writeErr = errors.New("database is down")
+			}
+			unrecorded := func() bool { return !update.HasPendingRecovery(u.dir) && !u.adoptionUnresolved() }
+			before := false
+			u.edgeConfirmed = func() { before = unrecorded() } // the marker goes before any finishing work
+			u.confirmed.Store(false)
+			u.confirm(t.Context(), p)
+			_, err := os.Stat(u.stagedDir(p.ToBuild))
+			if v := u.view(); !before || !unrecorded() || v.State != "updated" || !v.Confirmed ||
+				(v.Error != "") != (failure == "packages") || os.IsNotExist(err) != (failure != "packages") {
+				t.Fatalf("the confirmation ended differently: %t %q %q, downloads %v", before, v.State, v.Error, err)
+			}
+		})
+	}
+}

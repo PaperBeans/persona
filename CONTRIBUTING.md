@@ -21,7 +21,9 @@ Before any design decision, ask who it serves. See [the architecture](docs/serve
   you work on:
   - the hub and nodes: [`docs/server/server.md`](docs/server/server.md)
   - the web app: [`docs/web/web.md`](docs/web/web.md) (needs Node.js and Go)
-  - iPhone, Watch and Vision Pro: [`docs/apple/ios.md`](docs/apple/ios.md) (Xcode 26.0 or later)
+  - iPhone, Watch and Vision Pro: [`docs/apple/ios.md`](docs/apple/ios.md) (Xcode 26.0 or later).
+    The default [Apple checks](scripts/ci/apple.sh) require macOS 26 or later and Xcode 26.0.x.
+    Set `DEVELOPER_DIR` if Xcode 26.0.x is installed outside the default path.
   - Android: [`docs/android/android.md`](docs/android/android.md)
   - HarmonyOS: [`harmony/README.md`](harmony/README.md)
   - desktop: [`docs/desktop/desktop.md`](docs/desktop/desktop.md)
@@ -92,23 +94,8 @@ Run any of them locally with `python3 scripts/test/<name>.py`.
 
 ## Verifying your change
 
-Run the checks for every area you touched ([build and verify](docs/operations/development-workflow.md#build-and-verify)). The portable
-CI scripts run the same locally and on hosted runners:
-
-```sh
-scripts/ci/server.sh    # Go hub and node
-scripts/ci/web.sh       # web app
-scripts/ci/apple.sh     # iPhone, Watch, Vision Pro
-scripts/ci/android.sh   # Android
-scripts/ci/scripts.sh   # Python scripts, docs and repository guards
-```
-
-Every change also runs the privacy scan and, for docs, the doc checks:
-
-```sh
-python3 scripts/privacy_check.py
-python3 scripts/test/test_doc_paths.py && python3 scripts/test/test_doc_sections.py
-```
+Run the privacy scan for every change and the checks for each area you touched.
+[Build and verify](docs/operations/development-workflow.md#build-and-verify) lists the portable CI scripts and the full set of local docs checks.
 
 `git config core.hooksPath scripts/hooks` runs the privacy scan on every commit and push. UI changes need screenshots in
 light and dark, which you actually looked at ([`docs/operations/testing.md`](docs/operations/testing.md)), shown in the PR and

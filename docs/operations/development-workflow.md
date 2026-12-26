@@ -57,6 +57,7 @@ People and Agents follow the same steps, each with their own GitHub account. Tem
 - Verification scope: run the checks for what you changed once, and the affected-area entries once at the end; do not
   re-run passing checks or benchmark unless asked. Hard-to-reproduce bugs and risky migrations are exempt and may be
   checked as much as needed.
+- Run commands from the repository root unless a step specifies another directory.
 - Portable CI: `scripts/ci/server.sh`, `scripts/ci/web.sh`, `scripts/ci/android.sh`, `scripts/ci/apple.sh`, `scripts/ci/scripts.sh`;
   runtime/SDK checks: `scripts/ci/runtimes.sh`. Same scripts locally and on hosted runners, no private config or signing secrets.
   Dependencies, optional path filters, coverage and cost: `docs/operations/testing.md` ("Hosted CI"). Manual dispatch defaults to all
@@ -74,13 +75,22 @@ People and Agents follow the same steps, each with their own GitHub account. Tem
 - HarmonyOS: from `harmony/`, run `../scripts/ci/harmony-host.sh` (Node.js 24+, includes the domain suite), then `devecocli build --build-mode release` with the API 26 SDK and locked native SSH core. Native device checks and fixture setup: `docs/harmony/harmony.md` ("Verification").
 - Web: `cd web && npm test && npm run build`, the build again after merging the latest `origin/main` (it prints the first screen's room under
   `FIRST_SCREEN_BUDGET`; changes in flight share it); deploy with `scripts/deploy/deploy.sh web` (`docs/web/web.md`).
-- Docs: `python3 scripts/test/test_doc_paths.py`, `python3 scripts/test/test_doc_go_paths.py`, `python3 scripts/test/test_doc_sections.py`
-  (a section name quoted after a doc path names a current heading) and `python3 scripts/test/test_doc_wire.py`
-  (every WebSocket type, feature flag, extension point and manifest field has its row). Every change: `python3 scripts/privacy_check.py`.
+- Run `python3 scripts/privacy_check.py` for every change. For docs, this block runs it together with the path, Go path,
+  section and wire checks. The section check verifies quoted headings. The wire check verifies the tables for WebSocket types,
+  feature flags, extension points and manifest fields.
+
+  ```sh
+  python3 scripts/privacy_check.py &&
+  python3 scripts/test/test_doc_paths.py &&
+  python3 scripts/test/test_doc_go_paths.py &&
+  python3 scripts/test/test_doc_sections.py &&
+  python3 scripts/test/test_doc_wire.py
+  ```
+
 - Portable count ratchets (fixed sleeps, web font sizes, prompt language, hard-coded text, prompt sizes, the Android baselines) fail
   only when a count rises, so a PR need not lower a baseline, and `merge-pr.sh` refuses one that raises any baseline
   (`scripts/ci/changed_ratchets.py`); `python3 scripts/ci/lower_baselines.py` is tidying anyone can run
   (`docs/operations/testing.md`, "Count ratchets"). The Apple ratchets (`TokenRatchetTests`, the perf and isolation baselines) still
   fail on a fall.
-- Releases: `docs/operations/release.md`. After `scripts/release/release.sh` uploads, run `python3 scripts/release/asc_testflight.py wait 45 <build number>`:
-  it adds the build to the internal group and to the external group with Beta App Review. Report the build number and review status only after both.
+- Releases: after upload, follow [Every release](release.md#every-release) with the printed build number.
+  Verify Internal access and the external testing and Beta App Review status for that build before reporting the result.

@@ -57,7 +57,8 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		AutoFreshSegmentPatch     json.RawMessage                   `json:"auto_fresh_segment"`
 		ConversationTagFilters    json.RawMessage                   `json:"conversation_tag_filters"`
 		LeaderOrder               *[]string                         `json:"leader_order"`
-		TasksKernel               *bool                             `json:"tasks_kernel"` // Deprecated: Legacy write input (assistant.tasks-kernel).
+		TasksKernel               *bool                             `json:"tasks_kernel"`          // Deprecated: Legacy write input (assistant.tasks-kernel).
+		ExpectedTasksKernel       *bool                             `json:"expected_tasks_kernel"` // Deprecated: Legacy write check (assistant.tasks-kernel).
 		WorktreeBuildCache        *bool                             `json:"worktree_build_cache"`
 		SidebarDerivedNav         *bool                             `json:"sidebar_derived_nav"`
 		VisualAnswersDensityRaw   json.RawMessage                   `json:"visual_answers_density"`
@@ -90,8 +91,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, err)
 		return
 	}
-	in.PinnedConversations = nil
-	in.AgentConversations = nil
+	in.PinnedConversations, in.AgentConversations = nil, nil
 	in.PinnedDirectionsMigrated = false
 	if fields.Has("conversation_groups") && settings.Conditional(s.store()) {
 		if s.tagEditor().PutLegacyGroupList(w, r, raw, s.prefs.profile.Expire) {

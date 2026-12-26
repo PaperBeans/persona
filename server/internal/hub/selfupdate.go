@@ -8,7 +8,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -170,6 +169,7 @@ type updater struct {
 	controlledBoot      *update.Pending // set by boot before loading config or opening the database
 	cutoverShutdown     atomic.Pointer[update.Pending]
 	requestCutoverStop  context.CancelFunc
+	finishing           updateprogram.Finisher // its lock is taken before mu
 
 	// refreshing is held by the one request reading latest.json for an install script (freshRelease); refreshTried
 	// is when one last did. releaseRead is when release was read: a read that worked (lastCheck is when the hub last
@@ -366,15 +366,16 @@ func BootRecoveryForTest(dir string, build int64) (bool, error) {
 func (u *updater) start(ctx context.Context) {
 	loadErr := u.load(ctx)
 	u.recordRolledBack(ctx)
-	p, ok := updateprogram.LoadAdoption(u.dir)
-	finish := u.finishConfirmation
-	if status, err := installState(u.dir).Inspect(); err == nil && status.Phase() == installupgrade.Committed() {
+	status, err := installState(u.dir).Inspect()
+	p, ok := updateprogram.FinishingUpdate(u.dir, status)
+	finish := func(ctx context.Context, _ update.Pending) { u.resumeFinishing(ctx) }
+	if err == nil && status.Phase() == installupgrade.Committed() {
 		p, ok = updateprogram.CommittedHubCandidate(u.dir, status)
 		finish = u.confirm
 		if ok && p.ToBuild == u.h.build.Number && u.controlledBoot == nil {
 			u.controlledProgress(status.CandidateID(), status.AttemptID(), proto.HubUpgradePhaseConfirming, nil)
 		}
-	} else if !ok || !p.InstallComplete {
+	} else if !ok {
 		p = update.Pending{}
 		ok, _ = update.Load(update.PendingPath(u.dir), &p)
 		finish = u.confirm
@@ -778,12 +779,24 @@ func (u *updater) confirm(ctx context.Context, p update.Pending) {
 	u.finishConfirmation(ctx, p)
 }
 
-// finishConfirmation can run again after boot. The adoption receipt stays until publication,
-// history and Web cleanup have finished.
+// finishConfirmation does what is left once p is confirmed; resumeFinishing takes that up after a stop or a failure.
 func (u *updater) finishConfirmation(ctx context.Context, p update.Pending) {
-	if u.edgeConfirmed != nil {
-		u.edgeConfirmed()
-	}
+	u.finishing.Finish(ctx, u.finishDeps(), p)
+}
+
+func (u *updater) resumeFinishing(ctx context.Context) string {
+	return u.finishing.Resume(ctx, u.finishDeps())
+}
+
+func (u *updater) finishDeps() updateprogram.FinishDeps {
+	return updateprogram.FinishDeps{Dir: u.dir, Build: u.h.build.Number, Logf: u.h.logf, Load: u.load, EdgeConfirmed: u.edgeConfirmed,
+		Text:    func(name string) string { return su(u.h.userLang(), name) },
+		Active:  func() bool { u.mu.Lock(); defer u.mu.Unlock(); return u.updateActiveLocked() },
+		Publish: u.publishConfirmed, Record: u.record,
+		Status: func(why string) { u.set("updated", "", why) }, Done: u.finished}
+}
+
+func (u *updater) publishConfirmed(ctx context.Context, p update.Pending) error {
 	nodeErr := u.updateNodes(p)
 	// A co-located resident can have an old executable inode even when its
 	// relay returned during confirmation. It drains on a main-process HUP.
@@ -799,25 +812,11 @@ func (u *updater) finishConfirmation(ctx context.Context, p update.Pending) {
 	u.mu.Lock()
 	u.confirmed.Store(true)
 	u.mu.Unlock()
-	why := ""
-	if nodeErr != nil {
-		why = su(u.h.userLang(), "err_computer_packages")
-		u.h.logf("update: Hub confirmed, computer packages retained for recovery: %v", nodeErr)
-	}
-	err := u.record(ctx, updateRecord{FromVersion: p.FromVersion, ToVersion: p.ToVersion, ToBuild: p.ToBuild, Started: p.Started,
-		Ended: time.Now(), Result: "updated", Reason: why, Auto: p.Auto, Source: p.HistorySource(), Commit: p.HistoryCommit(), Backup: p.Backup})
-	if err != nil && (p.Development != nil || p.ControlledAttempt != "") {
-		u.h.logf("update: confirmation cleanup retained: %v", err)
-		return
-	}
-	if p.WebPrev != "" && filepath.Dir(p.WebPrev) == filepath.Join(u.dir, "development") && strings.HasPrefix(filepath.Base(p.WebPrev), "web-previous-") {
-		if err := os.RemoveAll(p.WebPrev); err != nil {
-			u.h.logf("update: confirmation Web cleanup: %v", err)
-			return
-		}
-	}
-	update.ClearAdoption(u.dir, p)
-	u.pruneStaleDeployedCommits(p)
+	return nodeErr
+}
+
+func (u *updater) finished(ctx context.Context, p update.Pending, why string, nodeErr error) {
+	updateprogram.PruneDeployedCommits(u.h.cfg.dir, u.dir, u.h.version, u.h.build.Commit, p.Target, u.h.logf)
 	u.set("updated", "", why)
 	u.h.logf("update: %s -> %s confirmed", p.FromVersion, p.ToVersion)
 	if p.Auto { // one the user started is watched in the app
@@ -872,12 +871,6 @@ func (u *updater) refreshEdgeWhenIdle(ctx context.Context, resume bool) {
 	if err := updateprogram.WaitForRefresh(ctx, u.idleEvery, resume, u.load, u.reserveEdgeRefresh, attempt, u.frontWait); err != nil && ctx.Err() == nil {
 		u.h.logf("update: edge refresh: %v", err)
 	}
-}
-
-// pruneStaleDeployedCommits drops deployed-commits.txt manifests left over from an earlier direct deploy whose head
-// no longer matches the newly confirmed Hub build, so deploy checks fall back cleanly instead of keeping stale files.
-func (u *updater) pruneStaleDeployedCommits(p update.Pending) {
-	updateprogram.PruneDeployedCommits(u.h.cfg.dir, u.dir, u.h.version, u.h.build.Commit, p.Target, u.h.logf)
 }
 
 // offline lists which of ids are not connected.

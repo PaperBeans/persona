@@ -134,42 +134,6 @@ export function useCountUp(target: number, ms = COUNT_MS): number {
   return useTween([target], "count", { ms, curve: easeOutCubic, jump: goesDown })?.[0] ?? target;
 }
 
-/**
- * One breath (`.status-breath` in ui/stream/stream.css, 1.5 s) each time `value` moves while `on`: the next cycle replays the
- * one-shot animation. A change during a breath queues one more, so steady output breathes continuously and silence (a
- * long think, a tool) stays still.
- */
-export function useBreath(value: number | undefined, on: boolean): { cycle: number; ended: () => void } {
-  const [cycle, setCycle] = useState(0);
-  const playing = useRef(false);
-  const pending = useRef(false);
-  const seen = useRef(value);
-  useEffect(() => {
-    if (!on) {
-      playing.current = pending.current = false;
-      seen.current = value;
-      return;
-    }
-    if (value === seen.current) return;
-    seen.current = value;
-    if (value === undefined || reducedMotion()) return; // reduced: the animation never ends
-    if (playing.current) {
-      pending.current = true;
-      return;
-    }
-    playing.current = true;
-    setCycle((n) => n + 1);
-  }, [value, on]);
-  const ended = () => {
-    playing.current = false;
-    if (!pending.current) return;
-    pending.current = false;
-    playing.current = true;
-    setCycle((n) => n + 1);
-  };
-  return { cycle, ended };
-}
-
 // A number in a value: 1,234.5 or 12 or 0.75 (a sign, a currency, a unit and the rest stay as they are)
 const NUMBER = /\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g;
 
@@ -241,43 +205,6 @@ export function useFlash(id: string, ms = ENTER_MS): number {
   }, [id, ms]);
   return n;
 }
-
-/**
- * The keys that joined `keys` since the last draw, each for `ms` (the rows that fade in): none on the first draw, none
- * with reduced motion. Keys that leave are simply gone (nothing slides or is kept in their place).
- */
-export function useArrivals(keys: string[], ms = ENTER_MS): ReadonlySet<string> {
-  const [fresh, setFresh] = useState<ReadonlySet<string>>(NONE);
-  const prev = useRef<Set<string> | null>(null);
-  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
-  const joined = keys.join("\n");
-  useLayoutEffect(() => {
-    const before = prev.current;
-    const now = new Set(keys);
-    prev.current = now;
-    if (!before || reducedMotion()) return;
-    const came = keys.filter((k) => !before.has(k));
-    if (!came.length) return;
-    setFresh((f) => new Set([...[...f].filter((k) => now.has(k)), ...came]));
-    const t = setTimeout(() => {
-      timers.current.delete(t);
-      setFresh((f) => {
-        const next = new Set(f);
-        came.forEach((k) => next.delete(k));
-        return next.size ? next : NONE;
-      });
-    }, ms + 40);
-    timers.current.add(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [joined]);
-  useEffect(() => {
-    const ts = timers.current;
-    return () => ts.forEach(clearTimeout);
-  }, []);
-  return fresh;
-}
-
-const NONE: ReadonlySet<string> = new Set();
 
 /**
  * Rows held still glide to their new places once let go (the sidebar's Persona chats, `use-held-persona-chats.ts`):

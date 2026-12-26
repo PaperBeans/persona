@@ -227,6 +227,7 @@ describe("QueueStrip and QueuePanel with controlled props", () => {
     });
 
     // Delete uses onEditQueue + onNotify without restoring and hides at once.
+    onEditQueue.mockResolvedValueOnce({ queue: ["Second message"] });
     click(within(0, "[data-queue-delete]"));
     expect(rows()).toHaveLength(0);
     await flush();

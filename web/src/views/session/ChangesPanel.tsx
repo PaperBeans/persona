@@ -22,7 +22,8 @@ import { useDiffMode } from "../../lib/code-view";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { NARROW, useMedia as useViewportMedia } from "../../lib/viewport";
 import { useMedia } from "../../ui/media-query";
-import { DiffBlocks, diffStats, editDiffs } from "../chat/ActionRow";
+import { diffStats, editDiffs } from "../chat/ActionRow";
+import { DiffBlocks } from "../chat/DiffBlocks";
 import { useSharedTranscript } from "../chat/transcript-share";
 import type { Transcript } from "../chat/useTranscript";
 import {

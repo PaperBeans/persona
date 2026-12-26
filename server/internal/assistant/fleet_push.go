@@ -431,8 +431,7 @@ func (s *Service) kbAgentDone(machine string, sess proto.Session) {
 // linkRangWait bounds how long a card waits for Persona Link before pushing to the phone as usual.
 const linkRangWait = 2 * time.Second
 
-// notifyInteraction pushes a new card to the devices that take "needs you" pushes. When covered, it waits briefly
-// for Persona Link to confirm that its desktop notification rang before marking the push as LinkCovered.
+// notifyInteraction waits for Persona Link confirmation before marking a covered card's push LinkCovered.
 func (s *Service) notifyInteraction(ix proto.Interaction, machine string, covered bool) {
 	s.notifyInteractionAt(ix, machine, covered, "", "", "")
 }
@@ -461,25 +460,18 @@ func (s *Service) notifyInteractionWithEscalation(ix proto.Interaction, machine 
 	}
 	n := Notification{Kind: assistantwire.NotifyInput, DeviceID: ix.MachineID, Subtitle: machine, SessionID: ix.SessionID,
 		Interaction: &ix, Level: level, RelatedKey: key}
-	if !covered || s.devs == nil {
-		s.deliverCard(src, n)
-		return
-	}
-	go func() {
-		n.LinkCovered = s.devs.LinkRang(s.runCtx(), ix.ID, linkRangWait)
-		s.deliverCard(src, n)
-	}()
+	s.notifs.pushes.Go(func() {
+		if covered && s.devs != nil {
+			n.LinkCovered = s.devs.LinkRang(s.runCtx(), ix.ID, linkRangWait)
+		}
+		s.sendCard(src, n, nil)
+	})
 }
 
-// deliver has the hub deliver a push the manager decided on (notify.request), off the caller's way.
-func (s *Service) deliver(n Notification) { s.deliverCard("", n) }
-
-// deliverCard is deliver of a push made at source (card_layers.go); "" counts a finished turn's push as agent_done
-// and any other as untagged.
+func (s *Service) deliver(n Notification)                    { s.deliverCard("", n) }
 func (s *Service) deliverCard(source string, n Notification) { s.deliverCardThen(source, n, nil) }
 
-// deliverCardThen is deliverCard that calls after, off the caller's way too, with the hub's answer to the push request
-// (or the error that says there was none) once it is in: for a caller that records the push with what became of it.
+// deliverCardThen delivers a push asynchronously and invokes after with the hub's result.
 func (s *Service) deliverCardThen(source string, n Notification, after func(ctx context.Context, res NotifyResult, err error)) {
 	if !trackdispatch.CardPush(n) && n.CardID == "" && n.Interaction == nil && n.Level != assistantwire.LevelP0 && s.autopullQuietTurnActive(n.DeviceID, n.SessionID) {
 		if after != nil {
@@ -487,33 +479,36 @@ func (s *Service) deliverCardThen(source string, n Notification, after func(ctx 
 		}
 		return
 	}
+	s.notifs.pushes.Go(func() { s.sendCard(source, n, after) })
+}
+
+// sendCard runs inside the original admission, including when LinkRang outlasts shutdown's cutoff.
+func (s *Service) sendCard(source string, n Notification, after func(context.Context, NotifyResult, error)) {
 	if n.ID == "" {
 		n.ID = "ntf_" + randomHex(8)
 	}
 	if source == "" && n.Kind == assistantwire.NotifyDone {
 		source = cardAgentDone
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		s.notifyGate().CapPush(ctx, &n) // a track's push_cap; never a card's
-		n.GateClass = cardGateClass(source, n)
-		owner := s.supervisingOwner(ctx, n)
-		notifyCtx := withCardLedger(ctx, cmp.Or(source, cardUntagged), owner)
-		res, err := s.hub.NotifyRequest(notifyCtx, NotifyRequest{Notification: n})
-		if n.Interaction != nil && n.Interaction.ToolName == proto.SecretHandoffTool {
-			s.noteHandoffPush(n.Interaction.ID, res, err) // what an expired hand-off says (secret_handoff.go)
-		}
-		if err != nil {
-			s.logf("assistant: push: %v", err)
-		} else {
-			// Off the caller's way, no lock of theirs is held: the owner may be read from the to-dos.
-			s.noteCardOwnerResult(notifyCtx, source, owner, n.ID, res)
-		}
-		if after != nil {
-			after(ctx, res, err)
-		}
-	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	s.notifyGate().CapPush(ctx, &n) // a track's push_cap; never a card's
+	n.GateClass = cardGateClass(source, n)
+	owner := s.supervisingOwner(ctx, n)
+	notifyCtx := withCardLedger(ctx, cmp.Or(source, cardUntagged), owner)
+	res, err := s.hub.NotifyRequest(notifyCtx, NotifyRequest{Notification: n})
+	if n.Interaction != nil && n.Interaction.ToolName == proto.SecretHandoffTool {
+		s.noteHandoffPush(n.Interaction.ID, res, err) // what an expired hand-off says (secret_handoff.go)
+	}
+	if err != nil {
+		s.logf("assistant: push: %v", err)
+	} else {
+		// Off the caller's way, no lock of theirs is held: the owner may be read from the to-dos.
+		s.noteCardOwnerResult(notifyCtx, source, owner, n.ID, res)
+	}
+	if after != nil {
+		after(ctx, res, err)
+	}
 }
 
 // noteAsked: the conversation pushed what matters itself (notify_user), or a scheduled run in it was failed and

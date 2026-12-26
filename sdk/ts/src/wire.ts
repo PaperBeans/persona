@@ -871,7 +871,10 @@ export interface RepositoryProviderItem {
   /**
    * The exact host names whose addresses it reads (code.example.com): lowercase, no scheme, port, path or wildcard,
    * not an IP address. The hosts the built-in GitHub and GitLab read are only for the extensions github and gitlab,
-   * from the official market (the hub checks its signature).
+   * from the official market (the hub checks its signature). config:<field> is the host of the https address the user
+   * writes in configuration field <field> (format uri, no default, also in permissions.network): one that is reserved
+   * or that another extension claims is not saved, and changing the address deletes the extension's secrets and
+   * switches it off until the user turns it on again. Hubs before it refuse the manifest.
    */
   hosts: string[];
   /**
@@ -13664,6 +13667,12 @@ export interface RepoPRStatusParams {
 }
 
 /**
+ * Whether an open pull request is still a draft or ready to be reviewed and merged.
+ */
+export type RepoPRReadiness = "draft" | "ready" | (string & {});
+export const REPO_PRREADINESSES = ["draft", "ready"] as const;
+
+/**
  * The pull request's state; the rest when the source says it. A value that breaks its rule is dropped, a state
  * outside the enum fails the answer.
  */
@@ -13681,6 +13690,13 @@ export interface RepoPRStatusResult {
   author?: string;
   /** Whether the account the program uses opened it; left out when it cannot tell. */
   viewer_is_author?: boolean;
+  /**
+   * Whether an open request is a draft; left out when the source does not say, which leaves it unknown. Dropped on
+   * one that is closed or merged.
+   */
+  readiness?: RepoPRReadiness;
+  /** When it merged, an RFC 3339 time (merged only). */
+  merged_at?: string;
 }
 
 /**

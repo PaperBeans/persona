@@ -56,6 +56,12 @@ MANAGED_SECRETS_BUILD = 202612141557
 # First published Hub with the x-speech-provider configuration root key and speech.provide permission
 # (nwverse/persona#31168, v0.18.0-beta.5).
 SPEECH_PROVIDER_BUILD = 202612131627
+# A repository_providers host the built-in providers read, or one taken from a setting (config:<field>), is refused
+# by every Hub built from main up to this one (nwverse/persona#38391). Raise it to the first published build that
+# takes both once that build exists.
+REPOSITORY_HOSTS_REFUSED_BUILD = 202612261246
+RESERVED_REPOSITORY_HOSTS = {
+    "github.com", "www.github.com", "api.github.com", "ssh.github.com", "gitlab.com", "altssh.gitlab.com"}
 # Packaged manifest fields in the Hub immediately before nwverse/persona#14833.
 LEGACY_MANIFEST_FIELDS = {
     "manifest_version", "id", "name", "version", "description", "publisher", "homepage",
@@ -217,6 +223,18 @@ def understates_speech_provider_floor(manifest):
     return uses_speech_provider and persona_floor(manifest) < SPEECH_PROVIDER_BUILD
 
 
+def check_repository_hosts_floor(manifest):
+    """Refuse a manifest that Hubs without these repository hosts would be offered: they cannot read it at all."""
+    contributes = manifest.get("contributes")
+    items = contributes.get("repository_providers") if isinstance(contributes, dict) else None
+    hosts = [host for item in items if isinstance(item, dict) for host in item.get("hosts") or []
+             if isinstance(host, str)] if isinstance(items, list) else []
+    newer = sorted(host for host in hosts if host in RESERVED_REPOSITORY_HOSTS or host.startswith("config:"))
+    if newer and persona_floor(manifest) <= REPOSITORY_HOSTS_REFUSED_BUILD:
+        raise ValueError(f"repository_providers hosts {', '.join(newer)} require engines.persona >= the first published "
+                         f"Hub build that accepts them (later than {REPOSITORY_HOSTS_REFUSED_BUILD})")
+
+
 def needs_fallback(manifest, previous):
     # Older Hubs parse the top-level manifest before looking at releases. A renamed extension
     # that claims compatibility with an unknown permission makes them reject the entire catalog.
@@ -224,6 +242,7 @@ def needs_fallback(manifest, previous):
         raise ValueError(f"permissions.secrets requires engines.persona >= {MANAGED_SECRETS_BUILD}")
     if understates_speech_provider_floor(manifest):
         raise ValueError(f"x-speech-provider / speech.provide requires engines.persona >= {SPEECH_PROVIDER_BUILD}")
+    check_repository_hosts_floor(manifest)
     return (raises_floor(manifest, previous)
             and not understates_secrets_floor(previous["manifest"])
             and not understates_speech_provider_floor(previous["manifest"]))

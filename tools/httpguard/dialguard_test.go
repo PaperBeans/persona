@@ -589,3 +589,271 @@ func TestDialBaselineRatchet(t *testing.T) {
 		t.Fatalf("baseline rise/new entry not caught: %v", delta)
 	}
 }
+
+// TestDialScopeBindingRegressions covers the scope and type-binding defects
+// found in review: preserving concrete types across reassignment, registering
+// non-dialer parameters as shadows, and isolating control-flow initializers.
+func TestDialScopeBindingRegressions(t *testing.T) {
+	t.Run("reassignment_preserves_concrete_dialer", func(t *testing.T) {
+		cases := []struct {
+			name string
+			src  string
+		}{
+			{
+				name: "var net.Dialer reassigned from helper",
+				src: `package p
+import "net"
+func makeDialer() net.Dialer { return net.Dialer{} }
+func f() {
+	var dialer net.Dialer
+	dialer = makeDialer()
+	_, _ = dialer.Dial("tcp", "example.invalid:80")
+}
+`,
+			},
+			{
+				name: "pointer dialer reassigned from helper",
+				src: `package p
+import "net"
+func makeDialer() *net.Dialer { return &net.Dialer{} }
+func f() {
+	dialer := &net.Dialer{}
+	dialer = makeDialer()
+	_, _ = dialer.Dial("tcp", "example.invalid:80")
+}
+`,
+			},
+			{
+				name: "same-scope short redeclaration keeps concrete type",
+				src: `package p
+import "net"
+func makeDialer() *net.Dialer { return &net.Dialer{} }
+func f() {
+	dialer := &net.Dialer{}
+	dialer, extra := makeDialer(), 1
+	_ = extra
+	_, _ = dialer.Dial("tcp", "example.invalid:80")
+}
+`,
+			},
+			{
+				name: "tls dialer reassigned from helper",
+				src: `package p
+import "crypto/tls"
+func makeTLSDialer() *tls.Dialer { return &tls.Dialer{} }
+func f() {
+	dialer := &tls.Dialer{}
+	dialer = makeTLSDialer()
+	_, _ = dialer.Dial("tcp", "example.invalid:443")
+}
+`,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				findings, err := ScanDialFile("extensions/planted/reassign.go", []byte(tc.src))
+				if err != nil {
+					t.Fatalf("ScanDialFile: %v", err)
+				}
+				if len(findings) != 1 {
+					t.Fatalf("expected 1 finding after reassignment, got %v", findings)
+				}
+				if findings[0].Kind != KindNoContextDial {
+					t.Fatalf("kind = %q, want %q", findings[0].Kind, KindNoContextDial)
+				}
+			})
+		}
+
+		// A genuinely new short declaration of an unresolvable type must stay
+		// unknown rather than inheriting an outer concrete binding.
+		src := `package p
+import "net"
+func makeDialer() *net.Dialer { return &net.Dialer{} }
+func f() {
+	dialer := makeDialer()
+	_, _ = dialer.Dial("tcp", "example.invalid:80")
+}
+`
+		findings, err := ScanDialFile("extensions/planted/newvar.go", []byte(src))
+		if err != nil {
+			t.Fatalf("ScanDialFile: %v", err)
+		}
+		if len(findings) != 0 {
+			t.Fatalf("new unknown short declaration should not be flagged, got %v", findings)
+		}
+	})
+
+	t.Run("closure_parameter_shadows_outer_dialer", func(t *testing.T) {
+		cases := []struct {
+			name string
+			src  string
+		}{
+			{
+				name: "same-name closure parameter",
+				src: `package p
+import "net"
+type customDialer struct{}
+func (customDialer) Dial(string, string) {}
+func f() {
+	d := &net.Dialer{}
+	inner := func(d customDialer) {
+		d.Dial("tcp", "example.invalid:80")
+	}
+	_ = inner
+	_, _ = d.Dial("tcp", "example.invalid:80")
+}
+`,
+			},
+			{
+				name: "same-name named result",
+				src: `package p
+import "net"
+type customDialer struct{}
+func (customDialer) Dial(string, string) {}
+func f() {
+	d := &net.Dialer{}
+	inner := func() (d customDialer) {
+		d.Dial("tcp", "example.invalid:80")
+		return d
+	}
+	_ = inner
+	_, _ = d.Dial("tcp", "example.invalid:80")
+}
+`,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				findings, err := ScanDialFile("extensions/planted/closure.go", []byte(tc.src))
+				if err != nil {
+					t.Fatalf("ScanDialFile: %v", err)
+				}
+				// Only the outer net.Dialer call is flagged; the closure
+				// parameter/result must shadow it instead of looking through.
+				if len(findings) != 1 {
+					t.Fatalf("expected exactly 1 outer finding, got %v", findings)
+				}
+			})
+		}
+	})
+
+	t.Run("control_flow_initializer_isolation", func(t *testing.T) {
+		cases := []struct {
+			name      string
+			src       string
+			wantCount int
+		}{
+			{
+				name: "if init does not leak to outer custom dialer",
+				src: `package p
+import "net"
+type customDialer struct{}
+func (customDialer) Dial(string, string) {}
+func f(cond bool) {
+	dialer := customDialer{}
+	if dialer := (&net.Dialer{}); cond {
+		_, _ = dialer.Dial("tcp", "example.invalid:80")
+	}
+	dialer.Dial("tcp", "example.invalid:80")
+}
+`,
+				wantCount: 1,
+			},
+			{
+				name: "for init does not leak to outer custom dialer",
+				src: `package p
+import "net"
+type customDialer struct{}
+func (customDialer) Dial(string, string) {}
+func f(cond bool) {
+	dialer := customDialer{}
+	for dialer := (&net.Dialer{}); cond; cond = false {
+		_, _ = dialer.Dial("tcp", "example.invalid:80")
+	}
+	dialer.Dial("tcp", "example.invalid:80")
+}
+`,
+				wantCount: 1,
+			},
+			{
+				name: "switch init does not leak to outer custom dialer",
+				src: `package p
+import "net"
+type customDialer struct{}
+func (customDialer) Dial(string, string) {}
+func f() {
+	dialer := customDialer{}
+	switch dialer := (&net.Dialer{}); 1 {
+	case 1:
+		_, _ = dialer.Dial("tcp", "example.invalid:80")
+	}
+	dialer.Dial("tcp", "example.invalid:80")
+}
+`,
+				wantCount: 1,
+			},
+			{
+				name: "range variable shadows outer dialer and outer binding survives",
+				src: `package p
+import "net"
+type customDialer struct{}
+func (customDialer) Dial(string, string) {}
+func f(items []customDialer) {
+	dialer := &net.Dialer{}
+	for _, dialer := range items {
+		dialer.Dial("tcp", "example.invalid:80")
+	}
+	_, _ = dialer.Dial("tcp", "example.invalid:80")
+}
+`,
+				wantCount: 1,
+			},
+			{
+				name: "type switch guard shadows outer dialer",
+				src: `package p
+import "net"
+type customDialer struct{}
+func (customDialer) Dial(string, string) {}
+func f(value any) {
+	dialer := &net.Dialer{}
+	switch dialer := value.(type) {
+	case net.Dialer:
+		dialer.Dial("tcp", "example.invalid:80")
+	default:
+	}
+	_, _ = dialer.Dial("tcp", "example.invalid:80")
+}
+`,
+				wantCount: 1,
+			},
+			{
+				name: "select clause binding stays scoped",
+				src: `package p
+type customDialer struct{}
+func (customDialer) Dial(string, string) {}
+func f(ch chan any) {
+	dialer := customDialer{}
+	select {
+	case dialer := <-ch:
+		dialer.Dial("tcp", "example.invalid:80")
+	default:
+	}
+	dialer.Dial("tcp", "example.invalid:80")
+}
+`,
+				wantCount: 0,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				findings, err := ScanDialFile("extensions/planted/control.go", []byte(tc.src))
+				if err != nil {
+					t.Fatalf("ScanDialFile: %v", err)
+				}
+				if len(findings) != tc.wantCount {
+					t.Fatalf("want %d finding(s), got %v", tc.wantCount, findings)
+				}
+			})
+		}
+	})
+}

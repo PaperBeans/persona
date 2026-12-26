@@ -701,3 +701,437 @@ func copyParenAlias(dst io.Writer, resp *http.Response) {
 		})
 	}
 }
+
+// TestCopyFlowReviewFindings covers the four blocking findings from the
+// upstream ma-review of the initial gate: var-declared aliases, branch
+// alias/field merging, and shadowed receiver identity.
+func TestCopyFlowReviewFindings(t *testing.T) {
+	cases := []struct {
+		name       string
+		src        string
+		want       int
+		wantDetail string
+	}{
+		{
+			name: "var declared body alias is tracked",
+			src: `package p
+import (
+	"io"
+	"net/http"
+)
+func f(dst io.Writer, resp *http.Response) {
+	var body = resp.Body
+	_, _ = io.Copy(dst, body)
+}
+`,
+			want:       1,
+			wantDetail: "alias body of resp.Body",
+		},
+		{
+			name: "typed var declared body alias is tracked",
+			src: `package p
+import (
+	"io"
+	"net/http"
+)
+func f(dst io.Writer, resp *http.Response) {
+	var body io.ReadCloser = resp.Body
+	_, _ = io.CopyBuffer(dst, body, make([]byte, 8))
+}
+`,
+			want:       1,
+			wantDetail: "alias body of resp.Body",
+		},
+		{
+			name: "bounded alias reassignment inside if does not clear outer unbounded",
+			src: `package p
+import (
+	"io"
+	"net/http"
+)
+func f(dst io.Writer, resp *http.Response, limit bool) {
+	body := resp.Body
+	if limit {
+		body = io.LimitReader(body, 4096)
+	}
+	_, _ = io.Copy(dst, body)
+}
+`,
+			want:       1,
+			wantDetail: "alias body of resp.Body",
+		},
+		{
+			name: "bounded alias copy inside the branch stays allowed",
+			src: `package p
+import (
+	"io"
+	"net/http"
+)
+func f(dst io.Writer, resp *http.Response, limit bool) {
+	body := resp.Body
+	if limit {
+		body = io.LimitReader(body, 4096)
+		_, _ = io.Copy(dst, body)
+	}
+}
+`,
+			want: 0,
+		},
+		{
+			name: "unbounded field reassignment inside branch survives merge",
+			src: `package p
+import (
+	"io"
+	"net/http"
+)
+func f(w http.ResponseWriter, r, other *http.Request, cond bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if cond {
+		r.Body = other.Body
+	}
+	_, _ = io.Copy(io.Discard, r.Body)
+}
+`,
+			want:       1,
+			wantDetail: "r.Body",
+		},
+		{
+			name: "if-init shadowed receiver uses its own identity",
+			src: `package p
+import (
+	"io"
+	"net/http"
+)
+func f(w http.ResponseWriter, r, other *http.Request, cond bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if r := other; cond {
+		_, _ = io.Copy(io.Discard, r.Body)
+	}
+}
+`,
+			want:       1,
+			wantDetail: "r.Body",
+		},
+		{
+			name: "shadowed receiver is confined to the if scope",
+			src: `package p
+import (
+	"io"
+	"net/http"
+)
+func f(w http.ResponseWriter, r, other *http.Request, cond bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if r := other; cond {
+		_, _ = io.Copy(io.Discard, r.Body)
+	}
+	_, _ = io.Copy(io.Discard, r.Body)
+}
+`,
+			// Only the inner shadowed copy is unbounded; the outer bounded
+			// receiver is restored after the if.
+			want:       1,
+			wantDetail: "r.Body",
+		},
+		{
+			name: "var shadowed receiver inside block uses its own identity",
+			src: `package p
+import (
+	"io"
+	"net/http"
+)
+func f(w http.ResponseWriter, r, other *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	{
+		var r = other
+		_, _ = io.Copy(io.Discard, r.Body)
+	}
+}
+`,
+			want:       1,
+			wantDetail: "r.Body",
+		},
+		{
+			name: "range shadowed receiver uses its own identity",
+			src: `package p
+import (
+	"io"
+	"net/http"
+)
+func f(w http.ResponseWriter, r *http.Request, others []*http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	for _, r := range others {
+		_, _ = io.Copy(io.Discard, r.Body)
+	}
+}
+`,
+			want:       1,
+			wantDetail: "r.Body",
+		},
+		{
+			name: "closure parameter shadowed receiver uses its own identity",
+			src: `package p
+import (
+	"io"
+	"net/http"
+)
+func f(w http.ResponseWriter, r, other *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	func(r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+	}(other)
+}
+`,
+			want:       1,
+			wantDetail: "r.Body",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			findings, err := ScanBodyCopyFile("extensions/planted/review.go", []byte(tc.src))
+			if err != nil {
+				t.Fatalf("ScanBodyCopyFile: %v", err)
+			}
+			if len(findings) != tc.want {
+				t.Fatalf("want %d finding(s), got %v", tc.want, findings)
+			}
+			if tc.wantDetail != "" && len(findings) == 1 &&
+				!strings.Contains(findings[0].Detail, tc.wantDetail) {
+				t.Fatalf("detail %q does not contain %q", findings[0].Detail, tc.wantDetail)
+			}
+		})
+	}
+}
+
+// TestCopyFlowSiblingBranches verifies mutually exclusive branches (if/else,
+// switch cases, select clauses) evaluate from the same pre-branch snapshot so
+// one arm's unbounded write cannot cause a false positive in a sibling arm,
+// while code after the construct still sees any unbounded branch result.
+func TestCopyFlowSiblingBranches(t *testing.T) {
+	cases := []struct {
+		name       string
+		src        string
+		want       int
+		wantDetail string
+	}{
+		{
+			name: "if else field sibling does not leak",
+			src: `package p
+import (
+	"io"
+	"net/http"
+)
+func f(w http.ResponseWriter, r, other *http.Request, cond bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if cond {
+		r.Body = other.Body
+	} else {
+		_, _ = io.Copy(io.Discard, r.Body)
+	}
+}
+`,
+			want: 0,
+		},
+		{
+			name: "if else field unbounded path visible after branch",
+			src: `package p
+import (
+	"io"
+	"net/http"
+)
+func f(w http.ResponseWriter, r, other *http.Request, cond bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if cond {
+		r.Body = other.Body
+	} else {
+		_, _ = io.Copy(io.Discard, r.Body)
+	}
+	_, _ = io.Copy(io.Discard, r.Body)
+}
+`,
+			want:       1,
+			wantDetail: "r.Body",
+		},
+		{
+			name: "if else alias sibling does not leak",
+			src: `package p
+import (
+	"io"
+	"net/http"
+)
+func f(dst io.Writer, resp, other *http.Response, cond bool) {
+	body := io.LimitReader(resp.Body, 4096)
+	if cond {
+		body = other.Body
+	} else {
+		_, _ = io.Copy(dst, body)
+	}
+}
+`,
+			want: 0,
+		},
+		{
+			name: "if else alias unbounded path visible after branch",
+			src: `package p
+import (
+	"io"
+	"net/http"
+)
+func f(dst io.Writer, resp, other *http.Response, cond bool) {
+	body := io.LimitReader(resp.Body, 4096)
+	if cond {
+		body = other.Body
+	} else {
+		_, _ = io.Copy(dst, body)
+	}
+	_, _ = io.Copy(dst, body)
+}
+`,
+			want:       1,
+			wantDetail: "alias body of other.Body",
+		},
+		{
+			name: "else if chain siblings stay independent",
+			src: `package p
+import (
+	"io"
+	"net/http"
+)
+func f(w http.ResponseWriter, r, other *http.Request, c1, c2 bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if c1 {
+		r.Body = other.Body
+	} else if c2 {
+		_, _ = io.Copy(io.Discard, r.Body)
+	} else {
+		_, _ = io.Copy(io.Discard, r.Body)
+	}
+	_, _ = io.Copy(io.Discard, r.Body)
+}
+`,
+			want:       1,
+			wantDetail: "r.Body",
+		},
+		{
+			name: "switch case siblings stay independent",
+			src: `package p
+import (
+	"io"
+	"net/http"
+)
+func f(w http.ResponseWriter, r, other *http.Request, choice int) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	switch choice {
+	case 1:
+		r.Body = other.Body
+	case 2:
+		_, _ = io.Copy(io.Discard, r.Body)
+	}
+}
+`,
+			want: 0,
+		},
+		{
+			name: "switch unbounded case visible after switch",
+			src: `package p
+import (
+	"io"
+	"net/http"
+)
+func f(w http.ResponseWriter, r, other *http.Request, choice int) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	switch choice {
+	case 1:
+		r.Body = other.Body
+	case 2:
+		_, _ = io.Copy(io.Discard, r.Body)
+	}
+	_, _ = io.Copy(io.Discard, r.Body)
+}
+`,
+			want:       1,
+			wantDetail: "r.Body",
+		},
+		{
+			name: "switch fallthrough inherits terminal state",
+			src: `package p
+import (
+	"io"
+	"net/http"
+)
+func f(w http.ResponseWriter, r, other *http.Request, choice int) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	switch choice {
+	case 1:
+		r.Body = other.Body
+		fallthrough
+	case 2:
+		_, _ = io.Copy(io.Discard, r.Body)
+	case 3:
+		_, _ = io.Copy(io.Discard, r.Body)
+	}
+}
+`,
+			// case 2 inherits case 1's unbounded body; case 3 restarts from
+			// the bounded pre-switch snapshot and must not be flagged.
+			want:       1,
+			wantDetail: "r.Body",
+		},
+		{
+			name: "select clause siblings stay independent",
+			src: `package p
+import (
+	"io"
+	"net/http"
+)
+func f(w http.ResponseWriter, r, other *http.Request, ch chan int) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	select {
+	case <-ch:
+		r.Body = other.Body
+	case <-ch:
+		_, _ = io.Copy(io.Discard, r.Body)
+	}
+}
+`,
+			want: 0,
+		},
+		{
+			name: "select unbounded clause visible after select",
+			src: `package p
+import (
+	"io"
+	"net/http"
+)
+func f(w http.ResponseWriter, r, other *http.Request, ch chan int) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	select {
+	case <-ch:
+		r.Body = other.Body
+	case <-ch:
+		_, _ = io.Copy(io.Discard, r.Body)
+	}
+	_, _ = io.Copy(io.Discard, r.Body)
+}
+`,
+			want:       1,
+			wantDetail: "r.Body",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			findings, err := ScanBodyCopyFile("extensions/planted/siblings.go", []byte(tc.src))
+			if err != nil {
+				t.Fatalf("ScanBodyCopyFile: %v", err)
+			}
+			if len(findings) != tc.want {
+				t.Fatalf("want %d finding(s), got %v", tc.want, findings)
+			}
+			if tc.wantDetail != "" && len(findings) == 1 &&
+				!strings.Contains(findings[0].Detail, tc.wantDetail) {
+				t.Fatalf("detail %q does not contain %q", findings[0].Detail, tc.wantDetail)
+			}
+		})
+	}
+}

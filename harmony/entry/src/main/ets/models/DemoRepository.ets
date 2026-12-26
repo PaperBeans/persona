@@ -256,6 +256,7 @@ export class DemoRepository extends HubRepository {
   private pinsData: DemoRecord = {};
   private mutesData: DemoRecord = {};
   private defaultChatPermission:string='default';
+  private demoPermissionTierExplicit:boolean=false;
   private inboxModelBinding:DemoRecord={};
   private inboxModelRevision:number=0;
   private interactionsData: DemoRecord[] = [];
@@ -405,7 +406,7 @@ export class DemoRepository extends HubRepository {
 
   /** Reset only the synthetic in-memory world; no user or real-Hub storage is touched. */
   reset(): void {
-    this.defaultChatPermission='default';this.inboxModelBinding={};this.inboxModelRevision=0;
+    this.defaultChatPermission='default';this.demoPermissionTierExplicit=false;this.inboxModelBinding={};this.inboxModelRevision=0;
     this.nextSuggestionsEnabled = true; this.settledRuleSuggestions = new Set(); this.todoDecisionsData = new Map();
     this.demoHandoffReceipts = new Map();
     this.demoRolePipelines = new Map();
@@ -2273,6 +2274,8 @@ export class DemoRepository extends HubRepository {
     if (parts.length===1 && method==='PUT') {
       const allowed = [
         'default_permission_mode',
+        'permission_tier',
+        'confirm_autonomous',
         'next_suggestions',
         'memory_dreaming',
         'owner_reply_approval',
@@ -2391,6 +2394,20 @@ export class DemoRepository extends HubRepository {
         if (typeof body['memory_dreaming'] !== 'boolean') throw new HttpFailure(400, 'demo_invalid_input');
         this.memoryDreamingEnabled = body['memory_dreaming'] === true;
       }
+      if (Wire.has(body, 'confirm_autonomous') && typeof body['confirm_autonomous'] !== 'boolean') {
+        throw new HttpFailure(400, 'demo_invalid_input');
+      }
+      if (Wire.has(body, 'permission_tier')) {
+        const tier = Wire.text(body, 'permission_tier').trim();
+        if (!['default', 'acceptEdits', 'auto', 'bypassPermissions'].includes(tier)) {
+          throw new HttpFailure(400, 'demo_invalid_input');
+        }
+        if (tier === 'bypassPermissions' && body['confirm_autonomous'] !== true) {
+          throw new HttpFailure(400, 'full_access_confirmation_required');
+        }
+        this.defaultChatPermission = tier;
+        this.demoPermissionTierExplicit = true;
+      }
       if (Wire.has(body, 'default_permission_mode')) {
         const mode=Wire.text(body,'default_permission_mode');
         if (!['default','acceptEdits','plan','auto','bypassPermissions'].includes(mode)) throw new HttpFailure(400,'demo_invalid_input');
@@ -2441,12 +2458,16 @@ export class DemoRepository extends HubRepository {
       const convs = spaceSlug
         ? this.conversationsData.filter((c: DemoRecord) => Wire.text(c, 'space') === spaceSlug)
         : this.conversationsData.filter((c: DemoRecord) => !Wire.text(c, 'space'));
+      const demoTier = this.defaultChatPermission === 'plan' ? 'default' : this.defaultChatPermission;
       return demoRecord(
         [
           'main',
           'machine_id',
           'manager',
           'default_permission_mode',
+          'permission_tier',
+          'permission_tier_explicit',
+          'permission_tiers',
           'next_suggestions',
           'memory_dreaming',
           'owner_reply_approval',
@@ -2480,6 +2501,9 @@ export class DemoRepository extends HubRepository {
           DEMO_MACHINE,
           DEMO_MANAGER,
           this.defaultChatPermission,
+          demoTier,
+          this.demoPermissionTierExplicit,
+          ['default', 'acceptEdits', 'auto', 'bypassPermissions'],
           this.nextSuggestionsEnabled,
           this.memoryDreamingEnabled,
           this.ownerReplyApproval,
@@ -4534,7 +4558,12 @@ export class DemoRepository extends HubRepository {
       ['inbox.agent','agent.new','agent.new','Inbox AI twin','launcher',cloneRecord(this.inboxModelBinding),live,this.inboxModelRevision,fields]);
     const translatePurpose=demoRecord(['id','category_id','name','kind','override','effective','revision','fields'],
       ['translate','','Translation','launcher',noOverrides,effective,0,new Array<string>()]);
-    if (parts.length===1) return demoRecord(['purposes','providers'],[[parent,twin,translatePurpose],[provider]]);
+    if (parts.length===1) {
+      const demoModelTier = this.defaultChatPermission === 'plan' ? 'default' : this.defaultChatPermission;
+      return this.demoPermissionTierExplicit
+        ? demoRecord(['purposes','providers','permission_tier','default_permission_mode'],[[parent,twin,translatePurpose],[provider],demoModelTier,this.defaultChatPermission])
+        : demoRecord(['purposes','providers','default_permission_mode'],[[parent,twin,translatePurpose],[provider],this.defaultChatPermission]);
+    }
     if (parts.length===3 && parts[1]==='purposes' && ['agent.new','inbox.agent','translate'].includes(parts[2])) {
       const picked = parts[2]==='inbox.agent' ? twin : parts[2]==='translate' ? translatePurpose : parent;
       return demoRecord(['purpose','providers'],[picked,[provider]]);

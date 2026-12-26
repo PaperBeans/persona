@@ -89,7 +89,7 @@ type RepositoryProvider struct {
 	Extension, Contribution string
 	// Name is the contribution's name (Acme Code): what the catalog and the to-do's repositories call the source.
 	Name string
-	// Hosts are the exact lowercase hosts it claims.
+	// Hosts are the exact lowercase hosts it claims now, those from its settings included (hostsWith).
 	Hosts []string
 	// LinkKinds relabel the link kinds it names ("MR" for pull_request); the others keep the built-in words.
 	LinkKinds []RepositoryLinkLabel
@@ -112,8 +112,8 @@ func checkRepositoryProvider(p RepositoryProviderItem) error {
 		return fmt.Errorf("repository_providers %s: 1 to %d hosts", p.ID, repositoryHostsMost)
 	}
 	for i, h := range p.Hosts {
-		if !exactHost(h) {
-			return fmt.Errorf("repository_providers %s: host %q: an exact lowercase host name of at most %d characters, not an IP address",
+		if _, setting := repositoryHostSetting(h); !setting && !exactHost(h) {
+			return fmt.Errorf("repository_providers %s: host %q: an exact lowercase host name of at most %d characters, not an IP address, or config:<field>",
 				p.ID, h, exactHostMost)
 		}
 		if slices.Contains(p.Hosts[:i], h) {
@@ -176,7 +176,7 @@ func repositoryProvidersOf(id string, p *Extension) []RepositoryProvider {
 	}
 	var out []RepositoryProvider
 	for _, it := range p.Full.RepositoryProviders() {
-		out = append(out, RepositoryProvider{Extension: id, Contribution: it.ID, Name: it.Name, Hosts: slices.Clone(it.Hosts),
+		out = append(out, RepositoryProvider{Extension: id, Contribution: it.ID, Name: it.Name, Hosts: hostsWith(it, p.Record.Config),
 			LinkKinds: slices.Clone(it.LinkKinds), Capabilities: slices.Clone(it.Capabilities), On: slices.Contains(on, it.ID)})
 	}
 	return out

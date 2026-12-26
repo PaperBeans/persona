@@ -84,4 +84,20 @@ func TestCompactionEligibilityAndConversationID(t *testing.T) {
 	if _, ok := agy.CompactionConversationID("claude-123", nil); ok {
 		t.Fatal("non-agy id accepted")
 	}
+	validUUID := func(s string) bool { return s == "11111111-2222-4333-8444-555555555555" }
+	if conv, ok := agy.CompactionConversationIDForRuntime("agy2-11111111-2222-4333-8444-555555555555", "agy2", validUUID); !ok || conv != "11111111-2222-4333-8444-555555555555" {
+		t.Fatalf("managed agy2 id = %q, %v", conv, ok)
+	}
+	if conv, ok := agy.CompactionConversationIDForRuntime("agy-work-11111111-2222-4333-8444-555555555555", "agy-work", validUUID); !ok || conv != "11111111-2222-4333-8444-555555555555" {
+		t.Fatalf("managed agy-work id = %q, %v", conv, ok)
+	}
+	if conv, ok := agy.CompactionConversationIDForRuntime("agy-11111111-2222-4333-8444-555555555555", "", validUUID); !ok || conv != "11111111-2222-4333-8444-555555555555" {
+		t.Fatalf("default agy id with empty runtime = %q, %v", conv, ok)
+	}
+	if _, ok := agy.CompactionConversationIDForRuntime("agy-work-11111111-2222-4333-8444-555555555555", "", validUUID); ok {
+		t.Fatal("managed agy-work id without runtimeID should not pass agy- prefix with UUID check")
+	}
+	if _, ok := agy.CompactionConversationIDForRuntime("claude-11111111-2222-4333-8444-555555555555", "agy-work", validUUID); ok {
+		t.Fatal("mismatched runtime prefix accepted")
+	}
 }

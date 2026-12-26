@@ -1,4 +1,5 @@
 #if os(iOS)
+import AuthenticationServices
 import Foundation
 import Observation
 import PersonaWire
@@ -130,6 +131,16 @@ nonisolated enum LarkMeetingJoinRules {
               url.scheme?.lowercased() == "https",
               let host = url.host, !host.isEmpty else { return nil }
         return url
+    }
+
+    /// A browser OAuth authorize URL carries the hub's own `/lark-oauth` address as its `redirect_uri`; the
+    /// one-tap device-code page (App Secret mode) carries none. Returns the expected redirect only when the
+    /// authorize URL echoes it exactly (same scheme, host, port and path).
+    static func browserOAuthRedirect(in authorizeURL: URL, expectedRedirect: String) -> String? {
+        guard let components = URLComponents(url: authorizeURL, resolvingAgainstBaseURL: false),
+              let value = components.queryItems?.first(where: { $0.name == "redirect_uri" })?.value,
+              value == expectedRedirect else { return nil }
+        return expectedRedirect
     }
 
     /// Decodes a `LarkMeetingJoinError` refusal body from an `APIError`, falling back to `fields["code"]`.
@@ -332,6 +343,10 @@ final class LarkMeetingJoinModel {
         var savePersisted: (String, PersistedLarkMeetingJoin) -> Void
         var removePersisted: (String) -> Void
         var sleep: (Duration) async throws -> Void
+        /// Opens the in-app browser for a browser-OAuth calendar grant and resolves with the final `/lark-oauth`
+        /// URL. Throws `ASWebAuthenticationSessionError` with `.canceledLogin` when the owner closes the browser.
+        /// Unit tests replace it to drive success, cancellation, and rejection without a web view.
+        var browserSession: @MainActor (URL, String) async throws -> URL
     }
 
     @ObservationIgnored var deps: Deps
@@ -591,8 +606,12 @@ final class LarkMeetingJoinModel {
         grantError = nil
         calendarState = .needsGrant(grantPending: false, grantLink: nil, askingGrant: true, openedLink: false)
         do {
+            // The web client's /lark-oauth return address lets the hub use browser OAuth when the primary bot's
+            // tokens come from an extension. In device-flow mode the hub ignores it and returns its device page.
+            let redirectURI = LarkOAuthReturn.redirectURI(hub: api.config.url)
             let response: LarkCalendarGrant = try await api.post(
                 "/api/v1/meetings/lark/calendar-grant",
+                body: LarkCalendarGrantRequest(redirectUri: redirectURI),
                 timeout: LarkMeetingJoinRules.requestTimeout
             )
             guard isCurrent(ctx), calendarGeneration == calGen else { return }
@@ -631,6 +650,96 @@ final class LarkMeetingJoinModel {
         guard case .needsGrant(true, let link, let asking, _) = calendarState else { return }
         calendarState = .needsGrant(grantPending: true, grantLink: link, askingGrant: asking, openedLink: true)
         grantPollEpoch += 1
+    }
+
+    /// The hub's own `/lark-oauth` return address for the active API client.
+    private var oauthRedirectURI: String? {
+        deps.api().map { LarkOAuthReturn.redirectURI(hub: $0.config.url) }
+    }
+
+    /// Whether the pending grant link is a browser OAuth page that returns to this hub's `/lark-oauth` address.
+    /// The one-tap device-code page (`accounts.../device/verify`) returns false and stays on external Safari.
+    func grantUsesBrowser(_ link: URL) -> Bool {
+        guard let redirect = oauthRedirectURI else { return false }
+        return LarkMeetingJoinRules.browserOAuthRedirect(in: link, expectedRedirect: redirect) != nil
+    }
+
+    /// Opens a browser-OAuth grant inside Persona and completes it through the authenticated hub. The in-app browser
+    /// intercepts the `/lark-oauth` return, so the owner never signs in to Persona Web in Safari. Closing it quietly
+    /// leaves the grant pending with the same link. Device-code links are opened externally by the view.
+    func openGrantBrowser() async {
+        syncHubState()
+        guard case .needsGrant(true, let link?, _, _) = calendarState,
+              let redirect = oauthRedirectURI,
+              let expected = LarkMeetingJoinRules.browserOAuthRedirect(in: link, expectedRedirect: redirect) else { return }
+        let ctx = captureContext()
+        let calendarGen = calendarGeneration
+        markGrantLinkOpened()
+        do {
+            let callback = try await deps.browserSession(link, expected)
+            guard isCurrent(ctx), calendarGeneration == calendarGen,
+                  case .needsGrant = calendarState else { return }
+            await finishBrowserGrant(callback, redirect: expected, ctx: ctx, calendarGen: calendarGen)
+        } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
+            // Owner closed the browser: stay on the pending card (Open Feishu Again), show no error.
+            return
+        } catch is CancellationError {
+            return
+        } catch {
+            grantBrowserFailure(
+                String(localized: "Couldn't start Feishu calendar authorization. Try again, or enter the meeting number below."),
+                ctx: ctx, calendarGen: calendarGen
+            )
+        }
+    }
+
+    /// Hands the `/lark-oauth` return to the authenticated hub, then refreshes the upcoming schedule.
+    private func finishBrowserGrant(_ callback: URL, redirect: String, ctx: RequestContext, calendarGen: UInt64) async {
+        guard let returned = LarkOAuthReturn.parse(callback, redirect: redirect) else {
+            grantBrowserFailure(
+                String(localized: "Couldn't start Feishu calendar authorization. Try again, or enter the meeting number below."),
+                ctx: ctx, calendarGen: calendarGen
+            )
+            return
+        }
+        switch returned {
+        case .declined:
+            grantBrowserFailure(
+                String(localized: "Persona wasn't allowed to read as you. You can try again."),
+                ctx: ctx, calendarGen: calendarGen
+            )
+        case let .code(state, code):
+            guard let api = deps.api() else {
+                grantBrowserFailure(
+                    String(localized: "Couldn't start Feishu calendar authorization. Try again, or enter the meeting number below."),
+                    ctx: ctx, calendarGen: calendarGen
+                )
+                return
+            }
+            do {
+                _ = try await api.finishLarkSyncOAuth(state: state, code: code)
+            } catch {
+                grantBrowserFailure(
+                    String(localized: "Couldn't start Feishu calendar authorization. Try again, or enter the meeting number below."),
+                    ctx: ctx, calendarGen: calendarGen
+                )
+                return
+            }
+            guard isCurrent(ctx), calendarGeneration == calendarGen else { return }
+            // Fence any in-flight quiet poll, then read the schedule again (the hub now sees the grant).
+            calendarGeneration &+= 1
+            await loadUpcoming(quiet: false)
+        }
+    }
+
+    /// Ends the browser grant with a friendly message and returns to the Allow state so the card is never stuck.
+    /// Bumping `calendarGeneration` discards a stale quiet refresh that still sees the old pending grant.
+    private func grantBrowserFailure(_ message: String, ctx: RequestContext, calendarGen: UInt64) {
+        guard isCurrent(ctx), calendarGeneration == calendarGen,
+              case .needsGrant = calendarState else { return }
+        calendarGeneration &+= 1
+        grantError = message
+        calendarState = .needsGrant(grantPending: false, grantLink: nil, askingGrant: false, openedLink: false)
     }
 
     /// Polls `GET /api/v1/meetings/lark/upcoming` every 5 seconds for up to 10 minutes while grant is pending.
@@ -1129,6 +1238,9 @@ extension LarkMeetingJoinModel.Deps {
             },
             sleep: { duration in
                 try await Task.sleep(for: duration)
+            },
+            browserSession: { url, redirect in
+                try await LarkCalendarOAuthBrowser.run(url: url, redirect: redirect)
             }
         )
     }

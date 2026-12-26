@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import AuthenticationServices
 @testable import Persona
 import PersonaWire
 
@@ -88,7 +89,10 @@ import PersonaWire
         features: @escaping () -> Set<String> = { [LarkMeetingJoinRules.feature] },
         scope: @escaping () -> String? = { "hub-a" },
         store: MemoryStore = MemoryStore(),
-        clock: FakeClock = FakeClock()
+        clock: FakeClock = FakeClock(),
+        browserSession: @escaping @MainActor (URL, String) async throws -> URL = { _, _ in
+            throw ASWebAuthenticationSessionError(.canceledLogin)
+        }
     ) -> LarkMeetingJoinModel {
         LarkMeetingJoinModel(deps: .init(
             api: { hub.client },
@@ -104,7 +108,8 @@ import PersonaWire
             loadPersisted: { key in store.load(key) },
             savePersisted: { key, value in store.save(key, value) },
             removePersisted: { key in store.remove(key) },
-            sleep: { duration in try await clock.sleep(duration) }
+            sleep: { duration in try await clock.sleep(duration) },
+            browserSession: browserSession
         ))
     }
 
@@ -283,6 +288,255 @@ import PersonaWire
         await model.loadUpcoming()
         await model.requestCalendarGrant()
         #expect(model.calendarState == .unavailable)
+    }
+
+    // MARK: Browser OAuth calendar grant (in-app /lark-oauth return)
+
+    private static let hubOrigin = "https://fake.invalid"
+    private static let syncOAuthPath = "/api/v1/bots/feishu/sync/oauth"
+    private static let calendarGrantPath = "/api/v1/meetings/lark/calendar-grant"
+
+    private func browserAuthorizeLink() -> String {
+        var components = URLComponents(string: "https://accounts.example.com/open-apis/authen/v1/authorize")!
+        components.queryItems = [
+            URLQueryItem(name: "client_id", value: "cli_calendar"),
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "redirect_uri", value: "\(Self.hubOrigin)/lark-oauth"),
+            URLQueryItem(name: "state", value: "s1"),
+        ]
+        return components.url!.absoluteString
+    }
+
+    private func larkCallback(_ query: String) -> URL {
+        URL(string: "\(Self.hubOrigin)/lark-oauth?\(query)")!
+    }
+
+    private func jsonBody(_ request: LocalRequest) throws -> [String: Any] {
+        guard let data = request.body, !data.isEmpty,
+              let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        return object
+    }
+
+    private func grantLinkJSON(_ link: String) -> Data {
+        try! JSONSerialization.data(withJSONObject: ["link": link])
+    }
+
+    /// Registers the `needs_grant` upcoming read and a calendar-grant answer with a browser OAuth link.
+    private func registerBrowserGrant(hub: FakeHub, link: String,
+                                      grantBody: @escaping (Data) -> Void = { _ in }) {
+        hub.on("GET", "/api/v1/meetings/lark/upcoming", json: try! fixtureString("upcoming_needs_grant"))
+        hub.on("POST", Self.calendarGrantPath) { request in
+            grantBody(request.body ?? Data())
+            return self.grantLinkJSON(link)
+        }
+    }
+
+    @Test func browserGrantSendsRedirectURIFinishesOAuthAndRefreshesSchedule() async throws {
+        let hub = FakeHub()
+        let link = browserAuthorizeLink()
+        var sentRedirect: String?
+        registerBrowserGrant(hub: hub, link: link) { data in
+            sentRedirect = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["redirect_uri"] as? String
+        }
+        hub.on("POST", Self.syncOAuthPath) { request in
+            let body = try jsonBody(request)
+            #expect(body["code"] as? String == "cd")
+            #expect(body["state"] as? String == "st")
+            return Data("{}".utf8)
+        }
+        let model = makeModel(hub: hub, browserSession: { _, redirect in
+            #expect(redirect == "\(Self.hubOrigin)/lark-oauth")
+            return larkCallback("code=cd&state=st")
+        })
+
+        await model.loadUpcoming()
+        await model.requestCalendarGrant()
+        #expect(sentRedirect == "\(Self.hubOrigin)/lark-oauth")
+        guard case .needsGrant(true, let grantLink?, _, _) = model.calendarState else {
+            Issue.record("Expected grant_pending with the browser link, got \(model.calendarState)")
+            return
+        }
+        #expect(grantLink.absoluteString == link)
+        #expect(model.grantUsesBrowser(grantLink) == true)
+
+        // The hub now sees the grant, so the post-exchange refresh lists the schedule.
+        hub.on("GET", "/api/v1/meetings/lark/upcoming", json: try fixtureString("upcoming"))
+        await model.openGrantBrowser()
+
+        #expect(hub.sent("POST", Self.syncOAuthPath).count == 1)
+        let upcomingReads = hub.sent("GET", "/api/v1/meetings/lark/upcoming")
+        #expect(upcomingReads.count == 2, "one initial read plus the refresh after the OAuth exchange")
+        guard case .ready = model.calendarState else {
+            Issue.record("Expected the schedule to refresh to ready, got \(model.calendarState)")
+            return
+        }
+    }
+
+    @Test func browserGrantCanceledByOwnerStaysPendingWithoutError() async throws {
+        let hub = FakeHub()
+        registerBrowserGrant(hub: hub, link: browserAuthorizeLink())
+        let model = makeModel(hub: hub, browserSession: { _, _ in
+            throw ASWebAuthenticationSessionError(.canceledLogin)
+        })
+        await model.loadUpcoming()
+        await model.requestCalendarGrant()
+
+        await model.openGrantBrowser()
+
+        #expect(model.grantError == nil)
+        guard case .needsGrant(true, let link?, _, let opened) = model.calendarState else {
+            Issue.record("Cancellation must keep the pending grant card, got \(model.calendarState)")
+            return
+        }
+        #expect(link.absoluteString == browserAuthorizeLink())
+        #expect(opened == true)
+        #expect(hub.sent("POST", Self.syncOAuthPath).isEmpty)
+    }
+
+    @Test func browserGrantAccessDeniedShowsErrorAndReturnsToAllow() async throws {
+        let hub = FakeHub()
+        registerBrowserGrant(hub: hub, link: browserAuthorizeLink())
+        let model = makeModel(hub: hub, browserSession: { _, _ in
+            larkCallback("error=access_denied&state=s1")
+        })
+        await model.loadUpcoming()
+        await model.requestCalendarGrant()
+
+        await model.openGrantBrowser()
+
+        #expect(model.grantError != nil)
+        guard case .needsGrant(false, nil, false, false) = model.calendarState else {
+            Issue.record("Declined grant must return to the Allow state, got \(model.calendarState)")
+            return
+        }
+        #expect(hub.sent("POST", Self.syncOAuthPath).isEmpty)
+    }
+
+    @Test func browserGrantRejectsForeignOrEmptyCallbackURLs() async throws {
+        let hub = FakeHub()
+        registerBrowserGrant(hub: hub, link: browserAuthorizeLink())
+        let foreign = makeModel(hub: hub, browserSession: { _, _ in
+            URL(string: "https://evil.example/lark-oauth?code=cd&state=st")!
+        })
+        await foreign.loadUpcoming()
+        await foreign.requestCalendarGrant()
+        await foreign.openGrantBrowser()
+        #expect(foreign.grantError != nil)
+        #expect(hub.sent("POST", Self.syncOAuthPath).isEmpty)
+        guard case .needsGrant(false, nil, false, false) = foreign.calendarState else {
+            Issue.record("Foreign callback must not complete, got \(foreign.calendarState)")
+            return
+        }
+
+        // A matching path without code/error is a declined (empty) return, not a success.
+        let hub2 = FakeHub()
+        registerBrowserGrant(hub: hub2, link: browserAuthorizeLink())
+        let empty = makeModel(hub: hub2, browserSession: { _, _ in larkCallback("state=s1") })
+        await empty.loadUpcoming()
+        await empty.requestCalendarGrant()
+        await empty.openGrantBrowser()
+        #expect(empty.grantError != nil)
+        #expect(hub2.sent("POST", Self.syncOAuthPath).isEmpty)
+    }
+
+    @Test func browserGrantExchangeFailureReturnsToAllowWithError() async throws {
+        let hub = FakeHub()
+        registerBrowserGrant(hub: hub, link: browserAuthorizeLink())
+        hub.on("POST", Self.syncOAuthPath) { _ in
+            throw APIError(status: 500, message: "boom", rawBody: Data("{}".utf8))
+        }
+        let model = makeModel(hub: hub, browserSession: { _, _ in larkCallback("code=cd&state=st") })
+        await model.loadUpcoming()
+        await model.requestCalendarGrant()
+
+        await model.openGrantBrowser()
+
+        #expect(model.grantError != nil)
+        guard case .needsGrant(false, nil, false, false) = model.calendarState else {
+            Issue.record("Failed exchange must return to Allow, got \(model.calendarState)")
+            return
+        }
+    }
+
+    /// Suspends the browser session until the test switches hubs, then lets the stale callback land.
+    private actor BrowserGate {
+        private var continuation: CheckedContinuation<Void, Never>?
+        func wait() async {
+            await withCheckedContinuation { continuation in self.continuation = continuation }
+        }
+        func release() {
+            continuation?.resume()
+            continuation = nil
+        }
+    }
+
+    @Test func browserGrantAfterHubSwitchDiscardsStaleCallback() async throws {
+        let hub = FakeHub()
+        registerBrowserGrant(hub: hub, link: browserAuthorizeLink())
+        let gate = BrowserGate()
+        var scopeValue: String? = "hub-a"
+        let model = makeModel(hub: hub, scope: { scopeValue }, browserSession: { _, _ in
+            await gate.wait()
+            return larkCallback("code=cd&state=st")
+        })
+        await model.loadUpcoming()
+        await model.requestCalendarGrant()
+
+        let task = Task { await model.openGrantBrowser() }
+        for _ in 0..<30 { await Task.yield() }
+
+        scopeValue = "hub-b"
+        model.syncHubState()
+        await gate.release()
+        await task.value
+
+        #expect(hub.sent("POST", Self.syncOAuthPath).isEmpty)
+        #expect(model.calendarState == .idle)
+        #expect(model.grantError == nil)
+    }
+
+    @Test func deviceCodeGrantNeverUsesTheInAppBrowser() async throws {
+        let hub = FakeHub()
+        let deviceLink = "https://accounts.example.com/oauth/v1/device/verify?user_code=ABCD-EFGH"
+        var sentRedirect: String?
+        hub.on("GET", "/api/v1/meetings/lark/upcoming", json: try fixtureString("upcoming_needs_grant"))
+        hub.on("POST", Self.calendarGrantPath) { request in
+            sentRedirect = (try? jsonBody(request))?["redirect_uri"] as? String
+            return grantLinkJSON(deviceLink)
+        }
+        var sessionCalls = 0
+        let model = makeModel(hub: hub, browserSession: { _, _ in
+            sessionCalls += 1
+            return larkCallback("code=cd&state=st")
+        })
+        await model.loadUpcoming()
+        await model.requestCalendarGrant()
+        #expect(sentRedirect == "\(Self.hubOrigin)/lark-oauth")
+        guard case .needsGrant(true, let link?, _, _) = model.calendarState else {
+            Issue.record("Expected device-code pending link, got \(model.calendarState)")
+            return
+        }
+        #expect(model.grantUsesBrowser(link) == false)
+        await model.openGrantBrowser()
+        #expect(sessionCalls == 0)
+        #expect(hub.sent("POST", Self.syncOAuthPath).isEmpty)
+    }
+
+    @Test func browserRedirectMatchingIsStrictAboutHostAndPath() {
+        let expected = "\(Self.hubOrigin)/lark-oauth"
+        let make = { (redirect: String) -> URL in
+            var c = URLComponents(string: "https://accounts.example.com/authorize")!
+            c.queryItems = [URLQueryItem(name: "redirect_uri", value: redirect)]
+            return c.url!
+        }
+        #expect(LarkMeetingJoinRules.browserOAuthRedirect(in: make(expected), expectedRedirect: expected) == expected)
+        #expect(LarkMeetingJoinRules.browserOAuthRedirect(
+            in: make("https://other.example/lark-oauth"), expectedRedirect: expected) == nil)
+        #expect(LarkMeetingJoinRules.browserOAuthRedirect(
+            in: make("\(Self.hubOrigin)/lark-oauth/extra"), expectedRedirect: expected) == nil)
+        #expect(LarkMeetingJoinRules.browserOAuthRedirect(
+            in: URL(string: "https://accounts.example.com/device?user_code=1")!,
+            expectedRedirect: expected) == nil)
     }
 
     // MARK: State mapping from retryable and action (never reason)

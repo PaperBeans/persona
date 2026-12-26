@@ -97,6 +97,39 @@ func TestRoundProofsLiveInterruptedRanking(t *testing.T) {
 			t.Fatalf("picked %q, want main-int", pick.SessionID)
 		}
 	})
+
+	t.Run("stopped_aborted_main_not_released_by_stopped_clean_main", func(t *testing.T) {
+		abortedMain := historyRow("main-aborted", false, now.Add(2*time.Minute))
+		p := NewRoundProofs([]proto.Session{abortedMain, otherStoppedClean}, link, func(c proto.Session) (bool, bool, string) {
+			if c.SessionID == "main-aborted" {
+				return false, true, "abort-2"
+			}
+			return true, false, "r2-done"
+		})
+		if p.Released(abortedMain) || p.Releasable(abortedMain) || p.Proven(abortedMain) || !p.Holds([]proto.Session{abortedMain, otherStoppedClean}) {
+			t.Fatalf("stopped clean main must not release an interrupted main session: released=%v releasable=%v proven=%v holds=%v",
+				p.Released(abortedMain), p.Releasable(abortedMain), p.Proven(abortedMain), p.Holds([]proto.Session{abortedMain, otherStoppedClean}))
+		}
+	})
+
+	t.Run("live_earlier_round_parent_does_not_outrank_interrupted_child", func(t *testing.T) {
+		liveEarlierParent := proto.Session{
+			MachineID: "box", SessionID: "parent-live", Agent: "claude", Status: proto.StatusIdle, State: proto.StateIdle,
+			UpdatedAt: now, Rev: 4,
+		}
+		p := NewRoundProofs([]proto.Session{idleInterruptedSub, liveEarlierParent}, link, func(c proto.Session) (bool, bool, string) {
+			if c.SessionID == "parent-live" {
+				return true, false, "r1"
+			}
+			return false, true, "abort-2"
+		})
+		if p.Rank(idleInterruptedSub) != 0 || p.Rank(liveEarlierParent) != 2 {
+			t.Fatalf("ranks: child=%d parent=%d, want 0 and 2", p.Rank(idleInterruptedSub), p.Rank(liveEarlierParent))
+		}
+		if pick, ok := SelectRankedSession([]proto.Session{liveEarlierParent, idleInterruptedSub}, p.Rank); !ok || pick.SessionID != "child" {
+			t.Fatalf("picked %q, want child", pick.SessionID)
+		}
+	})
 }
 
 func TestSelectUninterruptedTurnAndLedgerProof(t *testing.T) {
@@ -139,6 +172,55 @@ func TestSelectUninterruptedTurnAndLedgerProof(t *testing.T) {
 	)
 	if !gotRead || gotLast.SessionID != "w2" || len(gotItems) != len(cleanItems) || noted != 1 {
 		t.Fatalf("SelectUninterruptedTurn = (%s, read=%v, noted=%d), want w2", gotLast.SessionID, gotRead, noted)
+	}
+
+	// An earlier-round clean idle peer must never swallow a current-round interruption.
+	earlierItems := []proto.Item{
+		{ID: "u1", Role: "user", Kind: proto.KindText, Text: "round 1", TS: now.Add(-time.Minute)},
+		{ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "round 1 done", TS: now.Add(-30 * time.Second)},
+		{ID: "r1", Kind: "turn_duration", TS: now.Add(-20 * time.Second), TurnDuration: &proto.TurnDuration{TurnID: "r1"}},
+	}
+	parentIdle := proto.Session{MachineID: "box", SessionID: "parent", Agent: "claude", Status: proto.StatusIdle, UpdatedAt: now, Rev: 3}
+	childInt := proto.Session{MachineID: "box", SessionID: "child", Agent: "claude", IsSubagent: true, Status: proto.StatusIdle, UpdatedAt: now.Add(time.Minute), Rev: 8}
+	pEarlier := NewRoundProofs([]proto.Session{parentIdle, childInt}, func(c proto.Session, end string) (bool, RoundStart) {
+		return c.IsSubagent, RoundStart{end: end, base: "r1", known: true}
+	}, func(proto.Session) (bool, bool, string) { return false, false, "" })
+	gotLast, _, gotRead = SelectUninterruptedTurn(
+		[]proto.Session{parentIdle, childInt}, &pEarlier, childInt, abortedItems, true, false, nil,
+		func(string) (uint64, time.Time) { return 1, now },
+		func(proto.Session, time.Time, uint64, bool, string) {},
+		func(c proto.Session) ([]proto.Item, bool) {
+			if c.SessionID == "parent" {
+				return earlierItems, true
+			}
+			return abortedItems, true
+		},
+		func(_ proto.Session, its []proto.Item) string { return RoundEnd(its) },
+	)
+	if !gotRead || gotLast.SessionID != "child" {
+		t.Fatalf("earlier-round live peer swallowed interruption: got %s, want child", gotLast.SessionID)
+	}
+
+	// A live clean sub-agent must never swallow an interrupted main session.
+	mainInt := proto.Session{MachineID: "box", SessionID: "main", Agent: "codex", Status: proto.StatusIdle, UpdatedAt: now.Add(time.Minute), Rev: 8}
+	subClean := proto.Session{MachineID: "box2", SessionID: "sub", Agent: "codex", IsSubagent: true, Status: proto.StatusIdle, UpdatedAt: now, Rev: 5}
+	pSub := NewRoundProofs([]proto.Session{mainInt, subClean}, func(c proto.Session, end string) (bool, RoundStart) {
+		return c.IsSubagent, RoundStart{end: end, base: "r1", known: true}
+	}, func(proto.Session) (bool, bool, string) { return false, false, "" })
+	gotLast, _, gotRead = SelectUninterruptedTurn(
+		[]proto.Session{mainInt, subClean}, &pSub, mainInt, abortedItems, true, false, nil,
+		func(string) (uint64, time.Time) { return 1, now },
+		func(proto.Session, time.Time, uint64, bool, string) {},
+		func(c proto.Session) ([]proto.Item, bool) {
+			if c.SessionID == "sub" {
+				return cleanItems, true
+			}
+			return abortedItems, true
+		},
+		func(_ proto.Session, its []proto.Item) string { return RoundEnd(its) },
+	)
+	if !gotRead || gotLast.SessionID != "main" {
+		t.Fatalf("clean sub-agent swallowed interrupted main: got %s, want main", gotLast.SessionID)
 	}
 }
 

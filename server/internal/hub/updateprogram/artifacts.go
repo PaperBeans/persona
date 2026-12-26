@@ -76,7 +76,7 @@ func Prepare(ctx context.Context, s Selection, p SourcePolicy, auto bool, d Prep
 
 // makeFiles builds the selection, or takes it out of its snapshot, unless that was done before.
 func (a *Artifacts) makeFiles(ctx context.Context, p SourcePolicy, auto bool, d prepareDeps) error {
-	if AdoptionUnresolved(d.Dir) {
+	if update.AdoptionUnresolved(d.Dir) {
 		return i18n.Err("hub-selfupdate.err_development_recovery")
 	}
 	if err := d.CheckBackup(ctx); err != nil {

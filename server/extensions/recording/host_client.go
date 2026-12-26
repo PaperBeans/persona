@@ -206,14 +206,7 @@ func newRuntimeApp(hub *ext.Hub, token string) (*runtimeApp, error) {
 			if err != nil {
 				return nil, err
 			}
-			out := make([]livealgo.TranscriptSegment, 0, len(h.Segments))
-			for _, sg := range h.Segments {
-				out = append(out, livealgo.TranscriptSegment{
-					Start: sg.Start, End: sg.End, Text: sg.Text, N: sg.N, Source: sg.Source,
-					Echo: sg.Echo, Speaker: livealgo.SpeakerID(sg.Speaker), SpeakerUnsure: sg.SpeakerUnsure,
-				})
-			}
-			return out, nil
+			return algoSegments(h.Segments), nil
 		}),
 	)
 	if err != nil {

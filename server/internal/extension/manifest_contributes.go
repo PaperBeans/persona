@@ -253,7 +253,8 @@ func (m *Manifest) RepositoryProviders() []RepositoryProviderItem {
 	return out
 }
 
-// RepositoryHosts are the hosts the manifest's repository_providers contributions claim.
+// RepositoryHosts are the hosts the manifest's repository_providers contributions declare: exact names, and
+// "config:<field>" for the host of an address in the settings. repositoryHostsWith has the hosts claimed.
 func (m *Manifest) RepositoryHosts() []string {
 	var out []string
 	for _, p := range m.RepositoryProviders() {

@@ -712,10 +712,10 @@ func SupersededAgents(
 
 // SupersededAgentsWith identifies active links taken over by a later live or proven clean-in-round
 // worker. When fresh is non-nil, rows from non-fresh machines are ignored as live candidates so a
-// stale cached row on an unreachable computer cannot block takeover by a newer reachable worker,
-// and a spawned sub-agent supersedes an offline main predecessor only if that predecessor was
-// already observed offline or stopped. cleanTakeover, when non-nil, also accepts a stopped session
-// whose last turn was proven to close cleanly within the current round.
+// stale cached row on an unreachable computer cannot block takeover by a newer reachable main
+// worker, and a spawned sub-agent never supersedes a main predecessor on an unreachable computer.
+// cleanTakeover, when non-nil, also accepts a stopped non-subagent main session whose last turn
+// was proven to close cleanly within the current round.
 func SupersededAgentsWith(
 	agentCount int,
 	agentAt func(i int) (machine, session string, active, sub bool, linkedAt time.Time),
@@ -724,14 +724,11 @@ func SupersededAgentsWith(
 	cleanTakeover func(proto.Session) bool,
 ) map[[2]string]bool {
 	listed := make(map[[2]string]proto.Session, len(sessions))
-	retained := make(map[[2]string]proto.Session, len(sessions))
 	for _, c := range sessions {
-		key := [2]string{c.MachineID, c.SessionID}
 		if fresh != nil && !fresh(c.MachineID) {
-			retained[key] = c
 			continue
 		}
-		listed[key] = c
+		listed[[2]string{c.MachineID, c.SessionID}] = c
 	}
 	var latestMain, latestAny time.Time
 	for i := range agentCount {
@@ -745,13 +742,14 @@ func SupersededAgentsWith(
 		}
 		stoppedUnknown := c.Status == proto.StatusUnknown && ProvenStoppedRow(c)
 		live := c.Status != proto.StatusOffline && c.State != proto.StateOffline && !StaleUnknownSession(c) && !stoppedUnknown
-		if !live && (cleanTakeover == nil || !cleanTakeover(c)) {
+		isMain := !sub && !c.IsSubagent
+		if !live && (!isMain || cleanTakeover == nil || !cleanTakeover(c)) {
 			continue
 		}
 		if linkedAt.After(latestAny) {
 			latestAny = linkedAt
 		}
-		if !sub && !c.IsSubagent && linkedAt.After(latestMain) {
+		if isMain && linkedAt.After(latestMain) {
 			latestMain = linkedAt
 		}
 	}
@@ -766,12 +764,8 @@ func SupersededAgentsWith(
 		}
 		key := [2]string{machine, session}
 		c, ok := listed[key]
-		if !ok && fresh != nil && !fresh(machine) {
-			r, hasRetained := retained[key]
-			wasStopped := hasRetained && (r.Status == proto.StatusOffline || r.State == proto.StateOffline || ProvenStoppedRow(r))
-			if !linkedAt.Before(latestMain) && !sub && !wasStopped {
-				continue
-			}
+		if !ok && fresh != nil && !fresh(machine) && !sub && !linkedAt.Before(latestMain) {
+			continue
 		}
 		archivedStopped := ok && c.Archived && ProvenStoppedRow(c) && !c.UpdatedAt.After(latestAny)
 		if !ok || c.Status == proto.StatusOffline || c.State == proto.StateOffline || archivedStopped ||

@@ -259,41 +259,36 @@ func (b *inboxBook) drop(id string) {
 	b.cardFiling.Forget(id)
 }
 
-func (b *inboxBook) cardFilingInfoLocked(saved map[string]*InboxItem) func(string) (*time.Time, string, bool, []string, bool) {
+func (b *inboxBook) cardFilingInfoLocked(saved map[string]*InboxItem, failed map[string]bool) func(string) (*time.Time, string, bool, []string, bool) {
 	return func(id string) (*time.Time, string, bool, []string, bool) {
 		it := saved[id]
-		if it == nil {
-			it = b.items[id]
+		if it == nil || failed[id] {
+			if it = b.items[id]; it != nil {
+				it, _ = b.filingSnapshot(it, nil)
+			}
 		}
 		if it == nil {
 			return nil, "", false, nil, false
 		}
 		sent := it.DoneAt != nil && it.DoneBy == "replied" && it.hasChainEventAt(ChainSent, *it.DoneAt)
-		var members []string
-		for _, ref := range it.MergedFrom {
-			members = append(members, ref.ID)
+		members := make([]string, len(it.MergedFrom))
+		for i, ref := range it.MergedFrom {
+			members[i] = ref.ID
 		}
 		return it.DoneAt, it.MergedInto, sent, members, true
 	}
 }
 
 func (b *inboxBook) observeCardFiling(it *InboxItem) {
-	b.cardFiling.Observe(it.ID, feed.EffectiveFiledAt(it.ID, b.cardLookupLocked))
+	b.cardFiling.ObserveItem(it.ID, b.cardFilingInfoLocked(nil, nil))
 }
 
 func (b *inboxBook) seedCardFiling(it *InboxItem) {
-	b.cardFiling.Seed(it.ID, feed.EffectiveFiledAt(it.ID, b.cardLookupLocked))
+	b.cardFiling.SeedItem(it.ID, b.cardFilingInfoLocked(nil, nil))
 }
 
-func (b *inboxBook) cardLookupLocked(id string) (*time.Time, string, bool) {
-	if cur := b.items[id]; cur != nil {
-		return cur.DoneAt, cur.MergedInto, true
-	}
-	return nil, "", false
-}
-
-func (b *inboxBook) commitCardFilingLocked(ids []string, saved map[string]*InboxItem, failed map[string]bool) map[string]*time.Time {
-	return b.cardFiling.CommitBatch(ids, failed, b.cardFilingInfoLocked(saved))
+func (b *inboxBook) commitCardFilingLocked(ids []string, saved map[string]*InboxItem, failed map[string]bool) feed.FilingUpdate {
+	return b.cardFiling.CommitBatch(ids, failed, b.cardFilingInfoLocked(saved, failed))
 }
 
 // touched stamps a new per-id mutation generation under b.mu: a rollback checks its stamp to tell its own write

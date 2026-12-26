@@ -430,7 +430,30 @@ type hubTranscriptDoc struct {
 	Pass     string       `json:"pass"`
 	Timing   string       `json:"timing,omitempty"`
 	Segments []hubSegment `json:"segments"`
+	Replay   *hubReplay   `json:"replay,omitempty"`
 }
+
+// hubReplay is how far a final pass that has not ended got: the sample it is
+// done to and the windows it finished. It sits beside the live transcript,
+// which stays the text shown until the final one replaces both.
+type hubReplay struct {
+	Done    int64             `json:"done"`
+	Windows []hubReplayWindow `json:"windows"`
+}
+
+// HubReplay is the exported alias of an unfinished final pass's progress.
+type HubReplay = hubReplay
+
+type hubReplayWindow struct {
+	From     float64      `json:"from"`
+	To       float64      `json:"to"`
+	Kept     bool         `json:"kept,omitempty"`
+	Exact    bool         `json:"exact,omitempty"`
+	Segments []hubSegment `json:"segments"`
+}
+
+// HubReplayWindow is the exported alias of one finished replay window.
+type HubReplayWindow = hubReplayWindow
 
 // HubTranscript is the exported alias of hub_segments.json.
 type HubTranscript = hubTranscriptDoc

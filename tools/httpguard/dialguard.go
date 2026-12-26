@@ -173,7 +173,7 @@ func scanDialAST(fset *token.FileSet, relPath string, file *ast.File) []Finding 
 		if !ok || fn.Body == nil {
 			continue
 		}
-		flow.walkFunc(fn.Type.Params, fn.Body)
+		flow.walkFuncDecl(fn)
 	}
 	return flow.findings
 }
@@ -240,34 +240,60 @@ func (f *dialFlow) assign(name string, kind dialerKind) {
 	f.define(name, kind)
 }
 
-// walkFunc opens a scope for a function, registers its parameters and walks
-// its body in source order so declarations and reassignment are observed.
-func (f *dialFlow) walkFunc(params *ast.FieldList, body *ast.BlockStmt) {
+// walkFuncDecl opens the function body scope, registers its receiver,
+// parameters and named results (including non-dialer ones as shadowing
+// bindings), and walks the body in source order.
+func (f *dialFlow) walkFuncDecl(fn *ast.FuncDecl) {
 	f.pushScope()
-	f.registerFields(params)
-	for _, stmt := range body.List {
+	f.registerFieldList(fn.Recv)
+	f.registerFieldList(fn.Type.Params)
+	f.registerFieldList(fn.Type.Results)
+	for _, stmt := range fn.Body.List {
 		f.walk(stmt)
 	}
 	f.popScope()
 }
 
-func (f *dialFlow) registerFields(fields *ast.FieldList) {
+// walkFuncLit opens a scope for a function literal and registers its
+// parameters and named results.
+func (f *dialFlow) walkFuncLit(lit *ast.FuncLit) {
+	f.pushScope()
+	f.registerFieldList(lit.Type.Params)
+	f.registerFieldList(lit.Type.Results)
+	for _, stmt := range lit.Body.List {
+		f.walk(stmt)
+	}
+	f.popScope()
+}
+
+// registerFieldList binds every named field in the current scope. Concrete
+// net/tls Dialer types get their kind; every other type is recorded as an
+// explicit empty kind so a same-named parameter or result shadows an outer
+// Dialer binding instead of being looked through. Blank identifiers (_) are
+// skipped because they cannot be referenced.
+func (f *dialFlow) registerFieldList(fields *ast.FieldList) {
 	if fields == nil {
 		return
 	}
 	for _, field := range fields.List {
-		kind, ok := f.dialerTypeKind(field.Type)
-		if !ok {
-			continue
-		}
+		kind, _ := f.dialerTypeKind(field.Type)
 		for _, name := range field.Names {
+			if name.Name == "_" {
+				continue
+			}
 			f.define(name.Name, kind)
 		}
 	}
 }
 
-// walk traverses a node in source order, owning block scopes, short
-// declarations, assignments and function literals.
+// currentScope returns the top-most scope map (the scope currently being
+// entered), used to tell a same-block redeclaration from a new shadow.
+func (f *dialFlow) currentScope() map[string]dialerKind {
+	return f.scopes[len(f.scopes)-1]
+}
+
+// walk traverses a node in source order, owning block and control-flow scopes,
+// short declarations, assignments and function literals.
 func (f *dialFlow) walk(n ast.Node) {
 	ast.Inspect(n, func(node ast.Node) bool {
 		switch x := node.(type) {
@@ -278,8 +304,29 @@ func (f *dialFlow) walk(n ast.Node) {
 			}
 			f.popScope()
 			return false
+		case *ast.IfStmt:
+			f.walkIf(x)
+			return false
+		case *ast.ForStmt:
+			f.walkFor(x)
+			return false
+		case *ast.RangeStmt:
+			f.walkRange(x)
+			return false
+		case *ast.SwitchStmt:
+			f.walkSwitch(x)
+			return false
+		case *ast.TypeSwitchStmt:
+			f.walkTypeSwitch(x)
+			return false
+		case *ast.CaseClause:
+			f.walkCaseClause(x)
+			return false
+		case *ast.CommClause:
+			f.walkCommClause(x)
+			return false
 		case *ast.FuncLit:
-			f.walkFunc(x.Type.Params, x.Body)
+			f.walkFuncLit(x)
 			return false
 		case *ast.AssignStmt:
 			f.handleAssign(x)
@@ -292,6 +339,119 @@ func (f *dialFlow) walk(n ast.Node) {
 		}
 		return true
 	})
+}
+
+// walkIf isolates the init/condition variables to the if statement scope,
+// covering both the then block and the else chain.
+func (f *dialFlow) walkIf(x *ast.IfStmt) {
+	f.pushScope()
+	if x.Init != nil {
+		f.walk(x.Init)
+	}
+	f.walk(x.Cond)
+	f.walk(x.Body)
+	if x.Else != nil {
+		f.walk(x.Else)
+	}
+	f.popScope()
+}
+
+// walkFor isolates the init/post variables to the for statement scope.
+func (f *dialFlow) walkFor(x *ast.ForStmt) {
+	f.pushScope()
+	if x.Init != nil {
+		f.walk(x.Init)
+	}
+	if x.Cond != nil {
+		f.walk(x.Cond)
+	}
+	if x.Post != nil {
+		f.walk(x.Post)
+	}
+	f.walk(x.Body)
+	f.popScope()
+}
+
+// walkRange evaluates the range expression in the outer scope, then binds the
+// iteration variables in a scope that ends with the loop body. They are
+// recorded as unknown so they shadow any outer same-named Dialer.
+func (f *dialFlow) walkRange(x *ast.RangeStmt) {
+	f.walk(x.X)
+	f.pushScope()
+	f.bindRangeName(x.Key, x.Tok)
+	f.bindRangeName(x.Value, x.Tok)
+	f.walk(x.Body)
+	f.popScope()
+}
+
+// walkSwitch isolates the switch init/tag scope from the outer block.
+func (f *dialFlow) walkSwitch(x *ast.SwitchStmt) {
+	f.pushScope()
+	if x.Init != nil {
+		f.walk(x.Init)
+	}
+	if x.Tag != nil {
+		f.walk(x.Tag)
+	}
+	f.walk(x.Body)
+	f.popScope()
+}
+
+// walkTypeSwitch isolates the type-switch init and its guard variable. The
+// guard is bound as unknown via the assignment handling, so it shadows outer
+// Dialer names even though its concrete type is the case-specific type.
+func (f *dialFlow) walkTypeSwitch(x *ast.TypeSwitchStmt) {
+	f.pushScope()
+	if x.Init != nil {
+		f.walk(x.Init)
+	}
+	f.walk(x.Assign)
+	f.walk(x.Body)
+	f.popScope()
+}
+
+// walkCaseClause gives each switch case clause its own scope so short
+// declarations cannot leak into sibling cases or after the switch.
+func (f *dialFlow) walkCaseClause(x *ast.CaseClause) {
+	f.pushScope()
+	for _, expr := range x.List {
+		f.walk(expr)
+	}
+	for _, stmt := range x.Body {
+		f.walk(stmt)
+	}
+	f.popScope()
+}
+
+// walkCommClause gives each select communication clause its own scope.
+func (f *dialFlow) walkCommClause(x *ast.CommClause) {
+	f.pushScope()
+	if x.Comm != nil {
+		f.walk(x.Comm)
+	}
+	for _, stmt := range x.Body {
+		f.walk(stmt)
+	}
+	f.popScope()
+}
+
+func (f *dialFlow) bindRangeName(expr ast.Expr, tok token.Token) {
+	ident, ok := expr.(*ast.Ident)
+	if !ok || ident.Name == "_" {
+		return
+	}
+	if tok == token.DEFINE {
+		f.define(ident.Name, "")
+		return
+	}
+	// Plain assignment to pre-declared range variables: preserve a known
+	// concrete Dialer type rather than clearing it.
+	kind, found := f.lookup(ident.Name)
+	if !found {
+		f.define(ident.Name, "")
+		return
+	}
+	f.assign(ident.Name, kind)
 }
 
 func (f *dialFlow) handleAssign(stmt *ast.AssignStmt) {
@@ -312,13 +472,37 @@ func (f *dialFlow) handleAssign(stmt *ast.AssignStmt) {
 		if i < len(stmt.Rhs) {
 			rhs = stmt.Rhs[i]
 		}
-		kind, _ := f.dialerKindOf(rhs)
-		if stmt.Tok == token.DEFINE {
-			f.define(ident.Name, kind)
-		} else {
-			f.assign(ident.Name, kind)
+		f.bindIdent(ident.Name, rhs, stmt.Tok)
+	}
+}
+
+// bindIdent records the type of an assigned name without erasing a known
+// concrete Dialer type. Go's static type system guarantees that a variable
+// declared as net.Dialer/tls.Dialer can only be reassigned an assignable value,
+// so an RHS this analyzer cannot recognize (a constructor call, a helper
+// result) keeps the variable's existing concrete kind. A short declaration in
+// the same block redeclares an existing name and follows the same rule; a name
+// that is genuinely new in the current scope shadows outer bindings and is
+// recorded as unknown ("") when its type cannot be resolved.
+func (f *dialFlow) bindIdent(name string, rhs ast.Expr, tok token.Token) {
+	inferred, recognized := f.dialerKindOf(rhs)
+	if tok == token.DEFINE {
+		if existing, ok := f.currentScope()[name]; ok {
+			if !recognized && existing != "" {
+				inferred = existing
+			}
+			f.currentScope()[name] = inferred
+			return
+		}
+		f.define(name, inferred)
+		return
+	}
+	if !recognized {
+		if existing, found := f.lookup(name); found && existing != "" {
+			inferred = existing
 		}
 	}
+	f.assign(name, inferred)
 }
 
 func (f *dialFlow) handleDecl(decl ast.Decl) {

@@ -19,6 +19,7 @@ func TestP0C1StaticRelaxationAndRedlines(t *testing.T) {
 	tmpFile := filepath.Join(tmpDir, "artifact.txt")
 	for _, d := range []string{
 		sub, safeDir, mixedDir,
+		filepath.Join(cwd, "secret.key"),
 		filepath.Join(home, ".ssh"),
 		filepath.Join(home, ".aws"),
 		filepath.Join(home, ".persona"),
@@ -102,6 +103,13 @@ func TestP0C1StaticRelaxationAndRedlines(t *testing.T) {
 		`awk -v OFS=',' -F' ' '{print $1, $2}' app.log`,
 		`sed 's!INFO!OK!g' app.log`,
 		`sed 's%ERR%WARN%g' app.log`,
+		`go doc crypto/hkdf.Key`,
+		`go doc crypto/hkdf Key`,
+		`go doc ./sub.Key`,
+		`go doc ./sub.Type.Env`,
+		`go doc ./sub Config.Key`,
+		`go doc .Key`,
+		`go doc .Env`,
 	}
 	for _, cmd := range staticAllowed {
 		if v := evalStatic(cmd); !v.Allowed {
@@ -150,8 +158,13 @@ func TestP0C1StaticRelaxationAndRedlines(t *testing.T) {
 		`awk -v ENVIRON=x '{print $1}' app.log`,
 		`sed 's!INFO!OK!g' .env`,
 		`awk 'BEGIN{ARGV[1]=".env";ARGC=2}{print}'`,
+		`awk 'BEGIN{SYMTAB["ARGV"][1]=".env";SYMTAB["ARGC"]=2}{print}'`,
 		`go doc --src -u ./.claude/worktrees/other/pkg`,
+		`go doc --src -u ./.claude/worktrees/other/pkg.Key`,
+		`go doc --src -u ./.claude.Secret`,
 		`go doc --src -u ./.persona/pkg`,
+		`go doc --src -u ./secret.key`,
+		`go doc --src -u secret.key`,
 		`go list -toolexec=sh ./...`,
 		`go list -export ./...`,
 		`go list -export=true ./...`,

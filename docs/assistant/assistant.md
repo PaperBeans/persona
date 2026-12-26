@@ -969,10 +969,18 @@ anthropics/claude-code#97074). Anthropic documents no such weighting, so this is
 - **What changes**: live text arrives a content block at a time (an interactive Claude Code writes no partial messages); a long
   message (any message with its live snapshot) reaches the model inside Claude Code's own `<pasted_content>` wrapper, as a long
   message typed into an Agent's terminal does (the transcript readers drop it); an image is saved to a private file and the
-  message names its path; Claude Code's tmux variables are unset in the pane, so it is never taken for an Agent in tmux; queue-strip "Send now" and cancelling a queued message answer with an
-  error; permission mode and effort are start flags, so changing one resumes the conversation in a new process (as
+  message names its path; Claude Code's tmux variables are unset in the pane, so it is never taken for an Agent in tmux; queue-strip "Send now" answers with an
+  error, and a queued message can be taken back only before the bridge starts typing it (below); permission mode and effort are start flags, so changing one resumes the conversation in a new process (as
   `bypassPermissions` always has; a busy one finishes its turn first). Guests, meeting rooms, supervision rounds (`--resume-session-at`
   is print-only), plan mode, warm spares (none is warmed while the switch is on) and Codex keep running as before.
+- **Taking a waiting message back** (`tuisubmit/input_withdraw.go`): the bridge types one message at a time, so later ones wait in
+  it. It prints `{"type":"persona_input_waiting","waiting":[ids],"withdrawn":id}` as that changes, and the row lists the owner's
+  as `capabilities.queue_withdraw` with `queue_edit: false`. A withdrawal names one `client_msg_id`; it and the start of typing
+  share one lock, and its accepted file is deleted and it is settled as cancelled before the answer, so no later process
+  replays it; a file that cannot be deleted refuses the withdrawal. From the
+  first keystroke on the answer is `queue_taken`: Claude Code's own queue names no message, and Persona does not pull the whole
+  queue back and paste it again. The message that started the turn, a replay an earlier process left and a message to a bridge
+  older than this are never offered.
 - **Starts no message makes**: the manager also answers `claude_interactive` on `assistant.model`, so a process the node starts
   by itself (compacting a stopped conversation, resending what lost background tasks were doing after a restart) runs in the
   same kind of Claude Code as a send would start, and the next message does not restart it into the other kind.
@@ -1003,7 +1011,8 @@ anthropics/claude-code#97074). Anthropic documents no such weighting, so this is
   `TestFallbackThatCannotRunSaysNothing`, `TestALongInteractiveCommandStartsInTmux`, `TestATmuxThatRefusesToStartSaysWhy`,
   `TestTUIScriptQuotesEveryArgument`, `TestAMessageWithNoModelPickKeepsInteractive`,
   `TestInteractiveClaudeCodeDescendsFromTheBridge`, `TestTheInteractivePaneGetsThePrintModePWD`, `TestFallbackGetsThePrintModePWD`
-  (`node/assistant_tui_test.go`),
+  `TestInteractiveQueueWithdrawsOneMessageByID` (`node/assistant_tui_test.go`), `TestWithdrawnInputIsNeverTyped`, `TestWithdrawnInputIsNotReplayed`,
+  `TestInputBeingTypedCannotBeWithdrawn`, `TestWithdrawRacesTyping` (`tuisubmit/input_withdraw_test.go`),
   `TestSendParamsClaudeInteractive`, `TestClaudeInteractiveSetting` (`assistant/claude_interactive_test.go`).
 
 ## Next-message suggestions (#4644)

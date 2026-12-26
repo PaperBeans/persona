@@ -253,7 +253,7 @@ func TestDevelopmentUnknownRecoveryIsRetained(t *testing.T) {
 			if got, _ := os.ReadFile(p.Target); string(got) != "untouched" {
 				t.Fatal("unknown preimage restored")
 			}
-			if !AdoptionUnresolved(u.dir) {
+			if !update.AdoptionUnresolved(u.dir) {
 				t.Fatal("unknown journal cleared")
 			}
 			if _, err := os.Stat(staged); err != nil {
@@ -295,7 +295,7 @@ func TestDevelopmentCrashRecoveryFailureBlocksAttemptedBuild(t *testing.T) {
 				t.Fatal("wrong restoration/exec boundary", executed)
 			}
 			PruneDownloads(u.dir, 0, func(staged string) { RemoveDownloads(staged, t.Logf) }, t.Logf)
-			if !AdoptionUnresolved(u.dir) {
+			if !update.AdoptionUnresolved(u.dir) {
 				t.Fatal("failed recovery discarded adoption journal")
 			}
 			if _, err := os.Stat(staged); err != nil {
@@ -305,7 +305,7 @@ func TestDevelopmentCrashRecoveryFailureBlocksAttemptedBuild(t *testing.T) {
 				t.Fatal(err)
 			}
 			u.exec = func(string) error { return nil }
-			if !u.mustBoot(t) || AdoptionUnresolved(u.dir) {
+			if !u.mustBoot(t) || update.AdoptionUnresolved(u.dir) {
 				t.Fatal("repaired recovery could not finish")
 			}
 			if _, err := os.Stat(staged); !os.IsNotExist(err) {

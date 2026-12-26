@@ -67,7 +67,6 @@ func RecoveryPrograms(target string) (map[string]string, error) {
 	return programs, nil
 }
 
-// AdoptionUnresolved reports whether a development adoption journal exists.
 // RemoveDevelopmentBuild removes only the checkout built by this exact invocation, after the existing installer has
 // copied its artifacts. The owned helper directory is not a Git checkout supplied by a user.
 func RemoveDevelopmentBuild(dir string, r *update.Published) {

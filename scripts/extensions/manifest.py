@@ -805,6 +805,7 @@ def check():
         try:
             entry = catalog.source_entry(m)
             inventory.append(entry)
+            catalog.check_repository_hosts_floor(m)  # needs no published catalog, so it holds in every PR
             if catalog.CATALOG.exists():
                 prior_entry = previous.get(id)
                 try:

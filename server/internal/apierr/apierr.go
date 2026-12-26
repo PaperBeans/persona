@@ -1122,6 +1122,8 @@ var bridgeReasonKeys = map[string]string{
 	"orca_unsupported":          "rpc-errors.orca_unsupported", // a call the bridge does not take (#17057)
 	"orca_queue_changed":        "rpc-errors.orca_queue_changed",
 	"orca_queue_taken":          "rpc-errors.orca_queue_taken",
+	"queue_changed":             "rpc-errors.orca_queue_changed", // the same words for any agent's queue
+	"queue_taken":               "rpc-errors.orca_queue_taken",
 	// a rewind with the files (#41193): refused with nothing changed, or done without them
 	"orca_rewind_no_checkpoint": "rpc-errors.orca_rewind_no_checkpoint",
 	"orca_rewind_not_git":       "rpc-errors.orca_rewind_not_git",

@@ -32,11 +32,12 @@ func MatchesAttempt(status installupgrade.InstallStatus, p update.Pending) bool 
 	return p.ControlledAttempt != "" && p.ControlledAttempt == status.AttemptID().String()
 }
 
-// LoadAdoption reads the development adoption receipt when it owns a completed controlled install.
+// LoadAdoption reads the adoption record of an installation it can name: a development attempt, or any update whose
+// confirmation claimed the completed pending record. FinishingUpdate tells which of them only need finishing.
 func LoadAdoption(dir string) (update.Pending, bool) {
 	var p update.Pending
 	ok, err := update.Load(update.DevelopmentAdoptionPath(dir), &p)
-	return p, err == nil && ok && (p.Development != nil || p.ControlledAttempt != "" && p.InstallComplete)
+	return p, err == nil && ok && (p.Development != nil || p.InstallComplete)
 }
 
 // CommittedHubCandidate returns the pending receipt for a committed cutover status.
@@ -50,12 +51,6 @@ func MatchesCutoverCandidate(status installupgrade.InstallStatus, p update.Pendi
 	return MatchesAttempt(status, p) && status.Intent().IsCutoverBuild(p.ToBuild)
 }
 
-// AdoptionUnresolved reports whether a development adoption receipt still exists.
-func AdoptionUnresolved(dir string) bool {
-	_, err := os.Lstat(update.DevelopmentAdoptionPath(dir))
-	return !errors.Is(err, os.ErrNotExist)
-}
-
 // UnfinishedInstall reads the same admission fence for direct switch and deploy. A retained adoption receipt owns
 // its preimages and staged files until confirmation cleanup completes.
 func UnfinishedInstall(dir string) string {
@@ -63,7 +58,7 @@ func UnfinishedInstall(dir string) string {
 	if status, err := store.Inspect(); err != nil || status.Phase() != installupgrade.NoAttempt() {
 		return store.DiagnosticPath()
 	}
-	if AdoptionUnresolved(dir) {
+	if update.AdoptionUnresolved(dir) {
 		return update.DevelopmentAdoptionPath(dir)
 	}
 	return ""

@@ -1,7 +1,7 @@
 // Pure helpers shared by extension views, loaded with them. The tones the first screen reads are in extension-tone.ts.
 import { t } from "../i18n";
 import { colorOf, hue } from "./extension-ui-colors";
-import { isHttps } from "./extension-ui-read";
+import { isHttps } from "./https-url";
 import { TONES, toneOf } from "./extension-tone";
 import { characters, firstCharacter } from "./first-character";
 import type { UITone } from "./extension-ui-slots";

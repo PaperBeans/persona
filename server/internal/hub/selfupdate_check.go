@@ -746,10 +746,17 @@ func (u *updater) finishHTTPCheck(ctx context.Context, job *updateCheckRun) {
 }
 
 func (u *updater) finishCheck(ctx context.Context, job *updateCheckRun, automationCtx context.Context) {
+	if automationCtx == nil {
+		automationCtx = context.WithoutCancel(ctx)
+	}
 	if !job.preview {
 		u.recordRolledBack(ctx)
 	}
+	unfinished := u.resumeFinishing(automationCtx) // the Edge refresh it starts outlives this check
 	r, err := u.performCheck(context.WithValue(ctx, updateCheckKey{}, job), job.preview, job.dev)
+	if unfinished != "" {
+		u.setCheckState("updated", unfinished) // the check cleared it, and no newer version can be installed before this is done
+	}
 	managers, nodes := u.h.layerInputs()
 	u.mu.Lock()
 	job.candidate, job.err = r, err
@@ -767,9 +774,6 @@ func (u *updater) finishCheck(ctx context.Context, job *updateCheckRun, automati
 	if auto {
 		if job.preview {
 			u.recordRolledBack(ctx)
-		}
-		if automationCtx == nil {
-			automationCtx = context.WithoutCancel(ctx)
 		}
 		u.afterCheck(automationCtx)
 	}

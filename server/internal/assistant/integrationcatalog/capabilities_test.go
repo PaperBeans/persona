@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -270,6 +271,69 @@ func TestCapabilityCatalogProjectHosts(t *testing.T) {
 	if gateway := capabilityDetail(t, c, "service", "lark").Item; gateway.ModuleLifecycle != nil {
 		t.Fatalf("gateway incorrectly owns bot lifecycle: %+v", gateway)
 	}
+}
+
+// One module can own several of the computers' built-in programs: computer-use has the computer (cua) and the browser
+// (ego), phone-extra the iPhone. Its card lists them, and nothing a released client shows for them changes.
+func TestCapabilityCatalogGroupsBuiltinPrograms(t *testing.T) {
+	build := func(grouped, loaded bool) *Capabilities {
+		ext := func(id assistantwire.IntegrationResourceID, module assistantwire.CapabilityModuleID, point string) assistantwire.IntegrationExtensionRead {
+			row := assistantwire.IntegrationExtensionRead{ID: id, Name: "Example " + id.String(), Description: "About " + id.String(),
+				Origin: assistantwire.IntegrationOriginBuiltinExtension, Availability: integrationAvailable(),
+				Contributions: map[string][]string{point: {id.String()}}}
+			if grouped {
+				row.Provider.Module = module
+			}
+			return row
+		}
+		phone := ext("iphone", "phone-extra", "iphone")
+		phone.Provider.Module = "phone-extra" // it had its module before the others did
+		return NewCapabilities("assistant", Input{extensions: Read([]assistantwire.IntegrationExtensionRead{
+			ext("cua", "computer-use", "computer"), ext("ego", "computer-use", "browser"), phone,
+		}, nil)}, []ModuleState{
+			NewModuleState(manifestFor(t, "computer-use"), loaded, loaded, !loaded, false),
+			NewModuleState(manifestFor(t, "phone-extra"), true, true, false, false),
+		}, nil, i18n.En)
+	}
+	before, after, off := build(false, true), build(true, true), build(true, false)
+
+	card := capabilityDetail(t, after, builtinModuleKind, "computer-use")
+	want := []assistantwire.CapabilityContribution{
+		{Point: "browser", Count: 1, Names: []string{"ego"}}, {Point: "computer", Count: 1, Names: []string{"cua"}},
+	}
+	if !reflect.DeepEqual(card.Item.Contributions, want) || len(card.Sections) != 0 {
+		t.Fatalf("the module's card does not list its programs: %+v", card)
+	}
+	card.Item.Contributions = nil
+	if old := capabilityDetail(t, before, builtinModuleKind, "computer-use"); !reflect.DeepEqual(card, old) {
+		t.Errorf("the module's card changed beyond its programs: %+v, was %+v", card, old)
+	}
+	for _, id := range []assistantwire.IntegrationResourceID{"cua", "ego", "iphone"} {
+		if now, old := capabilityDetail(t, after, "extension", id), capabilityDetail(t, before, "extension", id); !reflect.DeepEqual(now, old) {
+			t.Errorf("released clients draw %s differently: %+v, was %+v", id, now, old)
+		}
+	}
+	switches := map[assistantwire.CapabilityModuleID][]assistantwire.CapabilityRef{}
+	for _, item := range after.Catalog().Items {
+		if item.ModuleLifecycle != nil {
+			switches[item.ModuleLifecycle.ModuleID] = append(switches[item.ModuleLifecycle.ModuleID], item.Ref)
+		}
+	}
+	if !reflect.DeepEqual(switches, map[assistantwire.CapabilityModuleID][]assistantwire.CapabilityRef{
+		"computer-use": {{Manager: "assistant", Kind: "builtin_module", ID: "computer-use"}},
+		"phone-extra":  {{Manager: "assistant", Kind: "extension", ID: "iphone"}},
+	}) || after.Catalog().Total != before.Catalog().Total {
+		t.Errorf("each module has one switch and no entry is added: %+v", switches)
+	}
+
+	for _, id := range []assistantwire.IntegrationResourceID{"cua", "ego"} {
+		item := capabilityDetail(t, off, "extension", id).Item
+		assertEffective(t, item, "disabled", "disabled", "enable")
+		if item.Availability.State != assistantwire.CapabilityStateAvailable || item.Name != "Example "+id.String() {
+			t.Errorf("%s lost its own state with the module off: %+v", id, item)
+		}
+	}
+	assertEffective(t, capabilityDetail(t, off, "extension", "iphone").Item, "ready", "", "none")
 }
 
 func TestCapabilityCatalogVoiceFollowsTheRegisteredChannel(t *testing.T) {

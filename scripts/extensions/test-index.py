@@ -20,6 +20,26 @@ BASE_SHA = "b" * 40
 PREDECESSOR_SHA = "c" * 40
 
 
+class RepositoryHostsFloorTests(unittest.TestCase):
+    def test_repository_hosts_older_hubs_refuse_need_a_floor(self):
+        """The release that declares them keeps the previous one for older Hubs, or is not published at all."""
+        base = {"manifest_version": 1, "id": "demo", "name": "Demo"}
+        previous = {"manifest": dict(base, version="0.1.8"), "packages": []}
+
+        def manifest(hosts, floor=None):
+            out = dict(base, version="0.2.0", contributes={"repository_providers": [{"hosts": hosts}]})
+            out["engines"] = {"extension_protocol": 1, **({"persona": floor} if floor else {})}
+            return out
+        later = f">={catalog.REPOSITORY_HOSTS_REFUSED_BUILD + 1}"
+        for hosts in (["gitlab.com"], ["config:instance_url"], ["code.example.com", "config:instance_url"]):
+            for floor in (None, ">=1", f">={catalog.REPOSITORY_HOSTS_REFUSED_BUILD}", "<209912312359"):
+                with self.subTest(hosts=hosts, floor=floor), self.assertRaisesRegex(ValueError, "engines.persona"):
+                    catalog.needs_fallback(manifest(hosts, floor), previous)
+            self.assertTrue(catalog.needs_fallback(manifest(hosts, later), previous))
+        self.assertFalse(catalog.needs_fallback(manifest(["code.example.com"]), previous))
+        self.assertFalse(catalog.needs_fallback(dict(manifest([]), contributes={}), previous))
+
+
 class CatalogTests(CatalogFixture, unittest.TestCase):
     def test_valid_single_catalog(self):
         self.assertTrue(index.check(self.catalog_path))

@@ -34,6 +34,26 @@
       "client": "harmony",
       "path": "harmony/entry/src/main/ets/components/ProjectsPage.ets",
       "rationale": "Standalone projects page; a leaf business screen that only uses design primitives and core data helpers."
+    },
+    {
+      "client": "apple",
+      "path": "apple/Persona/Views/Settings/AgentPermissionsSettings.swift",
+      "rationale": "Standalone secondary Settings › Permissions page body (permission level selector, approval routing, and plain-language explanation switch). Not a registered slot host, carries no protected shell or conversation symbol, and is opened only from governed Settings and direction menu entry points."
+    },
+    {
+      "client": "apple",
+      "path": "apple/Persona/Views/Settings/ModelLaunchersView.swift",
+      "rationale": "Standalone secondary Settings › Model Providers / Launcher detail page body. Not a registered slot host, carries no protected shell or conversation symbol, and is opened only from governed Settings routes."
+    },
+    {
+      "client": "apple",
+      "path": "apple/Persona/Views/Assistant/AgentFollowUp.swift",
+      "rationale": "Standalone secondary Assistant › Agent Follow-Up settings page body (task startup, orchestration status link, follow-up, digest, and session-naming form rows). Not a registered slot host, carries no protected shell or conversation symbol, and is opened only from governed Settings and Assistant Profile routes."
+    },
+    {
+      "client": "apple",
+      "path": "apple/Persona/Views/Assistant/ParkWatchAutoApprove.swift",
+      "rationale": "Standalone secondary Command Watches approval settings section mounted inside AgentFollowUp. Not a registered slot host and carries no protected shell or conversation symbol."
     }
   ],
   "page_roots": [

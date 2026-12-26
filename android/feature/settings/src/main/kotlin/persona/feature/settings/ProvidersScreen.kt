@@ -15,9 +15,12 @@ import kotlinx.coroutines.launch
 import persona.core.contracts.GroupKeys
 import persona.core.contracts.Machine
 import persona.core.contracts.TraeCliDisplayName
+import persona.core.contracts.api.AssistantManagement
 import persona.core.contracts.api.HubLauncher
 import persona.core.contracts.api.LauncherCheck
 import persona.core.contracts.api.LauncherImportResult
+import persona.core.contracts.api.ModelConfiguration
+import persona.core.contracts.api.PermissionTier
 import persona.core.contracts.api.ProviderSetup
 import persona.core.contracts.isTraeCliId
 import persona.core.designsystem.*
@@ -188,13 +191,18 @@ internal fun ProviderDetailPage(
     machines: List<Machine>,
     onBack: () -> Unit,
     onEditInChannels: ((String) -> Unit)? = null,
+    assistantManagement: AssistantManagement? = null,
+    models: ModelConfiguration? = null,
+    onOpenPermissions: (() -> Unit)? = null,
 ) {
     val fallbackTitle = if (isTraeCliId(name)) TraeCliDisplayName else name
     if (providers == null) {
         JListPage(title = fallbackTitle, onBack = onBack) { item { JNotice(stringResource(R.string.settings_providers_demo)) } }
         return
     }
-    val model = remember(providers, name) { ProviderDetailModel(providers, name) }
+    val model = remember(providers, name, assistantManagement, models) {
+        ProviderDetailModel(providers, name, assistantManagement, models)
+    }
     val state by model.state.collectAsState()
     val scope = rememberCoroutineScope()
     val res = LocalResources.current
@@ -243,25 +251,56 @@ internal fun ProviderDetailPage(
                     }
                 }
                 if (l.agent == "cursor" || l.name == "cursor") {
-                    val currentMode = l.defaultPermissionMode?.takeIf(String::isNotBlank) ?: "bypassPermissions"
+                    val authoritativeTier = state.authoritativeUnifiedPermissionTier
                     item("cursor-perm-header") { JSectionHeader(stringResource(R.string.settings_cursor_default_permission_mode_title)) }
-                    item("cursor-perm-row") {
-                        JGroupItem(GroupPosition.Single) {
-                            JRow(
-                                title = stringResource(R.string.settings_cursor_default_permission_mode_label),
-                                value = permissionModeDisplayLabel(res, currentMode),
-                                chevron = true,
-                                enabled = !state.savingDefaultPermissionMode,
-                                modifier = Modifier.testTag("cursor-default-permission-mode"),
-                                onClick = { choosingDefaultPermissionMode = true },
+                    if (authoritativeTier != null) {
+                        val effectiveMode = l.defaultPermissionMode?.takeIf(String::isNotBlank)
+                            ?.let(PermissionTier::fromWire)
+                            ?: authoritativeTier
+                        item("cursor-perm-row") {
+                            JGroupItem(GroupPosition.Single) {
+                                JRow(
+                                    title = stringResource(R.string.settings_cursor_default_permission_mode_label),
+                                    value = unifiedPermissionTierLabel(effectiveMode, res),
+                                    subtitle = stringResource(R.string.settings_agent_perm_unified_cursor_hint),
+                                    subtitleLines = Int.MAX_VALUE,
+                                    titleLines = 2,
+                                    chevron = onOpenPermissions != null,
+                                    modifier = Modifier.testTag("cursor-default-permission-mode-managed"),
+                                    onClick = onOpenPermissions,
+                                )
+                            }
+                        }
+                        if (onOpenPermissions != null) {
+                            item("cursor-perm-open") {
+                                Box(Modifier.padding(top = Tokens.Space.s)) {
+                                    Action(
+                                        stringResource(R.string.settings_agent_perm_unified_open_permissions),
+                                        onClick = onOpenPermissions,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        val currentMode = l.defaultPermissionMode?.takeIf(String::isNotBlank) ?: "bypassPermissions"
+                        item("cursor-perm-row") {
+                            JGroupItem(GroupPosition.Single) {
+                                JRow(
+                                    title = stringResource(R.string.settings_cursor_default_permission_mode_label),
+                                    value = permissionModeDisplayLabel(res, currentMode),
+                                    chevron = true,
+                                    enabled = !state.savingDefaultPermissionMode,
+                                    modifier = Modifier.testTag("cursor-default-permission-mode"),
+                                    onClick = { choosingDefaultPermissionMode = true },
+                                )
+                            }
+                        }
+                        item("cursor-perm-hint") {
+                            SettingsCaption(
+                                stringResource(R.string.settings_cursor_default_permission_mode_hint),
+                                Modifier.padding(horizontal = Tokens.Space.xs, vertical = Tokens.Space.s),
                             )
                         }
-                    }
-                    item("cursor-perm-hint") {
-                        SettingsCaption(
-                            stringResource(R.string.settings_cursor_default_permission_mode_hint),
-                            Modifier.padding(horizontal = Tokens.Space.xs, vertical = Tokens.Space.s),
-                        )
                     }
                 }
                 if (l.hasScope) {
@@ -342,7 +381,9 @@ internal fun ProviderDetailPage(
         }
     }
     val l = state.launcher
-    if (choosingDefaultPermissionMode && l != null && (l.agent == "cursor" || l.name == "cursor")) {
+    if (choosingDefaultPermissionMode && state.authoritativeUnifiedPermissionTier == null &&
+        l != null && (l.agent == "cursor" || l.name == "cursor")
+    ) {
         val currentMode = l.defaultPermissionMode?.takeIf(String::isNotBlank) ?: "bypassPermissions"
         val modes = listOf("bypassPermissions", "acceptEdits", "plan", "default")
         JActionSheet(
