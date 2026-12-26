@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -848,5 +849,39 @@ func TestServeSockEmptyEnvCodexOverUnixSocket(t *testing.T) {
 		if call["session_id"] != thread || call["assistant"] != false {
 			t.Fatalf("hub call %d = %+v, want session_id=%s assistant=false", i, call, thread)
 		}
+	}
+}
+
+func TestHarmonyCodexCaller(t *testing.T) {
+	const thread = "01a22c63-1111-7111-8111-111111111111"
+	const other = "01a22c63-2222-7222-8222-222222222222"
+	const pane = "w1:p1"
+	n := &Node{hosts: herdrHosts(&herdr.Client{}), agents: map[string]host.Agent{
+		thread: {Agent: "codex", PaneID: pane},
+	}}
+	n.codices = newCodexRegistry()
+	n.codices.threads[thread] = codexSource{thread: thread, home: t.TempDir()}
+	for _, tc := range []struct {
+		pane, thread, claim string
+		verified            bool
+		want                string
+	}{
+		{pane, thread, thread, true, thread},
+		{"", thread, "", true, thread},
+		{pane, thread, "", false, ""},
+		{pane, other, "", true, ""},
+		{pane, thread, other, true, ""},
+		{"w1:p2", thread, "", true, ""},
+	} {
+		got := n.harmonyCodexCaller(tc.pane, tc.thread, tc.claim, func(p string) bool { return p == pane && tc.verified })
+		if got != tc.want {
+			t.Errorf("%+v: got %q", tc, got)
+		}
+	}
+	if id := n.harmonyCodexCaller(pane, thread, "", func(string) bool {
+		delete(n.agents, thread)
+		return true
+	}); id != "" {
+		t.Fatal("accepted a stale pane")
 	}
 }

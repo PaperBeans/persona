@@ -3,10 +3,12 @@
 import argparse
 import copy
 import importlib.util
+import io
 import os
 import pathlib
 import subprocess
 import sys
+import tarfile
 import unittest
 from unittest import mock
 
@@ -1104,6 +1106,213 @@ class PublisherTests(CatalogFixture, unittest.TestCase):
                 "alpha (OCI GET failed (HTTP 403: package may be private or not yet public)); "
                 "zeta (OCI GET failed (HTTP 401: package may be private or not yet public))",
             )
+
+
+MINIMAL_MANIFEST = {"manifest_version": 1, "id": "demo", "version": "1.2.3", "name": "Demo"}
+
+
+def raw_tar_gz(entries):
+    """Build a gzip tar with arbitrary member names (the shared archive() helper always prefixes the id)."""
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode="w:gz") as archive:
+        for name, payload in entries:
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(payload), 0o644
+            archive.addfile(info, io.BytesIO(payload))
+    return output.getvalue()
+
+
+class ScanBudgetTests(unittest.TestCase):
+    class _EndOfStream:
+        def __init__(self, requests):
+            self.requests = requests
+
+        def read(self, size=-1):
+            self.requests.append(size)
+            return b""
+
+    class _FixedChunks:
+        def __init__(self):
+            self.requests = []
+
+        def read(self, size=-1):
+            self.requests.append(size)
+            return b"x" * size
+
+    def test_missing_negative_and_none_sizes_are_bounded(self):
+        requests = []
+        budget = publisher.ScanBudget(self._EndOfStream(requests))
+        for read in (budget.read, lambda: budget.read(-1), lambda: budget.read(None)):
+            requests.clear()
+            self.assertEqual(read(), b"")
+            # The underlying stream must never receive the negative/None "read to EOF" sentinel.
+            self.assertEqual(requests, [publisher.MAX_TAR_BYTES + 1])
+            self.assertIsInstance(requests[0], int)
+            self.assertGreater(requests[0], 0)
+
+    def test_cumulative_reads_stop_at_the_budget_plus_one_byte(self):
+        stream = self._FixedChunks()
+        with mock.patch.object(publisher, "MAX_TAR_BYTES", 10):
+            budget = publisher.ScanBudget(stream)
+            self.assertEqual(budget.read(4), b"x" * 4)
+            self.assertEqual(budget.read(4), b"x" * 4)
+            self.assertEqual(budget.read(2), b"x" * 2)
+            self.assertEqual(budget.left, 0)
+            # The next call is allowed one byte beyond the budget so overflow is detected.
+            with self.assertRaisesRegex(ValueError, "decompressed scan budget"):
+                budget.read(1)
+            self.assertEqual(stream.requests[-1], 1)
+
+        # Near the limit, a sentinel read asks only for the remaining bytes plus one; that over-read
+        # is the single sentinel byte and it trips the budget error.
+        stream = self._FixedChunks()
+        with mock.patch.object(publisher, "MAX_TAR_BYTES", 10):
+            budget = publisher.ScanBudget(stream)
+            budget.read(7)
+            with self.assertRaisesRegex(ValueError, "decompressed scan budget"):
+                budget.read(-1)
+            self.assertEqual(stream.requests[-1], 4)
+
+    def test_oversized_positive_read_is_capped_then_detected(self):
+        stream = self._FixedChunks()
+        with mock.patch.object(publisher, "MAX_TAR_BYTES", 10):
+            budget = publisher.ScanBudget(stream)
+            budget.read(9)
+            with self.assertRaisesRegex(ValueError, "decompressed scan budget"):
+                budget.read(100)
+            # Only the remaining one byte plus the overflow sentinel is requested, never 100.
+            self.assertEqual(stream.requests[-1], 2)
+
+
+class ScanArchiveInputTests(unittest.TestCase):
+    def test_non_bytes_input_is_rejected_before_touching_length(self):
+        for value in (None, "", "demo", 123, ["demo"], {"id": "demo"}, memoryview(b"demo")):
+            with self.subTest(value=repr(value)), \
+                    self.assertRaisesRegex(ValueError, "archive input must be bytes"):
+                publisher.scan_archive(value, "demo")
+
+    def test_bytearray_is_accepted_like_bytes(self):
+        data = archive(MINIMAL_MANIFEST)
+        manifest, _, saved = publisher.scan_archive(bytearray(data), "demo")
+        self.assertEqual(manifest["id"], "demo")
+        self.assertIn("persona-extension.json", saved)
+
+    def test_extractfile_returning_none_fails_closed(self):
+        data = archive(MINIMAL_MANIFEST)
+        with mock.patch.object(tarfile.TarFile, "extractfile", return_value=None), \
+                self.assertRaisesRegex(ValueError, "could not be extracted"):
+            publisher.scan_archive(data, "demo")
+
+    def test_member_read_length_mismatch_fails_closed(self):
+        data = archive(MINIMAL_MANIFEST)
+
+        class ShortMember:
+            def read(self, size=-1):
+                return b"short"
+
+        class LongMember:
+            def read(self, size=-1):
+                return b"x" * (size + 1)
+
+        for replacement, label in ((ShortMember(), "truncated"), (LongMember(), "overlong")):
+            with self.subTest(label=label), \
+                    mock.patch.object(tarfile.TarFile, "extractfile", return_value=replacement), \
+                    self.assertRaisesRegex(ValueError, "size mismatch or truncated"):
+                publisher.scan_archive(data, "demo")
+
+    def test_truncated_gzip_archive_fails_closed(self):
+        data = archive(MINIMAL_MANIFEST)
+        with self.assertRaises(ValueError):
+            publisher.scan_archive(data[: max(1, len(data) // 2)], "demo")
+
+    def test_repeated_dot_segments_control_and_backslash_paths_are_rejected(self):
+        payload = catalog.encode(MINIMAL_MANIFEST)
+        bad_names = (
+            "././demo/persona-extension.json",
+            "demo/./persona-extension.json",
+            "demo/../persona-extension.json",
+            "../demo/persona-extension.json",
+            "/demo/persona-extension.json",
+            "demo\\persona-extension.json",
+            "demo/x\x01y/persona-extension.json",
+        )
+        for name in bad_names:
+            with self.subTest(name=name), \
+                    self.assertRaisesRegex(ValueError, "unsafe path"):
+                publisher.scan_archive(raw_tar_gz([(name, payload)]), "demo")
+
+    def test_single_leading_dot_slash_prefix_remains_supported(self):
+        data = raw_tar_gz([("./demo/persona-extension.json", catalog.encode(MINIMAL_MANIFEST))])
+        manifest, _, saved = publisher.scan_archive(data, "demo")
+        self.assertEqual(manifest["id"], "demo")
+        self.assertIn("persona-extension.json", saved)
+
+
+class GitHubReadFailureTests(unittest.TestCase):
+    def test_missing_binary_fails_closed_without_diagnostic(self):
+        diagnostic = "gh executable not found: synthetic-secret-token"
+        with mock.patch.object(publisher.subprocess, "run",
+                               side_effect=FileNotFoundError(diagnostic)):
+            with self.assertRaises(ValueError) as caught:
+                publisher.gh("api", "repos/nwverse/persona")
+        self.assertEqual(str(caught.exception), "GitHub read operation failed: api")
+        self.assertNotIn("synthetic-secret-token", str(caught.exception))
+
+    def test_timeout_fails_closed(self):
+        timeout = subprocess.TimeoutExpired(["gh", "api"], 180)
+        with mock.patch.object(publisher.subprocess, "run", side_effect=timeout):
+            with self.assertRaises(ValueError) as caught:
+                publisher.gh("api", "repos/nwverse/persona")
+        self.assertEqual(str(caught.exception), "GitHub read operation failed: api")
+
+    def test_nonzero_exit_fails_closed_without_stderr(self):
+        result = mock.Mock(returncode=1, stdout=b"", stderr=b"token=synthetic-secret")
+        with mock.patch.object(publisher.subprocess, "run", return_value=result):
+            with self.assertRaises(ValueError) as caught:
+                publisher.gh("api", "repos/nwverse/persona")
+        self.assertEqual(str(caught.exception), "GitHub read operation failed: api")
+        self.assertNotIn("synthetic-secret", str(caught.exception))
+
+    def test_successful_read_returns_stdout(self):
+        result = mock.Mock(returncode=0, stdout=b'{"ok": true}')
+        with mock.patch.object(publisher.subprocess, "run", return_value=result):
+            self.assertEqual(publisher.gh("api", "repos/nwverse/persona"), b'{"ok": true}')
+
+
+class IdentityBoundaryTests(unittest.TestCase):
+    def test_accepts_integer_and_pure_digit_string_id(self):
+        repository = publisher.SOURCE_REPOSITORY
+        repository_id = publisher.SOURCE_REPOSITORY_ID
+        for value in (repository_id, str(repository_id)):
+            with self.subTest(value=repr(value)):
+                publisher.identity(repository, value, "refs/heads/main")
+
+    def test_rejects_bool_repository_id(self):
+        for value in (True, False):
+            with self.subTest(value=value), \
+                    self.assertRaisesRegex(ValueError, "monorepo identity"):
+                publisher.identity(publisher.SOURCE_REPOSITORY, value, "refs/heads/main")
+
+    def test_rejects_none_and_non_integer_id_shapes(self):
+        for value in (None, 123, float(publisher.SOURCE_REPOSITORY_ID), "123", "abc",
+                      "", " " + str(publisher.SOURCE_REPOSITORY_ID),
+                      str(publisher.SOURCE_REPOSITORY_ID) + " "):
+            with self.subTest(value=repr(value)), \
+                    self.assertRaisesRegex(ValueError, "monorepo identity"):
+                publisher.identity(publisher.SOURCE_REPOSITORY, value, "refs/heads/main")
+
+    def test_rejects_non_string_or_wrong_repository(self):
+        for repository in (None, 123, ["nwverse/persona"], "nwverse/persona-extensions"):
+            with self.subTest(repository=repr(repository)), \
+                    self.assertRaisesRegex(ValueError, "monorepo identity"):
+                publisher.identity(repository, publisher.SOURCE_REPOSITORY_ID, "refs/heads/main")
+
+    def test_rejects_non_string_or_untrusted_ref(self):
+        for ref in (None, 123, "main", "refs/tags/main", "refs/heads/other"):
+            with self.subTest(ref=repr(ref)), \
+                    self.assertRaisesRegex(ValueError, "trusted main"):
+                publisher.identity(publisher.SOURCE_REPOSITORY,
+                                   publisher.SOURCE_REPOSITORY_ID, ref)
 
 
 if __name__ == "__main__":

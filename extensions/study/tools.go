@@ -68,6 +68,7 @@ var readTools = []tool{
 			"exercise": map[string]any{"type": "string", "minLength": 1, "maxLength": 64},
 			"level":    map[string]any{"type": "integer", "minimum": 1, "maximum": maxHints},
 		})},
+	forecastDefinition(),
 }
 
 var actionTools = []tool{
@@ -174,6 +175,8 @@ func sourceLine(s Source) string {
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
 	switch name {
+	case forecastTool:
+		return a.forecast(ctx, raw)
 	case "study_practice":
 		var in struct {
 			Card  string `json:"card"`

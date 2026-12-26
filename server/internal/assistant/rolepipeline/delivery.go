@@ -290,10 +290,11 @@ func FinishDelivery(ctx context.Context, h DeliveryHost, op *assistantwire.RoleS
 		return ErrConflict
 	}
 	if refusal != nil {
-		in := assistantwire.RolePipelineReceipt{StageIndex: p.Current, Kind: assistantwire.RoleReceiptBlocked, Summary: refusal.Error(),
-			NotStarted: assistantwire.RolePipelineStartRefused}
+		in := assistantwire.RolePipelineReceipt{StageIndex: p.Current, Kind: assistantwire.RoleReceiptBlocked, Summary: refusal.Error()}
 		if session != "" || target.SessionID != "" {
 			in.NotStarted = assistantwire.RolePipelineAgentNotTaken
+		} else {
+			in.NotStarted, in.StartRefusal = notStartedKind(refusal)
 		}
 		_, err = Decide(p, in, now)
 		if err != nil {

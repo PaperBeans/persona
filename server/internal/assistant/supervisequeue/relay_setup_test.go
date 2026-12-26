@@ -3,12 +3,14 @@ package supervisequeue_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -554,4 +556,52 @@ func checkSupervisionSetup(t rapid.TB, events []string) {
 				i, event, ordinary, supervised, notices, remaining, notified)
 		}
 	}
+}
+
+// Whatever is queued and however often it is tried, each conversation that sent a message is told once for each reason until
+// one goes in, with a message of its own that is certain not to have arrived; Persona's notices, and a conversation that
+// writes to itself, have nobody to tell, and a supervisor's model that does not fit holds no such message. The owner's own
+// notice is not touched.
+func TestHeldSenders(t *testing.T) {
+	type message struct {
+		from, tool, text string
+		mayBeThere       bool
+	}
+	rapid.Check(t, func(rt *rapid.T) {
+		codes := []string{proto.CodeLauncherMissing, proto.CodeNodeOutdated, assistantwire.CodeSupervisionModelIncompatible}
+		var notified map[string][]string
+		var queue []message
+		told := map[[2]string]bool{}
+		for step := range rapid.IntRange(1, 25).Draw(rt, "steps") {
+			switch rapid.SampledFrom([]string{"send", "try", "try", "deliver"}).Draw(rt, "step") {
+			case "send":
+				queue = append(queue, message{rapid.SampledFrom([]string{"", "chat", "lead", "other"}).Draw(rt, "from"),
+					rapid.SampledFrom([]string{"conversation_send", "conversation_new", "supervise", "notice"}).Draw(rt, "tool"), fmt.Sprint(step), rapid.IntRange(0, 3).Draw(rt, "in doubt") == 0})
+			case "deliver":
+				if notified, _ = supervisequeue.ClearSetupNotice(notified, "chat"); len(queue) > 0 {
+					queue = queue[1:]
+				}
+				clear(told)
+			case "try":
+				code := rapid.SampledFrom(codes).Draw(rt, "code")
+				want := map[string]bool{}
+				for _, m := range queue {
+					if m.from != "" && m.from != "chat" && !m.mayBeThere && code != assistantwire.CodeSupervisionModelIncompatible && strings.HasPrefix(m.tool, "conversation_") && !told[[2]string{m.from, code}] {
+						want[m.from], told[[2]string{m.from, code}] = true, true
+					}
+				}
+				next, tell := supervisequeue.HeldSenders(notified, "chat", code, queue, func(m message) (string, string, bool) { return m.from, m.tool, m.mayBeThere })
+				for _, m := range tell {
+					if !want[m.from] || !slices.Contains(queue, m) {
+						rt.Fatalf("told %+v of %s, want one message each of %v in %+v", m, code, want, queue)
+					}
+					delete(want, m.from)
+				}
+				if len(want) > 0 || supervisequeue.SetupNoticeRecorded(next, "chat", code) {
+					rt.Fatalf("not told: %v; the owner's notice counts as sent: %v", want, supervisequeue.SetupNoticeRecorded(next, "chat", code))
+				}
+				notified = next
+			}
+		}
+	})
 }

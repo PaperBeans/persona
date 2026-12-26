@@ -702,19 +702,14 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 		return settleRefused
 	}
 	rawAgents, reached := s.taskAgentsReached(ctx, t)
-	gone := supersededAgents(t, rawAgents)
-	curRaw := currentTaskAgents(rawAgents, gone)
-	if reached {
-		curRaw = s.stoppedHistory(ctx, t, curRaw, gone)
-	}
+	curRaw, agents, proofs, gone, reached := settledRoundAgents(ctx, s, t, rawAgents, reached)
 	provenStopped := map[[2]string]bool{}
 	for _, c := range curRaw {
 		if taskapp.ProvenStoppedRow(c) {
 			provenStopped[[2]string{c.MachineID, c.SessionID}] = true
 		}
 	}
-	agents, proofs := s.proveStoppedRound(ctx, t, curRaw) // unknown or node-proven stopped rows whose transcript showed the turn closed settle (task_turns.go)
-	roundbind.ProofsTaken(t.ID)                           // the representative below comes from these proofs, whatever is on record by then
+	roundbind.ProofsTaken(t.ID) // the representative below comes from these proofs, whatever is on record by then
 	var inboxRecipient proto.Session
 	if s.taskInboxRecipient(ctx, t.ID, machine, sid) {
 		for _, c := range agents {
@@ -891,6 +886,9 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 			return settleLater
 		}
 	}
+	last, items, read = roundbind.SelectUninterruptedTurn(agents, &proofs, last, items, read, inboxRecipient.SessionID != "", provenStopped, s.machineProofEpoch, s.noteProofRowAt,
+		func(c proto.Session) ([]proto.Item, bool) { return s.lastTurnItems(cctx, c.MachineID, c.SessionID) },
+		func(c proto.Session, its []proto.Item) string { e, _ := turnEndForSession(c, its); return e.Key })
 	end, named := turnEndForSession(last, items)
 	nativeInterrupted := read && taskapp.TurnEndInterrupted(items)
 	if unheard == "" && cut.SessionID == "" && (len(provenStopped) > 0 || last.SessionID != sid) && taskapp.RequiresNativeTurnEnd(last) {
@@ -1129,6 +1127,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 	if again && turn.State != turnDone {
 		return settleTaken // it had an interrupted receipt
 	}
+	t = releaseReplacedRoundAgents(cctx, s, t, last, gone, proofs, since)
 	if !again {
 		reconcileBudget()
 	}

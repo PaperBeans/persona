@@ -19,6 +19,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/hubedge"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/update"
 )
@@ -178,6 +179,32 @@ func TestClientCompatibilityRechecksAtSwitch(t *testing.T) {
 	if view.ConfirmClientCompat == "" || view.ConfirmClientCompat == token || view.Upgrade.NewlyIncompatibleCount != 2 || len(execs()) != 0 || len(updater.settings.History) != 0 {
 		t.Fatalf("new devices were not held: %+v", view.Upgrade)
 	}
+}
+
+// The approval is for one warning, not for its content: after the warning went away, the same one needs a new decision.
+func TestClientCompatibilityAsksAgainWhenAWarningReturns(t *testing.T) {
+	server, _, execs := compatibilityHub(t)
+	updater := server.upd
+	_, err := updater.check(t.Context())
+	requireNoError(t, err)
+	token := postCompatibility(t, updater, `{}`, http.StatusConflict).ConfirmClientCompat
+	warned, switches := server.apps.byCred, make(chan bool, 3)
+	updater.handover = func(context.Context, string, int64) error {
+		switches <- true
+		server.apps.mu.Lock()
+		defer server.apps.mu.Unlock()
+		if server.apps.byCred != nil {
+			server.apps.byCred = nil // compatible at the second check
+		} else {
+			server.apps.byCred = warned // and the same devices again at the third
+		}
+		return hubedge.ErrBusy
+	}
+	postCompatibility(t, updater, fmt.Sprintf(`{"now":true,"confirm_client_compat":%q}`, token), http.StatusOK)
+	waitForUpdate(t, updater, "a new decision", func() bool { return updater.view().State == "available" || len(switches) > 2 })
+	view := updater.view()
+	requireThat(t, len(switches) == 2 && view.ConfirmClientCompat != "" && view.ConfirmClientCompat != token && len(execs()) == 0,
+		"the old approval covered the returned warning: %d switches, %+v", len(switches), view)
 }
 
 func TestClientCompatibilityCannotConvertAutomaticAttempt(t *testing.T) {

@@ -44,17 +44,26 @@ func TestValidUIPlacementResolvedQuery(t *testing.T) {
 		{UIPlacementResolvedQuery: {"web:regular"}},
 		{UIPlacementResolvedQuery: {"web", "ios"}},
 	} {
-		if ValidUIPlacementResolvedQuery(query) {
+		if ValidUIPlacementResolvedQuery(query) || ValidUIPlacementQueries(query) {
 			t.Errorf("invalid resolved query accepted: %q", query)
 		}
+	}
+	if !ValidUIPlacementQueries(url.Values{UIPlacementTimelineQuery: {"1"}, UIPlacementComposerSlotsQuery: {"1"}, UIPlacementResolvedQuery: {"web"}}) {
+		t.Fatal("valid combined placement queries rejected")
+	}
+	if UIPlacementQueriesSupported(url.Values{UIPlacementResolvedQuery: {"web"}}, []string{CapabilityUIPlacementsV1, CapabilityUIPlacementsEntryPresentationV1}) {
+		t.Fatal("resolved query allowed without ui_placements_resolved_v1")
+	}
+	if !UIPlacementQueriesSupported(url.Values{"view": {CapabilityUIPlacementsEntryPresentationV1}, UIPlacementResolvedQuery: {"web"}}, []string{CapabilityUIPlacementsEntryPresentationV1, CapabilityUIPlacementsResolvedV1}) {
+		t.Fatal("resolved query rejected when capabilities are present")
 	}
 }
 
 func TestUIPlacementCapabilitiesIncludesNegotiatedExtrasOnlyWhenPresent(t *testing.T) {
 	all := []string{
-		CapabilityUIPlacementsEntryPresentationV1, CapabilityUIPlacementsTimelineV1, CapabilityUIPlacementsComposerSlotsV1,
+		CapabilityUIPlacementsEntryPresentationV1, CapabilityUIPlacementsTimelineV1, CapabilityUIPlacementsComposerSlotsV1, CapabilityUIPlacementsResolvedV1,
 	}
-	if got := UIPlacementCapabilities(all); len(got) != 4 {
+	if got := UIPlacementCapabilities(all); len(got) != 5 {
 		t.Fatalf("capabilities = %v", got)
 	}
 	if got := UIPlacementCapabilities(nil); len(got) != 1 || got[0] != CapabilityUIPlacementsV1 {
@@ -62,9 +71,9 @@ func TestUIPlacementCapabilitiesIncludesNegotiatedExtrasOnlyWhenPresent(t *testi
 	}
 	// Unimplemented convergence capabilities are never advertised yet.
 	future := append(slices.Clone(all),
-		CapabilityUIPlacementsResolvedV1, CapabilityUIPlacementsPlanV1, CapabilityUIPlacementsTimelineV2)
+		CapabilityUIPlacementsPlanV1, CapabilityUIPlacementsTimelineV2)
 	got := UIPlacementCapabilities(future)
-	for _, unreleased := range []string{CapabilityUIPlacementsResolvedV1, CapabilityUIPlacementsPlanV1, CapabilityUIPlacementsTimelineV2} {
+	for _, unreleased := range []string{CapabilityUIPlacementsPlanV1, CapabilityUIPlacementsTimelineV2} {
 		if slices.Contains(got, unreleased) {
 			t.Fatalf("unimplemented capability %q advertised in %v", unreleased, got)
 		}

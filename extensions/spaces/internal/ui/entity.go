@@ -108,7 +108,7 @@ func (c *ctx) entityHead(t *kernel.Type, e *kernel.Entity) []wire.Component {
 	}
 	for i := range t.Props {
 		p := t.Props[i]
-		if travel.InternalCalendarValue(t, p.Key) {
+		if travel.InternalCalendarValue(t, p.Key) || travel.LedgerField(c.sp, t, p.Key) {
 			continue
 		}
 		k, known := kernel.KindOf(p.Kind)
@@ -293,7 +293,7 @@ func (c *ctx) editFold(t *kernel.Type, e *kernel.Entity) wire.Section {
 	items := []wire.Component{{Type: wire.ComponentField, Name: "title", Label: "标题", Kind: wire.FieldKindText, Value: e.Title}}
 	for i := range t.Props {
 		p := t.Props[i]
-		if travel.CalendarField(t, p.Key) {
+		if travel.CalendarField(t, p.Key) || travel.LedgerField(c.sp, t, p.Key) {
 			continue
 		}
 		name := "p_" + p.Key
@@ -397,7 +397,7 @@ func actUpdate(c *ctx, _ string) (*wire.ActionResult, error) {
 	vals := map[string]any{}
 	for i := range t.Props {
 		p := t.Props[i]
-		if travel.CalendarField(t, p.Key) {
+		if travel.CalendarField(t, p.Key) || travel.LedgerField(c.sp, t, p.Key) {
 			continue
 		}
 		k, ok := kernel.KindOf(p.Kind)
@@ -421,7 +421,7 @@ func actUpdate(c *ctx, _ string) (*wire.ActionResult, error) {
 			vals[p.Key] = v
 		}
 	}
-	if err := travel.ManualValues(t, e, vals); err != nil {
+	if err := travel.ManualValues(c.sp, t, e, vals); err != nil {
 		return nil, err
 	}
 	in.Values = vals
@@ -489,7 +489,7 @@ func actUnlink(c *ctx, arg string) (*wire.ActionResult, error) {
 	if len(rest) > 0 {
 		vals[key] = rest
 	}
-	if err := travel.ManualValues(t, e, vals); err != nil {
+	if err := travel.ManualValues(c.sp, t, e, vals); err != nil {
 		return nil, err
 	}
 	if _, err := c.sp.PutEntity(c.b, kernel.EntityInput{ID: e.ID, Values: vals}, c.now); err != nil {

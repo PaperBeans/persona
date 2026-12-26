@@ -14,7 +14,7 @@ func TestHarmonySigningTools(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	file := filepath.Join(dir, "node with spaces")
 	run := func() error { return signHarmonyBinary(t.Context(), file, []string{dir}) }
-	if err := run(); err == nil || !strings.Contains(err.Error(), "brew install ohos-selfsign") {
+	if err := run(); err == nil || !strings.Contains(err.Error(), "Run brew install ohos-selfsign or install binary-sign-tool from the HarmonyOS SDK") {
 		t.Fatalf("missing signer: %v", err)
 	}
 	for _, tc := range []struct{ name, script string }{
@@ -35,7 +35,7 @@ func TestHarmonySigningTools(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "selfsign"), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := run(); err == nil {
-		t.Fatal("signing failure ignored")
+	if err := run(); err == nil || !strings.Contains(err.Error(), "selfsign could not sign the binary for HarmonyOS") {
+		t.Fatalf("unexpected signing error: %v", err)
 	}
 }

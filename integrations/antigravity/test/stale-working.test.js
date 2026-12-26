@@ -422,7 +422,7 @@ test('dead crashed turn owner immediately unlocks stuck RUNNING on restart while
   await assertModesHeld(fx.node, fx.calls)
   await assert.rejects(
     fx.node.peer.call('session.send', { session_id: SESSION, text: 'Blocked', restart_worker: true }),
-    /Antigravity session is busy/,
+    { code: 'busy', message: 'Antigravity session is busy', data: { delivered: 'none', retryable: true } },
   )
 
   // Once both old companion and child agy are dead, restart immediately promotes the owner record to a step mark.

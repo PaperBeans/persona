@@ -421,6 +421,27 @@ func MarkSetupNotice(notified map[string][]string, conv, code string) (map[strin
 	return next, true
 }
 
+// HeldSenders picks from queue, what waits for conversation conv while it is held for code, one message of each conversation
+// that has not been told so, and records that it is: once for each code until one goes in there. sentBy is a message's
+// sender and tool, and whether an earlier try may have arrived; only a conversation's own message has somebody to tell. A
+// supervisor's model that does not fit holds no such message (RemainingForRelay).
+func HeldSenders[M any](notified map[string][]string, conv, code string, queue []M, sentBy func(M) (from, tool string, mayBeThere bool)) (map[string][]string, []M) {
+	if code == assistantwire.CodeSupervisionModelIncompatible {
+		return notified, nil
+	}
+	var tell []M
+	for _, msg := range queue {
+		from, tool, mayBeThere := sentBy(msg)
+		if from == "" || from == conv || mayBeThere || tool != "conversation_send" && tool != "conversation_new" {
+			continue
+		}
+		if next, newly := MarkSetupNotice(notified, conv, "told:"+from+":"+code); newly {
+			notified, tell = next, append(tell, msg)
+		}
+	}
+	return notified, tell
+}
+
 // ClearSetupNotice removes all recorded setup notices for conv (e.g. after a successful delivery or launcher pick change).
 func ClearSetupNotice(notified map[string][]string, conv string) (map[string][]string, bool) {
 	if conv == "" || len(notified[conv]) == 0 || notified[conv][0] == safetyrefusal.NoticeCode { // that one ends with the refusal

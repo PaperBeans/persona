@@ -225,9 +225,7 @@ extension DirectionOKRFormat {
 /// Silently degrades when the module is disabled or the Hub returns 404/501/503, never blocking
 /// `In Progress` or `Added Here`. Strictly resets state on direction, account, manager, or tenure switch.
 struct DirectionOKRPageSection: View {
-    let directionID: String
-    @State private var store = DirectionOKRStore()
-    @State private var hostScope: DirectionOKRHostSnapshot? = nil
+    let store: DirectionOKRStore
 
     var body: some View {
         Group {
@@ -235,6 +233,9 @@ struct DirectionOKRPageSection: View {
                 if let board = store.board.value, board.hasDisplayableContent {
                     Section {
                         DirectionOKRBoardBody(store: store, board: board)
+                            // A container of its own: on the Section the identifier replaced every child's.
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("direction-okr-section")
                             .themedRow()
                     } header: {
                         DirectionOKRSectionHeader(
@@ -243,7 +244,6 @@ struct DirectionOKRPageSection: View {
                             onRefresh: { Task { await store.refresh() } }
                         )
                     }
-                    .accessibilityIdentifier("direction-okr-section")
                 } else if case .failed(let error, previous: nil) = store.board {
                     Section {
                         NoticeBanner(
@@ -263,23 +263,35 @@ struct DirectionOKRPageSection: View {
                 }
             }
         }
-        .background {
-            DirectionOKRHostScopeWatcher(directionID: directionID) { next in
-                if hostScope != next {
-                    hostScope = next
-                    if next?.scope != store.scope {
-                        store.setScope(next?.scope, client: nil)
-                    }
-                }
-            }
-        }
-        .task(id: hostScope?.scope) {
-            await bindAndLoad(hostScope)
-        }
     }
 
     private func retry() {
         Task { await store.refresh() }
+    }
+}
+
+/// Finds the direction's scope and loads its board for `DirectionOKRPageSection`. It goes on the page's `List`, which is
+/// always there: the section has no view until a board is loaded, and SwiftUI runs no modifier of an empty view.
+struct DirectionOKRPageHost: ViewModifier {
+    let directionID: String
+    let store: DirectionOKRStore
+    @State private var hostScope: DirectionOKRHostSnapshot? = nil
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                DirectionOKRHostScopeWatcher(directionID: directionID) { next in
+                    if hostScope != next {
+                        hostScope = next
+                        if next?.scope != store.scope {
+                            store.setScope(next?.scope, client: nil)
+                        }
+                    }
+                }
+            }
+            .task(id: hostScope?.scope) {
+                await bindAndLoad(hostScope)
+            }
     }
 
     private func bindAndLoad(_ snapshot: DirectionOKRHostSnapshot?) async {
@@ -299,23 +311,7 @@ struct DirectionOKRPageSection: View {
 /// Read-only Direction OKR card mounted above board columns when `TaskWorkspaceBoardView`
 /// is filtered to a specific direction (#41219).
 struct DirectionOKRWorkspaceCard: View {
-    let directionID: ConversationID
-    let manager: TaskManagerID
-    let session: TasksKernelSession
-
-    @State private var store = DirectionOKRStore()
-
-    private var desiredScope: DirectionOKRScope? {
-        guard !directionID.rawValue.isEmpty,
-              let accountID = session.accountScopeFingerprint else {
-            return nil
-        }
-        return DirectionOKRScope(
-            accountID: accountID,
-            manager: manager,
-            directionID: directionID
-        )
-    }
+    let store: DirectionOKRStore
 
     var body: some View {
         Group {
@@ -330,23 +326,49 @@ struct DirectionOKRWorkspaceCard: View {
                 }
                 .padding(Theme.Space.m)
                 .background(Theme.Fill.well, in: .rect(cornerRadius: Theme.Radius.card, style: .continuous))
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("tasksKernel.workspace.board.okr")
             }
         }
-        .onChange(of: desiredScope) { _, next in
-            if next != store.scope {
-                store.setScope(next, client: nil)
-            }
+    }
+}
+
+/// Loads the board for `DirectionOKRWorkspaceCard`. It goes on the task board's `ScrollView`, for the reason
+/// `DirectionOKRPageHost` gives. With no direction picked the store is cleared.
+struct DirectionOKRWorkspaceHost: ViewModifier {
+    let directionID: ConversationID?
+    let manager: TaskManagerID
+    let session: TasksKernelSession
+    let store: DirectionOKRStore
+
+    private var desiredScope: DirectionOKRScope? {
+        guard let directionID, !directionID.rawValue.isEmpty,
+              let accountID = session.accountScopeFingerprint else {
+            return nil
         }
-        .task(id: desiredScope) {
-            guard let scope = desiredScope,
-                  let client = session.makeTaskWorkspaceClient(for: manager) else {
-                store.setScope(nil, client: nil)
-                return
+        return DirectionOKRScope(
+            accountID: accountID,
+            manager: manager,
+            directionID: directionID
+        )
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: desiredScope) { _, next in
+                if next != store.scope {
+                    store.setScope(next, client: nil)
+                }
             }
-            store.setScope(scope, client: client)
-            await store.loadBoard()
-        }
+            .task(id: desiredScope) {
+                guard let scope = desiredScope,
+                      let client = session.makeTaskWorkspaceClient(for: manager) else {
+                    store.setScope(nil, client: nil)
+                    return
+                }
+                store.setScope(scope, client: client)
+                await store.loadBoard()
+            }
     }
 }
 

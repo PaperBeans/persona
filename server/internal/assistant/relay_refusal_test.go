@@ -106,9 +106,9 @@ func TestQueuedNotNowRefusalWaitsForTheGap(t *testing.T) {
 				t.Fatalf("tried again after %v, sooner than the gap", got[1].Sub(got[0]))
 			}
 			wantPush := map[bool]int{true: 1}[slices.Contains(relaySetupCodes, code)]
-			if s.queuedFor("conv1") != 1 || len(f.pushList()) != wantPush || f.sentTo("conv2") != 0 {
-				t.Fatalf("unexpected refusal state: queued=%d pushes=%d wantPush=%d sender=%d", s.queuedFor("conv1"), len(f.pushList()), wantPush, f.sentTo("conv2"))
-			}
+			waitFor(t, fmt.Sprintf("the message to wait, the owner and the sender told %d times", wantPush), func() bool {
+				return s.queuedFor("conv1") == 1 && len(f.pushList()) == wantPush && f.sentTo("conv2")+s.queuedFor("conv2") == wantPush
+			})
 			f.mu.Lock()
 			f.failAssistant = nil
 			f.mu.Unlock()

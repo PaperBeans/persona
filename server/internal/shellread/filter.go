@@ -187,7 +187,7 @@ func isSafeAwkProgram(prog string) bool {
 			}
 			ident := prog[start:i]
 			switch ident {
-			case "system", "getline", "ENVIRON", "close":
+			case "system", "getline", "ENVIRON", "ARGV", "ARGC", "close":
 				return false
 			case "print", "printf":
 				inPrint = true
@@ -612,33 +612,79 @@ func stdinAwk(args []string) bool { return awkReadArgs(args, false) }
 // AwkReads reports whether awk args run a safe print-only program over stdin or file operands.
 func AwkReads(args []string) bool { return awkReadArgs(args, true) }
 
+func isValidAwkAssign(s string) bool {
+	if strings.ContainsRune(s, 0) {
+		return false
+	}
+	name, _, ok := strings.Cut(s, "=")
+	if !ok || name == "" || !isJqIdentStart(name[0]) {
+		return false
+	}
+	for i := 1; i < len(name); i++ {
+		if !isJqIdentPart(name[i]) {
+			return false
+		}
+	}
+	switch name {
+	case "ENVIRON", "ARGV", "ARGC", "PROCINFO", "SYMTAB", "FUNCTAB":
+		return false
+	}
+	return true
+}
+
 func awkReadArgs(args []string, allowFiles bool) bool {
 	if len(args) == 0 {
 		return false
 	}
-	switch {
-	case args[0] == "-F" || args[0] == "--field-separator":
-		if len(args) < 3 || args[1] == "" || strings.ContainsRune(args[1], 0) {
-			return false
-		}
-		args = args[2:]
-	case strings.HasPrefix(args[0], "-F") && len(args[0]) > 2:
-		if strings.ContainsRune(args[0][2:], 0) {
-			return false
-		}
-		args = args[1:]
-	case strings.HasPrefix(args[0], "--field-separator="):
-		sep := strings.TrimPrefix(args[0], "--field-separator=")
-		if sep == "" || strings.ContainsRune(sep, 0) {
-			return false
-		}
-		args = args[1:]
-	}
 	afterEnd := false
-	if len(args) > 0 && args[0] == "--" {
-		afterEnd = true
-		args = args[1:]
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		switch {
+		case a == "--":
+			afterEnd = true
+			i++
+		case a == "-F" || a == "--field-separator":
+			if i+1 >= len(args) || args[i+1] == "" || strings.ContainsRune(args[i+1], 0) {
+				return false
+			}
+			i += 2
+			continue
+		case strings.HasPrefix(a, "-F") && len(a) > 2:
+			if strings.ContainsRune(a[2:], 0) {
+				return false
+			}
+			i++
+			continue
+		case strings.HasPrefix(a, "--field-separator="):
+			sep := strings.TrimPrefix(a, "--field-separator=")
+			if sep == "" || strings.ContainsRune(sep, 0) {
+				return false
+			}
+			i++
+			continue
+		case a == "-v" || a == "--assign":
+			if i+1 >= len(args) || !isValidAwkAssign(args[i+1]) {
+				return false
+			}
+			i += 2
+			continue
+		case strings.HasPrefix(a, "-v") && len(a) > 2:
+			if !isValidAwkAssign(a[2:]) {
+				return false
+			}
+			i++
+			continue
+		case strings.HasPrefix(a, "--assign="):
+			if !isValidAwkAssign(strings.TrimPrefix(a, "--assign=")) {
+				return false
+			}
+			i++
+			continue
+		}
+		break
 	}
+	args = args[i:]
 	if len(args) == 0 || (!afterEnd && strings.HasPrefix(args[0], "-")) || !isSafeAwkProgram(args[0]) {
 		return false
 	}
@@ -871,7 +917,7 @@ func isSafeSedFilterScript(s string) bool {
 			}
 			return next, true
 		case s[i] == '\\':
-			if i+1 >= len(s) || strings.IndexByte("|#@:,", s[i+1]) < 0 {
+			if i+1 >= len(s) || strings.IndexByte("|#@:,%!~^=", s[i+1]) < 0 {
 				return len(s), false
 			}
 			next, ok := scanSection(i+2, s[i+1], true)
@@ -957,7 +1003,7 @@ func isSafeSedFilterScript(s string) bool {
 				return false
 			}
 		case 's':
-			if i+1 >= len(s) || strings.IndexByte("/|#@:,", s[i+1]) < 0 {
+			if i+1 >= len(s) || strings.IndexByte("/|#@:,%!~^=", s[i+1]) < 0 {
 				return false
 			}
 			delim := s[i+1]
@@ -984,7 +1030,7 @@ func isSafeSedFilterScript(s string) bool {
 				return false
 			}
 		case 'y':
-			if i+1 >= len(s) || strings.IndexByte("/|#@:,", s[i+1]) < 0 {
+			if i+1 >= len(s) || strings.IndexByte("/|#@:,%!~^=", s[i+1]) < 0 {
 				return false
 			}
 			delim := s[i+1]

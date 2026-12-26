@@ -621,7 +621,11 @@ func MapHistory(Steps []AgyStep, fallback time.Time, receipts map[string]bool) A
 		}
 		// Per the companion projection, a system message starts a new exchange only once work resumes.
 		// Block -1 precedes that work at its sequence, even if a watch already passed the notification.
-		plannerWork := step.typ == "PLANNER_RESPONSE" && (strings.TrimSpace(step.content) != "" ||
+		plannerText := ""
+		if step.typ == "PLANNER_RESPONSE" {
+			plannerText = strings.TrimSpace(agyAssistantText(step.content))
+		}
+		plannerWork := step.typ == "PLANNER_RESPONSE" && (plannerText != "" ||
 			strings.TrimSpace(step.thinking) != "" || len(step.toolCalls) != 0)
 		if plannerWork || step.typ == "GENERIC" || (step.typ == "ERROR_MESSAGE" && !isAgyInterruptedStep(step)) {
 			observed := false
@@ -637,7 +641,7 @@ func MapHistory(Steps []AgyStep, fallback time.Time, receipts map[string]bool) A
 					Role: "system", Kind: proto.KindNotice, Wake: true, Text: transcript.BackgroundTaskUpdate})
 			}
 			delivered, notified = "", false
-			if step.typ == "PLANNER_RESPONSE" && stepIsDone(step.status) && step.error == "" && strings.TrimSpace(step.content) != "" && len(step.toolCalls) == 0 {
+			if step.typ == "PLANNER_RESPONSE" && stepIsDone(step.status) && step.error == "" && plannerText != "" && len(step.toolCalls) == 0 {
 				delivered = step.key
 				if len(receipts) > 0 {
 					priorWakeKey = step.WakeKey()
@@ -728,7 +732,11 @@ func MapHistory(Steps []AgyStep, fallback time.Time, receipts map[string]bool) A
 			for _, part := range []struct{ kind, text string }{{proto.KindThinking, step.thinking}, {proto.KindText, step.content}} {
 				if text := strings.TrimSpace(part.text); text != "" {
 					if part.kind == proto.KindText {
-						clean, vizRefs := transcript.SplitVisualizations(agyAssistantText(text))
+						cleaned := agyAssistantText(text)
+						if strings.TrimSpace(cleaned) == "" {
+							continue
+						}
+						clean, vizRefs := transcript.SplitVisualizations(cleaned)
 						if clean != "" || len(vizRefs) == 0 {
 							it := add(part.kind, "assistant", part.kind, clean)
 							it.Model = stepModel

@@ -105,7 +105,16 @@ func scanJqSegment(s string, start, end, depth int) bool {
 	if depth > maxJqFilterDepth {
 		return false
 	}
-	var stack []byte
+	type jqFrame struct {
+		open      byte
+		expectKey bool
+	}
+	var stack []jqFrame
+	clearObjKey := func() {
+		if len(stack) > 0 && stack[len(stack)-1].open == '{' {
+			stack[len(stack)-1].expectKey = false
+		}
+	}
 	var prevKind byte // 0=none, '.'=dot, '$'=var, 'f'=field, 'i'=bare ident, 'o'=other
 	hasToken := false
 	for i := start; i < end; {
@@ -159,12 +168,20 @@ func scanJqSegment(s string, start, end, depth int) bool {
 			if !closed {
 				return false
 			}
+			clearObjKey()
 			prevKind = 'o'
 		case b == '\'' || b == '`':
 			return false
 		case b == ':':
 			if i+1 < end && s[i+1] == ':' {
 				return false // reject `mod::fn`
+			}
+			clearObjKey()
+			i++
+			prevKind = 'o'
+		case b == ',':
+			if len(stack) > 0 && stack[len(stack)-1].open == '{' {
+				stack[len(stack)-1].expectKey = true
 			}
 			i++
 			prevKind = 'o'
@@ -180,12 +197,14 @@ func scanJqSegment(s string, start, end, depth int) bool {
 			if s[idStart:i] == "ENV" {
 				return false
 			}
+			clearObjKey()
 			prevKind = '$'
 		case b == '.':
 			if i+1 < end && s[i+1] == '.' {
 				if i+2 < end && (s[i+2] == '.' || isJqIdentStart(s[i+2])) {
 					return false // reject `...` and `.a..b`
 				}
+				clearObjKey()
 				i += 2
 				prevKind = 'o'
 				continue
@@ -194,6 +213,7 @@ func scanJqSegment(s string, start, end, depth int) bool {
 			if prevKind == 'i' {
 				return false
 			}
+			clearObjKey()
 			i++
 			prevKind = '.'
 		case isJqIdentStart(b):
@@ -203,12 +223,21 @@ func scanJqSegment(s string, start, end, depth int) bool {
 			}
 			ident := s[idStart:i]
 			isField := prevKind == '.'
-			// Check whether ident is an object literal key (`{env: ...}`).
+			// Check whether ident is an object literal key (`{env: ...}`) or shorthand (`{id, env}`).
+			inObjKeyPos := len(stack) > 0 && stack[len(stack)-1].open == '{' && stack[len(stack)-1].expectKey
 			nextNonWS := i
-			for nextNonWS < end && (s[nextNonWS] == ' ' || s[nextNonWS] == '\t') {
+			for nextNonWS < end && (s[nextNonWS] == ' ' || s[nextNonWS] == '\t' || s[nextNonWS] == '\n' || s[nextNonWS] == '\r') {
 				nextNonWS++
 			}
-			isObjKey := nextNonWS < end && s[nextNonWS] == ':' && !(nextNonWS+1 < end && s[nextNonWS+1] == ':')
+			isObjKey := false
+			if inObjKeyPos && nextNonWS < end {
+				switch s[nextNonWS] {
+				case ':':
+					isObjKey = !(nextNonWS+1 < end && s[nextNonWS+1] == ':')
+				case ',', '}':
+					isObjKey = true
+				}
+			}
 			if !isField && !isObjKey && jqBlockedIdents[ident] {
 				return false
 			}
@@ -216,6 +245,7 @@ func scanJqSegment(s string, start, end, depth int) bool {
 			if !isField && prevKind != '$' && i < end && s[i] == '.' && i+1 < end && isJqIdentStart(s[i+1]) {
 				return false
 			}
+			clearObjKey()
 			if isField {
 				prevKind = 'f'
 			} else {
@@ -225,21 +255,24 @@ func scanJqSegment(s string, start, end, depth int) bool {
 			if depth+len(stack)+1 > maxJqFilterDepth {
 				return false
 			}
-			stack = append(stack, b)
+			clearObjKey()
+			stack = append(stack, jqFrame{open: b, expectKey: b == '{'})
 			i++
 			prevKind = 'o'
 		case b == ')' || b == ']' || b == '}':
 			if len(stack) == 0 {
 				return false
 			}
-			open := stack[len(stack)-1]
+			open := stack[len(stack)-1].open
 			if (b == ')' && open != '(') || (b == ']' && open != '[') || (b == '}' && open != '{') {
 				return false
 			}
 			stack = stack[:len(stack)-1]
+			clearObjKey()
 			i++
 			prevKind = 'o'
 		default:
+			clearObjKey()
 			i++
 			prevKind = 'o'
 		}

@@ -409,15 +409,50 @@ func TestAgyDirectReadSteeredClearsWakeAndCompactStateFixes(t *testing.T) {
 	t.Run("history projection version suffix bumped", func(t *testing.T) {
 		at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 		f := newDirectAgyFixture(t, "44444444-5555-4666-8777-888888888833")
-		f.writeTranscript(`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"` + at.Format(time.RFC3339) + `","content":"Hello"}`)
+		subSID, _ := f.attachSubagent("eeeeeeee-5555-4666-8777-888888888833",
+			`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"`+at.Format(time.RFC3339)+`","content":"Hello"}`,
+			`{"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"`+at.Add(time.Second).Format(time.RFC3339)+`","content":"Done.\n\nRun /swarm board (default shortcut alt+s) to open the live board."}`,
+		)
 		var page struct {
-			History string `json:"history"`
+			History string       `json:"history"`
+			ToSeq   int          `json:"to_seq"`
+			Items   []proto.Item `json:"items"`
 		}
-		if err := f.call("session.items", map[string]any{"session_id": f.sid, "limit": 50}, &page); err != nil {
+		if err := f.call("session.items", map[string]any{"session_id": subSID, "limit": 50}, &page); err != nil {
 			t.Fatalf("session.items: %v", err)
 		}
-		if !strings.HasSuffix(page.History, ":projection-v2") {
-			t.Fatalf("history token = %q, want :projection-v2 suffix", page.History)
+		if !strings.HasSuffix(page.History, ":projection-v3") {
+			t.Fatalf("history token = %q, want :projection-v3 suffix", page.History)
+		}
+		if idx := itemIndex(page.Items, func(it proto.Item) bool { return it.Role == "assistant" && it.Text == "Done." }); idx < 0 {
+			t.Fatalf("assistant items did not strip leaked Swarm hint: %+v", page.Items)
+		}
+		preFixHistory := strings.Replace(page.History, ":projection-v3", ":projection-v2", 1)
+		var watchRes struct{}
+		if err := f.call("session.watch", map[string]any{"session_id": subSID, "since_seq": page.ToSeq, "history": preFixHistory}, &watchRes); err != nil {
+			t.Fatalf("session.watch: %v", err)
+		}
+		t.Cleanup(func() {
+			var out struct{}
+			_ = f.call("session.unwatch", map[string]any{"session_id": subSID}, &out)
+		})
+		deadline := time.After(3 * time.Second)
+		for {
+			select {
+			case ev := <-f.events:
+				if ev.method != "session.items" {
+					continue
+				}
+				var push struct {
+					SessionID string `json:"session_id"`
+					History   string `json:"history"`
+				}
+				if json.Unmarshal(ev.params, &push) == nil && push.SessionID == subSID && push.History == page.History {
+					return
+				}
+			case <-deadline:
+				t.Fatalf("stale pre-fix :projection-v2 cursor did not trigger history reset to %q", page.History)
+			}
 		}
 	})
 }

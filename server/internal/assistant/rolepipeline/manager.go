@@ -300,12 +300,8 @@ func planStageFrom(ctx context.Context, h ManagerHost, todoID string, p *assista
 // BlockStage records a bounded blocked receipt when a stage cannot be dispatched at all.
 func BlockStage(ctx context.Context, h ManagerHost, todoID string, p *assistantwire.RolePipeline, stageIndex int, err error) error {
 	h.Logf("task %s: stage %d handoff: %v", todoID, stageIndex+1, err)
-	in := assistantwire.RolePipelineReceipt{StageIndex: stageIndex, Kind: assistantwire.RoleReceiptBlocked, Summary: textfmt.Clip(textfmt.OneLine(err.Error()), 300),
-		NotStarted: assistantwire.RolePipelineStartRefused}
-	var none *assistantwire.NoReadonlyAgentError
-	if errors.As(err, &none) {
-		in.NotStarted = assistantwire.RolePipelineNoReadonlyAgent
-	}
+	in := assistantwire.RolePipelineReceipt{StageIndex: stageIndex, Kind: assistantwire.RoleReceiptBlocked, Summary: textfmt.Clip(textfmt.OneLine(err.Error()), 300)}
+	in.NotStarted, in.StartRefusal = notStartedKind(err)
 	_, _, saveErr := h.ApplyReceipt(ctx, todoID, in, p.Revision, time.Now())
 	return saveErr
 }
@@ -510,7 +506,7 @@ func HandoffStageWithKey(ctx context.Context, h ManagerHost, todoID string, p *a
 			if saveErr := BlockStage(ctx, h, todoID, latest, stageIndex, err); saveErr != nil {
 				h.Logf("task %s: stage %d blocked receipt: %v", todoID, stageIndex+1, saveErr)
 			}
-			return err
+			return refuseStart(latest, err, h.Lang(ctx))
 		}
 		if plan == nil {
 			return localizedErr(ErrConflict, h.Lang(ctx), "assistant-role_pipeline.err_no_runner")

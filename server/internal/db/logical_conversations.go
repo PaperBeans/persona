@@ -1147,16 +1147,17 @@ func (d *DB) observeConversationSource(ctx context.Context, machine, session, hi
 			_, err = tx.Exec(ctx, `UPDATE conversation_segments SET source_history=$3 WHERE machine_id=$1 AND session_id=$2`, machine, session, history)
 			return err
 		}
-		if old != "" && state != "abandoned" && state != "prepared" {
-			if err := invalidateReactionsTx(ctx, tx, c.MachineID, c.SessionID, nil, false); err != nil {
-				return err
-			}
+		rotate := old != "" && state != "abandoned" && state != "prepared"
+		if rotate {
 			if _, err = tx.Exec(ctx, `UPDATE logical_conversations SET projection_version=projection_version+1,revision=revision+1,history='logical:'||md5(history||$3||$4||(projection_version+1)::text) WHERE machine_id=$1 AND session_id=$2`, c.MachineID, c.SessionID, id, history); err != nil {
 				return err
 			}
 		}
 		_, err = tx.Exec(ctx, `UPDATE conversation_segments SET source_history=$3 WHERE machine_id=$1 AND session_id=$2`, machine, session, history)
-		return err
+		if err != nil || !rotate {
+			return err
+		}
+		return reconcileReactionsTx(ctx, tx, machine, session, nil)
 	})
 }
 

@@ -36,6 +36,82 @@ or ask Assistant. Your dates and time fields stay available. Upgrading never run
 - **Packing** counts each linked item once. Only checked items count as packed. Check or
   uncheck one on the page, or open it to change the item itself.
 
+### Share trip costs
+
+On a trip with the itinerary enabled, ask Assistant to split the recorded prices.
+Use short names for two to twelve people. Confirm their order and how many decimal
+places the trip's unit uses (zero to three). Member numbers and precision stay fixed.
+The first setup adds three fields to the space for the group, payment history and
+each plan's allocation. It leaves the budget and recorded prices intact. No field
+is installed on upgrade.
+
+Choose who paid each expense. A refund has a negative plan price. Its payer is the
+person who received the refund. Choose how the others shared the expense.
+
+| Method | Example |
+| --- | --- |
+| Equal | A fare of 10 shared three ways gives 3.34, 3.33 and 3.33 at two decimal places. |
+| Weighted | A room for three nights split in a 2 to 1 ratio gives two thirds to one person. |
+| Fixed | For a refund of 10, give the original shares as 8.05 and 1.95. Both credits appear with negative signs. |
+| Personal | Exclude the plan from the group calculation, even if its price is missing. |
+| Clear | Return the plan for review. |
+
+The calculator uses the original unit without conversion. It rejects prices that
+would need rounding. When division leaves spare minor units, the largest fractional
+remainders get them first. Ties follow the confirmed group order. A payer can cover
+an expense without taking a share.
+
+Check missing prices and changed allocations before settling. A cancellation removes
+the plan from the calculation and preserves the split for recovery. Reimbursements
+already recorded stay in the ledger. When a plan moves to another trip, its group
+allocation stays out of the new trip. A copied plan needs its own allocation.
+
+Once all active plans are accounted for, a positive balance means money to receive
+and a negative balance means money owed. Suggestions match the largest outstanding
+amounts first. Ask Assistant to record a payment **after** it happens. A partial
+payment can go from any debtor to any creditor up to the smaller remaining balance.
+To correct a mistake, void the numbered receipt. Voided records remain in the
+history, which holds up to 32 receipts. Spaces never transfers money or contacts
+travelers.
+
+To see names and balances on the trip page, explicitly ask to show shared costs.
+The optional section appears under **Costs**. Turning it off hides that display and
+preserves the records. Treat exports of the space as private.
+
+**Tool details.** Read `trip_expenses` using its revision for later pages. Use
+`trip_split_preview` with one change at a time. Review up to twenty plan assignments
+in a batch. `trip_split_apply` takes the same change and the returned preview token.
+If a result is uncertain or stale, read the report again before another change.
+
+### Add a traveler or check one person's statement
+
+Ask Assistant to add a person who joins partway through the trip. The preview
+shows the group before and after the change and counts previous shared plans,
+cancellations and receipts. A new traveler is appended to the group. Their
+starting balance is zero. Earlier whole-group splits retain the participants
+who were there at the time, even on a booking that is canceled and later
+restored. A new whole-group split includes the new traveler.
+
+To correct a spelling, identify the same person by their number and give the
+correct name. Receipts keep their original numbers. Changing a name cannot
+transfer a balance to another member. Removing, reordering and replacing
+members are unsupported. The limit remains twelve people.
+
+Ask “What have I paid, what is my share and which repayments count?” for an
+individual statement. It shows the selected traveler's paid amounts, shares,
+refunds and related receipts. A receipt with a correction stays in the list
+with zero effect. The other party appears by number. If active prices still
+need review, known subtotals remain available and the final net is withheld.
+The statement stays in the conversation. It is never sent to another traveler.
+
+For a name correction or addition use `change.travelers` in `trip_split_preview`.
+Supply either `rename` with `member` and `name` or `append` with the new names.
+Follow the same confirmation step with `trip_split_apply`. The group, reviewed
+allocations and journal update together using the existing storage format.
+The `trip_statement` read accepts `trip_id` and `member`. Paging uses that
+traveler's own `revision` with `next_offset`. Restart from the first page when
+the ledger changes.
+
 ### Set local times
 
 For a London to Paris train, enter the date, `08:30` and `Europe/London` at the start,

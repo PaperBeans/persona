@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -433,5 +434,54 @@ func TestPlanningSeamsComeFromCatalog(t *testing.T) {
 	}}
 	if got := source.VisibilityLockedEntries(); !slices.Equal(got, wantLocked) {
 		t.Fatalf("visibility-locked entries = %+v, want %+v", got, wantLocked)
+	}
+}
+
+func TestPublicCatalogCachedAndReleasedBucketsIsolated(t *testing.T) {
+	cat1 := uiplacementscatalog.PublicCatalog()
+	cat2 := uiplacementscatalog.PublicCatalog()
+	if !reflect.DeepEqual(cat1.Regions(), cat2.Regions()) {
+		t.Fatal("repeated PublicCatalog calls diverged")
+	}
+
+	// Mutating slices returned by Catalog/RegionDef/RegionScopeState accessors must not affect subsequent reads.
+	regions := cat1.Regions()
+	if len(regions) == 0 {
+		t.Fatal("PublicCatalog returned no regions")
+	}
+	firstRegionID := regions[0].RegionID()
+	regions[0] = uiplacementscatalog.RegionDef{}
+	if got := uiplacementscatalog.PublicCatalog().Regions()[0].RegionID(); got != firstRegionID {
+		t.Fatalf("mutating Regions() slice corrupted cached catalog: got %q, want %q", got, firstRegionID)
+	}
+
+	// Repeated ReleasedForHost calls return equal results, and mutating returned buckets, entries, limits, or
+	// indents must not leak into subsequent calls.
+	for _, host := range assistantwire.UIPlacementHosts {
+		before := uiplacementscatalog.ReleasedForHost(host)
+		again := uiplacementscatalog.ReleasedForHost(host)
+		if !reflect.DeepEqual(before, again) {
+			t.Fatalf("host %s repeated ReleasedForHost calls diverged", host)
+		}
+		for i := range again {
+			if len(again[i].Entries) > 0 {
+				again[i].Entries[0].Visibility = assistantwire.UIPlacementVisibilityHidden
+				again[i].Entries[0].ID = "core/mutated.entry"
+			}
+			if again[i].Limit != nil {
+				*again[i].Limit = 999
+			}
+			if again[i].Indent != nil {
+				if again[i].Indent.HeadingUnits != nil {
+					*again[i].Indent.HeadingUnits = 12
+				}
+				again[i].Indent.Anchor = assistantwire.UIPlacementIndentAnchorDot
+			}
+			again[i].Scope = "mutated:regular"
+		}
+		after := uiplacementscatalog.ReleasedForHost(host)
+		if !reflect.DeepEqual(before, after) {
+			t.Fatalf("host %s mutating returned ReleasedForHost buckets affected subsequent call", host)
+		}
 	}
 }

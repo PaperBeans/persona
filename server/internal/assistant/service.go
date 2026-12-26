@@ -95,6 +95,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/topics"
 	"github.com/nwverse/persona/server/internal/assistant/traytell"
 	"github.com/nwverse/persona/server/internal/assistant/turnchanges"
+	"github.com/nwverse/persona/server/internal/assistant/uiplacements/uiplacementscatalog"
 	"github.com/nwverse/persona/server/internal/assistant/uiplacements/uiplacementshttp"
 	"github.com/nwverse/persona/server/internal/assistant/urgentcall"
 	"github.com/nwverse/persona/server/internal/assistant/views"
@@ -921,7 +922,7 @@ func New(o Options) *Service {
 	s.sessionReviewComp().Routes()
 	s.workspaceBoardRoutes()
 	s.navigationRoutes()
-	uiplacementshttp.Routes(s.handle, s.managerIdentity(), s.uiPlacementsStore, s.publishPlacements, uiplacementshttp.UpgradeBaseline, uiplacementshttp.WithUsagePool(db.Background), uiplacementshttp.WithBackgroundActivityBridge(uiplacementshttp.NewStoreBackgroundActivityBridge(s.uiPlacementsStore, s.settingsChanged)), uiplacementshttp.WithBots(s.listsBot))
+	uiplacementshttp.Routes(s.handle, s.managerIdentity(), s.uiPlacementsStore, s.publishPlacements, uiplacementshttp.UpgradeBaseline, uiplacementshttp.WithUsagePool(db.Background), uiplacementshttp.WithBackgroundActivityBridge(uiplacementshttp.NewStoreBackgroundActivityBridge(s.uiPlacementsStore, s.settingsChanged)), uiplacementshttp.WithBots(s.listsBot), uiplacementshttp.WithReleasedCatalog(uiPlacementsReleased()))
 	webfonts.Routes(s.handle, func() webfonts.Store { return s.store() })
 	s.channelRoutes()
 	// The recording module's layer, before its routes (kbRoutes) and its hello capabilities (recording.go).
@@ -1022,6 +1023,9 @@ func (s *Service) uiPlacementsStore() uiplacementshttp.Store {
 	return st
 }
 func (s *Service) listsBot() bool { return fleetinventory.ListsBot(s.devs) } // the default of Android's Bots section (#42489)
+func uiPlacementsReleased() uiplacementscatalog.ReleasedSource {
+	return uiplacementscatalog.DefaultReleasedSource()
+}
 
 // storeInstalled: a store accessor is installed (New installs one; a bare Service has none).
 func (s *Service) storeInstalled() bool { return s.storeFn.Load() != nil }

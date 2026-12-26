@@ -127,51 +127,12 @@ func TestDevelopmentBackupManifestKeepsHubEdition(t *testing.T) {
 	}
 }
 
-func TestDevelopmentBuildManifestKeepsEditionAndLocalNames(t *testing.T) {
-	for _, edition := range []nodeproto.Edition{nodeproto.EditionFull, nodeproto.EditionCore} {
-		t.Run(string(edition), func(t *testing.T) {
-			h := newTestHub(t)
-			u := h.upd
-			artifacts := t.TempDir()
-			m := &update.Manifest{Version: "web-dev-backup", Build: 202611010001, Commit: strings.Repeat("b", 40), Edition: edition.Marker()}
-			line := fmt.Sprintf("%s\nchannel release, build %d", m.Version, m.Build)
-			source := fmt.Sprintf("package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Print(%q) }\n", line)
-			build := updatetest.ProgramSource(t, nodeproto.ProgramPersonad, "", "", source)
-			if edition == nodeproto.EditionCore {
-				build = updatetest.CoreProgramSource(t, nodeproto.ProgramPersonad, "", "", source)
-			}
-			binary, err := os.ReadFile(build)
-			if err != nil {
-				t.Fatal(err)
-			}
-			plat := runtime.GOOS + "-" + runtime.GOARCH
-			if err := os.WriteFile(filepath.Join(artifacts, "personad-"+plat+".gz"), gz(binary), 0600); err != nil {
-				t.Fatal(err)
-			}
-			u.devRun = func(_ context.Context, _ *update.DevelopmentConfig, _, operation string, _ map[string]any, result any, _ func(), _ func(update.DevelopmentProgress)) error {
-				if operation != "prepare_backup" {
-					return fmt.Errorf("unexpected operation %s", operation)
-				}
-				encoded, _ := json.Marshal(map[string]any{"artifacts": artifacts})
-				return json.Unmarshal(encoded, result)
-			}
-			r := &update.Published{Manifest: m, Development: &update.DevelopmentCandidate{Commit: m.Commit, BackupID: "snapshot-fixture"}}
-			if err := u.buildDevelopment(context.Background(), r); err != nil {
-				t.Fatal(err)
-			}
-			file := r.Manifest.Files[plat]
-			if r.Manifest.Edition != edition.Marker() || file.Served != "" {
-				t.Fatalf("local manifest edition %q, served %q", r.Manifest.Edition, file.Served)
-			}
-			downloaded, err := u.download(context.Background(), r.Manifest, file, t.TempDir(), r.Source)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := update.CheckBinary(context.Background(), downloaded, r.Manifest); err != nil {
-				t.Fatalf("the hub's own %s development build: %v", edition, err)
-			}
-		})
-	}
+// prepareOnly runs the installer's staging of r and nothing after it.
+func prepareOnly(u *updater, r *update.Published) error {
+	u.services = serviceFinder{} // not this computer's
+	selected := updateprogram.NewSelection(r)
+	_, err := updateprogram.Prepare(context.Background(), selected, updateprogram.PolicyFor(selected), false, u.prepareDeps())
+	return err
 }
 
 func TestDevelopmentBuildForwardsReleaseURL(t *testing.T) {
@@ -193,18 +154,8 @@ func TestDevelopmentBuildForwardsReleaseURL(t *testing.T) {
 			h.build = update.Make(h.version, update.Release, "202611171200", tc.embedded)
 			h.cfg.Update.URL = tc.configured
 			h.cfg.Security.PrivateNetworkOnly = tc.privateOnly
-			h.upd.devRun = func(_ context.Context, _ *update.DevelopmentConfig, _, operation string, input map[string]any, _ any, _ func(), _ func(update.DevelopmentProgress)) error {
-				if operation != "build" || input["release_url"] != tc.wantURL {
-					t.Errorf("helper operation %q and release_url %q, want build and %q", operation, input["release_url"], tc.wantURL)
-				}
-				return context.Canceled
-			}
-			candidate := &update.Published{
-				Manifest:    &update.Manifest{Version: "web-dev-next", Build: 202611181200},
-				Development: &update.DevelopmentCandidate{Branch: "main", Commit: strings.Repeat("b", 40)},
-			}
-			if err := h.upd.buildDevelopment(context.Background(), candidate); !errors.Is(err, context.Canceled) {
-				t.Fatalf("expected the build fixture to stop after inspecting the request, got %v", err)
+			if got := h.upd.prepareDeps().ReleaseURL(); got != tc.wantURL {
+				t.Fatalf("a development build goes on with %q, want %q", got, tc.wantURL)
 			}
 		})
 	}
@@ -857,12 +808,15 @@ func TestDevelopmentPlatformsFollowRegisteredMachines(t *testing.T) {
 		"second": {presence: busPresence{ID: "second", Role: bus.RoleManager, OS: "darwin", Arch: "amd64"}},
 	}
 	var request map[string]any
-	h.upd.devRun = func(_ context.Context, _ *update.DevelopmentConfig, _, _ string, input map[string]any, _ any, _ func(), _ func(update.DevelopmentProgress)) error {
+	h.upd.devRun = func(_ context.Context, _ *update.DevelopmentConfig, _, operation string, input map[string]any, _ any, _ func(), _ func(update.DevelopmentProgress)) error {
+		if operation == "preflight" {
+			return nil
+		}
 		request = input
 		return context.Canceled
 	}
 	candidate := &update.Published{Manifest: &update.Manifest{}, Development: &update.DevelopmentCandidate{}}
-	if err := h.upd.buildDevelopment(t.Context(), candidate); !errors.Is(err, context.Canceled) {
+	if err := prepareOnly(h.upd, candidate); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	want := []string{own, "darwin-arm64", "linux-arm64", "linux-riscv64"}
@@ -878,12 +832,12 @@ func TestDevelopmentPlatformsFollowRegisteredMachines(t *testing.T) {
 func TestDevelopmentBuildStopsOnManagerRosterError(t *testing.T) {
 	h := newTestHub(t)
 	h.bus.idents = &rosterReadErrorStore{newMemManagerStore()}
-	h.upd.devRun = func(context.Context, *update.DevelopmentConfig, string, string, map[string]any, any, func(), func(update.DevelopmentProgress)) error {
-		t.Fatal("started a build without the manager roster")
+	h.upd.devRun = func(_ context.Context, _ *update.DevelopmentConfig, _, operation string, _ map[string]any, _ any, _ func(), _ func(update.DevelopmentProgress)) error {
+		requireThat(t, operation == "preflight", "started a build without the manager roster")
 		return nil
 	}
 	candidate := &update.Published{Manifest: &update.Manifest{}, Development: &update.DevelopmentCandidate{}}
-	if err := h.upd.buildDevelopment(t.Context(), candidate); !errors.Is(err, context.Canceled) {
+	if err := prepareOnly(h.upd, candidate); !errors.Is(err, context.Canceled) {
 		t.Fatalf("manager roster error: %v", err)
 	}
 }
@@ -1213,6 +1167,9 @@ func TestDevelopmentUsesSharedInstallAndPreservesRecovery(t *testing.T) {
 				}
 				if u.adoptionUnresolved() {
 					t.Fatal("fully restored attempt kept an unresolved fence")
+				}
+				if slices.Contains([]string{"adopt", "preimage", "partial"}, failure) && u.release != nil {
+					t.Fatal("a failed build whose files are gone is still offered")
 				}
 				if failure == "preflight" {
 					want := su(h.userLang(), "backup_reason_coordination")

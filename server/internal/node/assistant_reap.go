@@ -186,7 +186,10 @@ func (n *Node) stopAtConnectionEnd(ids []string, spare *assistantProc) {
 	}
 	for _, id := range ids {
 		n.cancelAssistantRecovery(id)
-		add(n.takeAssistant(id))
+		if p := n.takeAssistant(id); p != nil {
+			p.stopOwned(true)
+			add(p)
+		}
 	}
 	add(spare)
 	// Retired processes (timed-out startup attempts, interrupted turns, replaced spares) have already been removed
@@ -236,54 +239,43 @@ func (p *assistantProc) inShellInit() bool {
 	return p.shellReadyAt.IsZero()
 }
 
-func (p *assistantProc) stop() {
+func (p *assistantProc) stop() { p.stopOwned(false) }
+
+// Only a shutdown that wins the stop race for a registered, busy process
+// may leave restart evidence. Ordinary retirement and warm spares never do.
+func (p *assistantProc) stopOwned(restart bool) {
 	if p.stopped.Swap(true) {
 		return
 	}
-	if p.runner != nil {
-		// As for a direct child below: an interactive shell still reading its rc files ignores SIGTERM, and its
-		// dying rc-file child would let it go on to launch claude after this stop.
-		if p.inShellInit() {
-			_ = p.runner.signal(true)
+	if n := p.owner.Load(); restart && n != nil && p.attributable() {
+		p.mu.Lock()
+		id, busy := p.id, p.busy
+		p.mu.Unlock()
+		if st, ok := n.state.get(id); busy && ok && id != "" && st.StopCause == proto.StopUnknown {
+			at := max(time.Now().UnixNano(), st.StopCauseAt+1)
+			if err := nodeassistant.QueueRestart(n.dir, id, st.StartedAt, st.StopCauseAt, at); err != nil {
+				n.logf("queue restart: %v", err)
+			}
+			n.state.update(id, func(now *sessionState) bool {
+				if now.StopCause != proto.StopUnknown || now.StopCauseAt != st.StopCauseAt || !now.StartedAt.Equal(st.StartedAt) {
+					return false
+				}
+				now.StopCause, now.StopCauseAt = proto.StopRestart, at
+				return true
+			})
+		}
+	}
+	signal := func(force bool) { _ = p.runner.signal(force) }
+	if p.runner == nil {
+		if p.stdin != nil {
+			_ = p.stdin.Close()
+		}
+		if p.cmd == nil || p.cmd.Process == nil || !p.alive() {
 			return
 		}
-		_ = p.runner.signal(false)
-		go func() {
-			timer := time.NewTimer(5 * time.Second)
-			defer timer.Stop()
-			select {
-			case <-p.exited:
-			case <-timer.C:
-				_ = p.runner.signal(true)
-			}
-		}()
-		return
+		signal = func(force bool) { _ = osproc.StopGroup(p.cmd.Process.Pid, force) }
 	}
-	if p.stdin != nil {
-		_ = p.stdin.Close()
-	}
-	if p.cmd == nil || p.cmd.Process == nil {
-		return
-	}
-	if p.exited != nil && !p.alive() {
-		return
-	}
-	if p.inShellInit() {
-		_ = osproc.StopGroup(p.cmd.Process.Pid, true)
-		return
-	}
-	_ = osproc.StopGroup(p.cmd.Process.Pid, false)
-	if p.exited != nil {
-		go func() {
-			t := time.NewTimer(5 * time.Second)
-			defer t.Stop()
-			select {
-			case <-p.exited:
-			case <-t.C:
-				_ = osproc.StopGroup(p.cmd.Process.Pid, true)
-			}
-		}()
-	}
+	nodeassistant.SignalStop(p.inShellInit(), p.runner != nil, p.exited, signal)
 }
 
 func (p *assistantProc) waitExitDone() {

@@ -4253,7 +4253,8 @@ test('mismatched native bytes require review while a fresh row can resume and st
   await until('only unknown remains', () => fx.row()?.queued?.length === 1)
   assert.deepEqual(fx.row().queued, ['Review'])
   await assert.rejects(call('session.queue.send_now'), { code: 'echo_unconfirmed' })
-  await assert.rejects(call('session.send', { text: 'Review', client_msg_id: 'old' }), { code: 'echo_unconfirmed' })
+  await assert.rejects(call('session.send', { text: 'Review', client_msg_id: 'old' }),
+    { code: 'echo_unconfirmed', data: { delivered: 'unknown' } })
   await queue('Retained', 'tail', { images: [photo] })
   const expected_queue = ['Review', 'Retained']
   await assert.rejects(call('session.queue.edit', { keep: [1], expected_queue, expected_unconfirmed: [1] }), { code: 'queue_changed' })

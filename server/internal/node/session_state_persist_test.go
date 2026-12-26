@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,31 +22,17 @@ import (
 func TestStatePersistenceSerializesOlderWritesBeforeSwitches(t *testing.T) {
 	const id = "00000000-0000-4000-8000-000000000867"
 	started := time.Now().UTC()
-	older := sessionState{
-		Launcher:      "older-launcher",
-		Model:         "older-model",
-		Cwd:           "/older",
-		Pane:          "older-pane",
-		StartedAt:     started,
-		ModelRecovery: &proto.ModelRecovery{From: "configured-model", To: "recovery-model"},
-	}
-	newer := sessionState{
-		Launcher:  "newer-launcher",
-		Model:     "newer-model",
-		Cwd:       "/newer",
-		Pane:      "newer-pane",
-		StartedAt: started.Add(time.Minute),
-	}
+	older := sessionState{Launcher: "older-launcher", Model: "older-model", Cwd: "/older", Pane: "older-pane",
+		StartedAt: started, ModelRecovery: &proto.ModelRecovery{From: "configured-model", To: "recovery-model"}}
+	newer := sessionState{Launcher: "newer-launcher", Model: "newer-model", Cwd: "/newer", Pane: "newer-pane",
+		StartedAt: started.Add(time.Minute)}
 	tests := []struct {
 		name       string
 		writeOlder func(*stateFile)
 	}{
 		{name: "put", writeOlder: func(s *stateFile) { s.put(id, older) }},
 		{name: "update", writeOlder: func(s *stateFile) {
-			s.update(id, func(v *sessionState) bool {
-				v.AppMode = "older-mode"
-				return true
-			})
+			s.update(id, func(v *sessionState) bool { v.AppMode = "older-mode"; return true })
 		}},
 		{name: "adoptSwitch", writeOlder: func(s *stateFile) { s.adoptSwitch(id, older) }},
 		{name: "restoreLaunch", writeOlder: func(s *stateFile) { s.restoreLaunch(id, older, true, "") }},
@@ -63,18 +50,13 @@ func TestStatePersistenceSerializesOlderWritesBeforeSwitches(t *testing.T) {
 
 			oldStarted := make(chan struct{})
 			releaseOld := make(chan struct{})
-			var releaseOnce sync.Once
-			unblock := func() { releaseOnce.Do(func() { close(releaseOld) }) }
+			unblock := sync.OnceFunc(func() { close(releaseOld) })
 			defer unblock()
 			var mu sync.Mutex
-			callbacks := 0
+			var callbacks atomic.Int32
 			var durable []sessionState
 			s.persist = func(_ string, v sessionState) {
-				mu.Lock()
-				first := callbacks == 0
-				callbacks++
-				mu.Unlock()
-				if first {
+				if callbacks.Add(1) == 1 {
 					close(oldStarted)
 					<-releaseOld
 				}
@@ -84,16 +66,8 @@ func TestStatePersistenceSerializesOlderWritesBeforeSwitches(t *testing.T) {
 			}
 
 			oldDone := make(chan struct{})
-			go func() {
-				tc.writeOlder(s)
-				close(oldDone)
-			}()
-			select {
-			case <-oldStarted:
-			case <-time.After(3 * time.Second):
-				t.Fatal("the older write did not reach persistence")
-			}
-
+			go func() { tc.writeOlder(s); close(oldDone) }()
+			awaitState(t, oldStarted, "the older write did not reach persistence")
 			secondCalling := make(chan struct{})
 			secondDone := make(chan struct{})
 			go func() {
@@ -107,50 +81,37 @@ func TestStatePersistenceSerializesOlderWritesBeforeSwitches(t *testing.T) {
 			case <-time.After(200 * time.Millisecond): // a serialized switch waits for the older callback
 			}
 
-			readDone := make(chan sessionState, 1)
-			go func() {
-				v, _ := s.get(id)
-				readDone <- v
-			}()
-			select {
-			case <-readDone:
-			case <-time.After(3 * time.Second):
-				t.Fatal("a state read blocked behind the older persistence callback")
-			}
-
+			readDone := make(chan struct{})
+			go func() { s.get(id); close(readDone) }()
+			awaitState(t, readDone, "a state read blocked behind the older persistence callback")
 			unblock()
-			for name, done := range map[string]chan struct{}{"older": oldDone, "switch": secondDone} {
-				select {
-				case <-done:
-				case <-time.After(3 * time.Second):
-					t.Fatalf("the %s write did not finish", name)
-				}
-			}
+			awaitState(t, oldDone, "the older write did not finish")
+			awaitState(t, secondDone, "the switch write did not finish")
 
-			memory, ok := s.get(id)
-			if !ok {
-				t.Fatal("the session record disappeared")
-			}
+			memory, _ := s.get(id)
 			requireLaunchState(t, "memory", memory, newer)
 			if memory.ModelRecovery == nil || memory.ModelRecovery.To != "recovery-model" {
 				t.Fatalf("the switch lost model recovery: %+v", memory.ModelRecovery)
 			}
-			mu.Lock()
-			writes := append([]sessionState(nil), durable...)
-			mu.Unlock()
-			if len(writes) != 2 {
-				t.Fatalf("persistence callback count = %d, want 2", len(writes))
+			if len(durable) != 2 { // both writers are done
+				t.Fatalf("persistence callback count = %d, want 2", len(durable))
 			}
-			last := writes[len(writes)-1]
+			last := durable[1]
 			requireLaunchState(t, "durable", last, memory)
 			reloaded := newState()
 			reloaded.merge(map[string]sessionState{id: last})
-			restored, ok := reloaded.get(id)
-			if !ok {
-				t.Fatal("the durable record did not reload")
-			}
+			restored, _ := reloaded.get(id)
 			requireLaunchState(t, "reloaded", restored, memory)
 		})
+	}
+}
+
+func awaitState(t *testing.T, done <-chan struct{}, failure string) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal(failure)
 	}
 }
 
@@ -173,10 +134,24 @@ func (b *stateRPCBuffer) Write(p []byte) (int, error) {
 	return b.b.Write(p)
 }
 
-func (b *stateRPCBuffer) Bytes() []byte {
+// statePuts decodes the records of the state.put notifications written so far.
+func (b *stateRPCBuffer) statePuts(t *testing.T) (puts []sessionState) {
+	t.Helper()
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return bytes.Clone(b.b.Bytes())
+	for line := range bytes.Lines(b.b.Bytes()) {
+		var event struct {
+			Event  string
+			Params struct{ State sessionState }
+		}
+		if err := json.Unmarshal(line, &event); err != nil {
+			t.Fatalf("decode RPC line: %v", err)
+		}
+		if event.Event == "state.put" {
+			puts = append(puts, event.Params.State)
+		}
+	}
+	return puts
 }
 
 // This uses the production Node.persistState and rpc.Peer.Notify path. The old record is still being JSON-encoded
@@ -188,13 +163,8 @@ func TestStatePersistenceOrdersActualRPCNotifications(t *testing.T) {
 	n.state.persist = n.persistState
 	const id = "00000000-0000-4000-8000-000000000001"
 	n.state.Sessions[id] = sessionState{Launcher: "initial", Cwd: "/tmp", StartedAt: time.Now()}
-	old := sessionState{
-		Launcher:       "claude",
-		Model:          "claude-sonnet-5-5",
-		Cwd:            "/tmp",
-		StartedAt:      time.Now(),
-		PendingHandoff: &pendingHandoff{Text: strings.Repeat("handoff", 4<<20)},
-	}
+	old := sessionState{Launcher: "claude", Model: "claude-sonnet-5-5", Cwd: "/tmp", StartedAt: time.Now(),
+		PendingHandoff: &pendingHandoff{Text: strings.Repeat("handoff", 4<<20)}}
 	oldDone := make(chan struct{})
 	go func() {
 		n.state.put(id, old)
@@ -211,36 +181,65 @@ func TestStatePersistenceOrdersActualRPCNotifications(t *testing.T) {
 		}
 		runtime.Gosched()
 	}
-	n.state.adoptSwitch(id, sessionState{
-		Launcher:  "codex",
-		Model:     "gpt-5.3-codex",
-		Cwd:       "/private/tmp",
-		StartedAt: old.StartedAt.Add(time.Minute),
-	})
+	n.state.adoptSwitch(id, sessionState{Launcher: "codex", Model: "gpt-5.3-codex", Cwd: "/private/tmp",
+		StartedAt: old.StartedAt.Add(time.Minute)})
 	<-oldDone
 	current, _ := n.state.get(id)
 	if current.Launcher != "codex" {
 		t.Fatalf("in-memory launcher = %q, want codex", current.Launcher)
 	}
-	var launchers []string
-	for _, line := range bytes.Split(bytes.TrimSpace(wire.Bytes()), []byte("\n")) {
-		var event struct {
-			Event  string `json:"event"`
-			Params struct {
-				State sessionState `json:"state"`
-			} `json:"params"`
-		}
-		if err := json.Unmarshal(line, &event); err != nil {
-			t.Fatalf("decode RPC line: %v", err)
-		}
-		if event.Event == "state.put" {
-			launchers = append(launchers, event.Params.State.Launcher)
-		}
+	puts := wire.statePuts(t)
+	if len(puts) != 2 {
+		t.Fatalf("state.put count = %d, want 2", len(puts))
 	}
-	if len(launchers) != 2 {
-		t.Fatalf("state.put count = %d, want 2", len(launchers))
+	if puts[1].Launcher != current.Launcher {
+		t.Fatalf("wire leaves durable launcher %q; memory has %q", puts[1].Launcher, current.Launcher)
 	}
-	if launchers[1] != current.Launcher {
-		t.Fatalf("wire order %v leaves durable launcher %q; memory has %q", launchers, launchers[1], current.Launcher)
+}
+
+// Restrictions that arrive before the session has a record, or with a switch, are in what the hub is sent.
+func TestStatePersistenceSendsPendingRestrictions(t *testing.T) {
+	const id = "00000000-0000-4000-8000-000000000002"
+	row := sessionState{Launcher: "claude", Cwd: "/tmp", StartedAt: time.Now().UTC()}
+	pending := &proto.BoundaryConstraints{NoGitPushMerge: true}
+	switched, both := row, &proto.BoundaryConstraints{NoGitPushMerge: true, NoOutwardSend: true}
+	switched.BoundaryConstraints = &proto.BoundaryConstraints{NoOutwardSend: true}
+	for name, tc := range map[string]struct {
+		write func(*stateFile)
+		want  *proto.BoundaryConstraints
+	}{
+		"create":            {func(s *stateFile) { s.updateOrCreate(id, row, func(*sessionState) bool { return true }) }, pending},
+		"load":              {func(s *stateFile) { s.merge(map[string]sessionState{id: row}) }, pending},
+		"load over record":  {func(s *stateFile) { s.Sessions[id] = row; s.merge(map[string]sessionState{id: row}) }, pending},
+		"switch, no record": {func(s *stateFile) { s.adoptSwitch(id, row) }, pending},
+		"switch":            {func(s *stateFile) { s.put(id, row); s.adoptSwitch(id, switched) }, both},
+		"switch without":    {func(s *stateFile) { s.put(id, row); s.adoptSwitch(id, row) }, pending},
+		"revoke":            {func(s *stateFile) { s.revokeGuest(id, guestMeeting) }, pending},
+		"delete":            {func(s *stateFile) { s.setProvisionalGuestRoom(id, "room"); s.delete(id) }, pending},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wire, n := new(stateRPCBuffer), &Node{state: newState()}
+			n.peer, n.state.persist = rpc.New("n", wire), n.persistState
+			n.state.setBoundaryConstraints(id, pending)
+			n.state.setContentTaint(id, &proto.ContentTaint{SourceClass: proto.TaintSourceWeb}, false)
+			tc.write(n.state)
+			puts := wire.statePuts(t)
+			if len(puts) == 0 {
+				t.Fatal("nothing was sent to the hub")
+			}
+			sent := puts[len(puts)-1]
+			if !sent.BoundaryConstraints.Equal(tc.want) || !sent.ContentTaint.Active() {
+				t.Errorf("sent boundary %+v, taint %+v; want %+v and the web taint", sent.BoundaryConstraints, sent.ContentTaint, tc.want)
+			}
+			if bc, ct := n.state.boundaryConstraints(id), n.state.contentTaint(id); !bc.Equal(tc.want) || !ct.Active() {
+				t.Errorf("memory boundary %+v, taint %+v; want %+v and the web taint", bc, ct, tc.want)
+			}
+			if stored, ok := n.state.get(id); ok {
+				got, _ := json.Marshal(sent)
+				if want, _ := json.Marshal(stored); !bytes.Equal(got, want) {
+					t.Errorf("sent %s\nstored %s", got, want)
+				}
+			}
+		})
 	}
 }

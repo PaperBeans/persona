@@ -221,7 +221,7 @@ func isPreservedStartRefusal(err error) bool {
 	case proto.CodeAgyPoolFull, proto.CodeAgyUpgrading, proto.CodeAgyColdStartTimeout,
 		proto.CodeAgyStartTimeout, proto.CodeAgyIncompatible, proto.CodeAgyMCPUnavailable,
 		proto.CodeWorkspaceStartInFlight, proto.CodeWorkspaceSessionActive,
-		proto.CodeLauncherKindMissing, "unsupported", "image_input_unsupported":
+		proto.CodeLauncherKindMissing, "bad_request", "unsupported", "image_input_unsupported":
 		return true
 	default:
 		return false

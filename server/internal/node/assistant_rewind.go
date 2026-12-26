@@ -472,6 +472,9 @@ func (n *Node) assistantRewindCaps(s *proto.Session, st sessionState, pass *code
 	if s.Capabilities == nil {
 		s.Capabilities = &proto.SessionCapabilities{Read: true, Send: true, Interrupt: true, Approve: true}
 	}
+	if s.Status == proto.StatusOffline || s.Status == proto.StatusInterrupted {
+		s.Capabilities.StopCause = st.StopCause
+	}
 	s.Capabilities.RewindCode = proto.Bool(false)
 	mode, effort, failed := n.assistantExec().PendingModes(s.SessionID)
 	if mode != "" {

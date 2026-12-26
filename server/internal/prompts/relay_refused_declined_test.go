@@ -55,3 +55,24 @@ func TestRelayRefusedChannelRequiredGoldens(t *testing.T) {
 		})
 	}
 }
+
+// The notice that tells a conversation its message waits at a conversation that cannot run now (#42355): what is wrong,
+// that it goes in by itself, and that sending it again is not needed.
+func TestRelayHeldGoldens(t *testing.T) {
+	for _, code := range []string{"launcher_missing", "agy_mcp_unavailable", "node_outdated"} {
+		t.Run(code, func(t *testing.T) {
+			got := RenderRelayRefused(RelayRefused{Tool: "conversation_send", ID: "0d000000-0000-4000-8000-00000000000c",
+				Title: "Release follow-up", Code: code, Excerpt: "Report where the release stands", Held: true})
+			path := filepath.Join("testdata", "relay_held."+code+".golden")
+			if os.Getenv("UPDATE_GOLDEN") == "1" {
+				if err := os.WriteFile(path, []byte(got), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want, err := os.ReadFile(path)
+			if err != nil || got != string(want) {
+				t.Fatalf("%s: got\n%s\nwant (%v)\n%s", path, got, err, want)
+			}
+		})
+	}
+}

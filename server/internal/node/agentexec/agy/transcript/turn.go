@@ -104,6 +104,7 @@ func userText(text string) string { return cleanUserText(text) }
 func SummarizeTurn(steps []AgyStep) AgyTurnEvidence {
 	steps = PrepareInputs(steps, nil, nil)
 	var input, reply, final, turnErrStep, promptErrStep *AgyStep
+	var replyText string
 	var afterWork, turnErrAfterWork, inCompactTurn bool
 	var cancelledSeq int
 	var out AgyTurnEvidence
@@ -136,6 +137,7 @@ func SummarizeTurn(steps []AgyStep) AgyTurnEvidence {
 			}
 			inCompactTurn = false
 			input, reply, final, turnErrStep, promptErrStep, cancelledSeq = nil, nil, nil, nil, nil, 0
+			replyText = ""
 			afterWork, turnErrAfterWork = false, false
 			silentFinish.reset(text, step.clientMsgID)
 			clearActivity()
@@ -162,9 +164,10 @@ func SummarizeTurn(steps []AgyStep) AgyTurnEvidence {
 				continue
 			}
 			silentFinish.observePlanner(*step)
-			if strings.TrimSpace(step.content) != "" {
+			if cleaned := strings.TrimSpace(agytext.AssistantText(step.content)); cleaned != "" {
 				if !inCompactTurn {
 					reply = step
+					replyText = cleaned
 				}
 				afterWork = true
 				clearActivity()
@@ -222,7 +225,7 @@ func SummarizeTurn(steps []AgyStep) AgyTurnEvidence {
 		out.activityAt, _ = time.Parse(time.RFC3339Nano, actStep.createdAt)
 	}
 	if reply != nil {
-		out.lastText = snippet(agytext.AssistantText(reply.content))
+		out.lastText = snippet(replyText)
 		out.lastTextAt, _ = time.Parse(time.RFC3339Nano, reply.createdAt)
 		if edited, err := time.Parse(time.RFC3339Nano, reply.updatedAt); err == nil && edited.After(out.lastTextAt) {
 			out.lastTextAt = edited

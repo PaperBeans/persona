@@ -98,6 +98,9 @@ func (c *ctx) itinerary() *wire.View {
 		c.packing(v, r)
 	case "costs":
 		c.costs(v, r)
+		if t.CostsVisible() {
+			c.sharedCosts(v, t)
+		}
 	case "review":
 		issues := slices.DeleteFunc(r.Plans, func(p travel.Plan) bool { return !p.NeedsReview() })
 		if r.Totals.DateOnly > 0 {

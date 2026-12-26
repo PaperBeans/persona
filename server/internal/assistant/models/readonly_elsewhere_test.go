@@ -168,6 +168,7 @@ func TestWhoStandsInForReadonlyWork(t *testing.T) {
 		want      string // the launcher; "" for the refusal
 		outside   bool   // it is not one of the role's
 		chosen    bool   // the refusal is about the Agent somebody chose, not about the computer
+		unsure    bool   // or that may be the role as the page showed it
 	}{
 		{name: "in the order launchers replace each other", want: "claude", outside: true},
 		{name: "a hidden one is left alone", hidden: []string{"claude"}, want: "codex", outside: true},
@@ -183,7 +184,9 @@ func TestWhoStandsInForReadonlyWork(t *testing.T) {
 		{name: "a swap to the role as it is stored", draft: assistantwire.LaunchDraftInput{Launcher: "agy-first", Model: "the-role-s-model"}, want: "claude", outside: true},
 		{name: "a swap to the role on another Agent", draft: assistantwire.LaunchDraftInput{Launcher: "agy-first", Runtime: "codex"}, chosen: true},
 		{name: "a swap to a role with another candidate", role: []string{"agy-first", "codex"}, draft: own, want: "codex"},
-		{name: "a swap to the role with another model", draft: assistantwire.LaunchDraftInput{Launcher: "agy-first", Model: "their-model"}, chosen: true},
+		{name: "a swap to the role with another model", draft: assistantwire.LaunchDraftInput{Launcher: "agy-first", Model: "their-model"}, chosen: true, unsure: true},
+		{name: "a swap to an Agent that is not the role's", launchers: []proto.Launcher{{Name: "agy-other", Agent: "agy", Source: "zshrc"}},
+			draft: assistantwire.LaunchDraftInput{Launcher: "agy-other"}, chosen: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			launchers := append([]proto.Launcher{{Name: "agy-first", Agent: "agy", Source: "zshrc"}, {Name: "codex", Agent: "codex", Source: "zshrc"},
@@ -215,7 +218,8 @@ func TestWhoStandsInForReadonlyWork(t *testing.T) {
 			wire, _, err := c.ResolveTaskPlacement(t.Context(), readonlyStageRequest(tc.draft))
 			if tc.want == "" {
 				var none *assistantwire.NoReadonlyAgentError
-				if tc.chosen == errors.As(err, &none) || !tc.chosen && !refusedReadonly(err) || wire.LegacyLauncher != "" {
+				var cut *assistantwire.ReadonlySearchCutError
+				if tc.chosen == errors.As(err, &none) || tc.unsure != errors.As(err, &cut) || !tc.chosen && !refusedReadonly(err) || wire.LegacyLauncher != "" {
 					t.Fatalf("launch = %s %+v, %v; want the refusal", wire.LegacyLauncher, wire.ReadonlyFallback, err)
 				}
 				return
@@ -329,8 +333,10 @@ func TestSearchForAStandInStopsGoingOn(t *testing.T) {
 				refusal := &rpc.Error{Code: "readonly_unsupported", Message: "Antigravity cannot enforce read-only access on box."}
 				wire, _, err := c.readonlyElsewhere(ctx, readonlyStageRequest(assistantwire.LaunchDraftInput{Preset: "@core"}), refusal)
 				var none *assistantwire.NoReadonlyAgentError
-				if said := errors.As(err, &none); wire.LegacyLauncher != tc.want || said != tc.none || tc.want != "" && err != nil || tc.want == "" && !said && err != error(refusal) {
-					t.Errorf("launch = %q, %v; want %q, or the refusal (said that none can: %v)", wire.LegacyLauncher, err, tc.want, tc.none)
+				var cut *assistantwire.ReadonlySearchCutError // every search that ends without an answer says so
+				if said, unsure := errors.As(err, &none), errors.As(err, &cut); wire.LegacyLauncher != tc.want || said != tc.none || unsure != (tc.want == "" && !tc.none) ||
+					tc.want != "" && err != nil || tc.want == "" && !errors.Is(err, refusal) {
+					t.Errorf("launch = %q, %T; want %q, or the refusal (said that none can: %v)", wire.LegacyLauncher, err, tc.want, tc.none)
 				}
 				if tried == (tc.noList || tc.unread != "") {
 					t.Errorf("a launcher was tried: %v", tried)

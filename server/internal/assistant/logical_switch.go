@@ -136,10 +136,12 @@ func (s *Service) larkAgentModel() *larkagentmodel.Component {
 		LarkxChannelOrigin:         s.larkAgentChannelOrigin,
 		LogicalChanged:             func() { s.logicalHistory().LogicalChanged() },
 		LogicalEngine:              s.logicalEngine,
-		LogicalSendModel:           s.logicalSendModel,
-		Models:                     s.models,
-		SegmentsEnabled:            s.segmentsEnabled,
-		SessionEngineAgent:         sessionEngineAgent,
+		LogicalSendModel: func(ctx context.Context, machine, session string, p map[string]any) (bool, error) {
+			return s.resolveLogicalSendModel(ctx, machine, session, p, i18n.From(ctx), false, false)
+		},
+		Models:             s.models,
+		SegmentsEnabled:    s.segmentsEnabled,
+		SessionEngineAgent: sessionEngineAgent,
 	})
 }
 
@@ -1355,6 +1357,7 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalhistory.Lo
 		if isMainSession(s.settings(ctx), c.MachineID, c.SessionID) {
 			s.retireOpenPlans(ctx, c.SessionID)
 		}
+		s.resumeSetupRelays(ctx, "", c.SessionID, true) // what waited there for another launcher goes in
 		retiredEpoch := c.Epoch
 		source, hadSource := c.Active()
 		var err error

@@ -581,7 +581,11 @@ func CheckGo(args []string, baseCwd string, allowPath func(arg, baseCwd string, 
 				if strings.HasPrefix(a, "-") {
 					return false
 				}
-				if strings.HasPrefix(a, "/") || strings.HasPrefix(a, "~") || strings.Contains(a, "..") {
+				if strings.HasPrefix(a, "/") || strings.HasPrefix(a, "~") || strings.Contains(a, "..") ||
+					strings.ContainsRune(a, '\\') || strings.ContainsRune(a, '\x00') {
+					return false
+				}
+				if (strings.HasPrefix(a, ".") || strings.Contains(a, "/.")) && !allowPath(a, baseCwd, false) {
 					return false
 				}
 				posCount++

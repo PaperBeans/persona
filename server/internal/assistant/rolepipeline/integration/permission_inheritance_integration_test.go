@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
@@ -14,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -334,4 +337,101 @@ func TestRolePipelineWritableStageRespectsExplicitRestrictionsAndLowerTiers(t *t
 			t.Fatalf("guest/meeting conversation escalated stage 1 to bypassPermissions: %+v", s1)
 		}
 	})
+}
+
+type disableRolesAfterPipelineCreateStore struct {
+	*roleBoundaryStore
+	once      sync.Once
+	triggered bool
+	disable   func()
+}
+
+func (s *disableRolesAfterPipelineCreateStore) PutTodoRolePipeline(ctx context.Context, id string, pipeline json.RawMessage, expected int64, at time.Time) (*db.TodoRolePipelineRow, error) {
+	row, err := s.roleBoundaryStore.PutTodoRolePipeline(ctx, id, pipeline, expected, at)
+	if err == nil && s.disable != nil {
+		s.once.Do(func() {
+			s.triggered = true
+			s.disable()
+		})
+	}
+	return row, err
+}
+
+// Regression for #42506 P2: when collaboration_roles is turned off after the Stage 0 pipeline document is created
+// and before startPlanWithReleaseOptions prepares the preserved Stage 0 launch, admission must not re-read a nil
+// pipeline and panic; it reuses the created pipeline document and renders Stage 0 cleanly.
+func TestRolePipelineInitialStageDoesNotPanicWhenCollaborationRolesDisabledBeforeStart(t *testing.T) {
+	ctx := context.Background()
+	roles := map[string]assistantwire.ModelTier{
+		"codeinsight": {Launcher: "claude", DisplayName: "Code Insight", Readonly: true},
+		"dev":         {Launcher: "claude", DisplayName: "Developer"},
+	}
+	hub := &roleBoundaryHub{boundaryCapable: true, startCh: make(chan struct{}, 16)}
+	hub.setSessions([]proto.Session{{
+		SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle,
+		Cwd: "/home/server/.persona/assistant", PermissionMode: dispatchcap.TierFullAccess,
+	}})
+	mem := &platformtest.MemStore{}
+	on, off := true, false
+	if err := mem.PutSetting(ctx, "assistant", assistant.Settings{
+		MachineID: "server", Main: "conv1", CollaborationRoles: &on, PromptDirect: &off,
+		PermissionTier: dispatchcap.TierFullAccess, DefaultPermissionMode: dispatchcap.TierFullAccess,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mem.PutSetting(ctx, models.ModelProfilesKey, models.ModelProfiles{
+		Revision: 1, Profiles: []assistantwire.ModelProfile{{ID: "test", Name: "Test", Tiers: roles}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mem.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	baseStore := newRoleBoundaryStore(mem)
+	hookStore := &disableRolesAfterPipelineCreateStore{roleBoundaryStore: baseStore}
+	svc := assistant.New(assistant.Options{
+		Hub: hub, Devices: devices.New(devices.Options{}), Store: func() assistant.Store { return hookStore },
+		Logf: func(string, ...any) {}, Modules: kernel.Builtin(), ID: "assistant",
+	})
+	// Turn off collaboration_roles immediately after PutTodoRolePipeline succeeds (after Stage 0 creation, before L711).
+	hookStore.disable = func() {
+		if err := mem.PutSetting(ctx, "assistant", assistant.Settings{
+			MachineID: "server", Main: "conv1", CollaborationRoles: &off, PromptDirect: &off,
+			PermissionTier: dispatchcap.TierFullAccess, DefaultPermissionMode: dispatchcap.TierFullAccess,
+		}); err != nil {
+			t.Errorf("disable collaboration_roles: %v", err)
+		}
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/assistant/settings", strings.NewReader(`{"collaboration_roles":false}`))
+		req.Header.Set(assistantwire.ManagerHeader, "assistant")
+		req.Header.Set(assistantwire.RoleHeader, "full")
+		svc.ServeHTTP(httptest.NewRecorder(), req)
+	}
+
+	env := &rolePermEnv{svc: svc, hub: hub, st: baseStore}
+	env.planAndStart(t, "conv1", map[string]any{
+		"title": "Toggle off mid-start", "readonly": false, "role": "worker",
+		"machine": "box", "cwd": "/code/app", "workspace": "none",
+		"why": "box has the repo", "user_requested": true,
+		"prompt": "Investigate then fix.", "done_when": []string{"Fixed"},
+		"role_pipeline": map[string]any{
+			"enabled": true,
+			"stages": []map[string]any{
+				{"role": "@codeinsight", "prompt": "Investigate Stage 0 carefully.", "readonly": true},
+				{"role": "@dev", "prompt": "Implement the fix."},
+			},
+		},
+	})
+
+	if !hookStore.triggered {
+		t.Fatal("expected PutTodoRolePipeline hook to disable collaboration_roles before initial stage launch")
+	}
+	hub.waitStarts(t, 1)
+	s0 := hub.startAt(0)
+	if s0["enforce_readonly"] != true {
+		t.Fatalf("stage 0 readonly params = %+v, want enforce_readonly=true", s0)
+	}
+	prompt, _ := s0["prompt"].(string)
+	if !strings.Contains(prompt, "Investigate Stage 0 carefully.") {
+		t.Fatalf("stage 0 prompt missing rendered stage message: %q", prompt)
+	}
 }

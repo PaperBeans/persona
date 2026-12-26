@@ -7,9 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/hub/updateprogram"
@@ -182,10 +180,8 @@ func (u *updater) installCandidate(parent context.Context, auto bool, candidate 
 		ctx = u.attempt.ctx
 	}
 	u.mu.Unlock()
-	copy := *candidate
-	manifest := *candidate.Manifest
-	copy.Manifest = &manifest
-	r := &copy // checks and views can retain the original immutable candidate
+	selected := updateprogram.NewSelection(candidate) // checks and views can retain the original immutable candidate
+	r := selected.Release()
 	started := time.Now()
 	// What this update downloads goes under staged. Once it fails nothing reads that again (another try downloads
 	// afresh), so it goes before another install can start.
@@ -236,97 +232,17 @@ func (u *updater) installCandidate(parent context.Context, auto bool, candidate 
 		fail(errUpgradeRecovery)
 		return
 	}
-	if r.Development != nil {
-		if _, err := os.Lstat(update.DevelopmentAdoptionPath(u.dir)); !errors.Is(err, os.ErrNotExist) {
-			fail(i18n.Err("hub-selfupdate.err_development_recovery"))
-			return
-		}
-		if err := u.preflightDevelopment(ctx); err != nil {
-			fail(err)
-			return
-		}
-		if err := ctx.Err(); err != nil {
-			fail(err)
-			return
-		}
-		if r.Source == "" {
-			if err := u.buildDevelopment(ctx, r); err != nil {
-				fail(err)
-				return
-			}
-		}
-		if auto && u.developmentHold(r.Manifest) != "" {
-			fail(errors.New(u.developmentHold(r.Manifest)))
-			return
-		}
+	artifacts, err := updateprogram.Prepare(ctx, selected, updateprogram.PolicyFor(selected), auto, u.prepareDeps())
+	if err != nil {
+		fail(err)
+		return
 	}
 	m := r.Manifest
-	file, ok := m.Files[runtime.GOOS+"-"+runtime.GOARCH]
-	if !ok {
-		fail(i18n.Err("hub-selfupdate.err_no_binary", i18n.Args{"platform": runtime.GOOS + "/" + runtime.GOARCH}))
-		return
-	}
-	if err := u.unreplacedCandidate(r); err != nil {
-		fail(err)
-		return
-	}
-	u.set("downloading", "hub", "")
-	bin, err := u.download(ctx, m, file, staged, r.Source)
-	if err != nil {
-		fail(err)
-		return
-	}
-	if err := update.CheckBinary(ctx, bin, m); err != nil {
-		fail(err)
-		return
-	}
-	// The programs the hub runs beside it (persona-hub and persona-manager): this platform's build of each, checked like personad. One
-	// the release has no build of keeps its old file (persona-hub and persona-manager only when no service runs it:
-	// unreplaced).
-	programs := map[string]string{} // name -> the downloaded binary
-	for _, name := range update.ProgramNames {
-		f, ok := m.Programs[name][runtime.GOOS+"-"+runtime.GOARCH]
-		if !ok {
-			continue
-		}
-		u.set("downloading", name, "")
-		pb, err := u.download(ctx, m, f, filepath.Join(staged, "programs"), r.Source)
-		if err != nil {
-			fail(err)
-			return
-		}
-		if err := update.CheckBinary(ctx, pb, m); err != nil {
-			fail(fmt.Errorf("%s: %w", name, err))
-			return
-		}
-		programs[name] = pb
-	}
-	nodes, err := u.stageNodesFrom(ctx, m, staged, bin, r.Source, r.Development != nil, programs)
-	if err != nil {
-		fail(err)
-		return
-	}
+	bin, programs, nodes, preflightProgram := artifacts.Files()
 	if r.Development != nil {
-		// Every program and Node package has an independent verified copy in
-		// staged. Only the disposable checkout/build output is removed here;
-		// staged survives idle waiting and exec until confirmation/rollback.
-		if err := ctx.Err(); err != nil {
-			fail(err)
-			return
-		}
-		if err := u.stageDevelopmentPackages(r, staged); err != nil {
-			fail(err)
-			return
-		}
 		u.mu.Lock()
 		u.release = r
 		u.mu.Unlock()
-	}
-	preflightProgram := bin
-	if len(m.HubPreflight) != 0 && programs["persona-hub"] != "" {
-		if self, err := u.self(); err == nil && updateprogram.IsProgram(self, "persona-hub") {
-			preflightProgram = programs["persona-hub"]
-		}
 	}
 	preflight := func() bool {
 		result := u.candidatePreflight(ctx, r, preflightProgram)
@@ -682,34 +598,30 @@ func (u *updater) installCandidate(parent context.Context, auto bool, candidate 
 	}
 }
 
-// download fetches f of release m, the one the update installs, into dir: from the release's own address where the
-// update source has one, so a release published since the check cannot serve its files in m's place (#9263). When
-// the source moved on to another release all the same (update.MovedError), the hub offers that one from now on, as a
-// check would, and the update fails saying so rather than that the download did not match.
-// localSource names the prepared artifacts of a development build or retained backup. Those files are already
-// pinned to the candidate; never replace them or its offer with a release from the configured moving source.
-func (u *updater) download(ctx context.Context, m *update.Manifest, f update.File, dir, localSource string) (string, error) {
-	if localSource != "" {
-		return update.Download(ctx, u.client, localSource, f, dir)
+// prepareDeps is what staging the selected release needs from the updater.
+func (u *updater) prepareDeps() updateprogram.PrepareDeps {
+	return updateprogram.PrepareDeps{
+		Dir: u.dir, ConfigDir: configDir(u.h.cfg), Client: u.client, Logf: u.h.logf, Target: u.target, Self: u.self,
+		Unreplaced: u.unreplacedCandidate, InstallSource: u.installSource, SourceMoved: u.offerMoved, UpdatesNodes: u.nodesEnabled,
+		Downloading: func(name string) { u.set("downloading", name, "") },
+		CheckBackup: u.preflightDevelopment, StartPhase: u.startDevelopmentPhase,
+		RunHelper: func(ctx context.Context, operation string, input map[string]any, result any) error {
+			return u.runDevelopment(ctx, operation, input, result, nil)
+		},
+		Platforms: u.developmentComputerPlatforms, ManagerPlatforms: u.developmentManagerPlatforms,
+		ReleaseURL: u.developmentReleaseURL, Hold: u.developmentHold,
 	}
-	src, sourceErr := u.installSource(m)
-	if sourceErr != nil {
-		return "", sourceErr
-	}
-	bin, err := update.DownloadRelease(ctx, u.client, src.URL, m, f, dir)
-	var moved *update.MovedError
-	if !errors.As(err, &moved) {
-		return bin, err
-	}
-	u.h.logf("update: %v", err)
-	blocked := u.unreplaced(moved.Now.Manifest)
+}
+
+// offerMoved offers now, the release src serves since the check, as a check would.
+func (u *updater) offerMoved(src updateSource, now *update.Published) {
+	blocked := u.unreplaced(now.Manifest)
 	u.mu.Lock()
 	u.lastCheck = time.Now()
-	u.carryPreflightLocked(moved.Now)
-	u.release, u.releaseRead, u.blocked = moved.Now, u.lastCheck, blocked
+	u.carryPreflightLocked(now)
+	u.release, u.releaseRead, u.blocked = now, u.lastCheck, blocked
 	u.mu.Unlock()
-	u.noteBehind(src, moved.Now.Manifest)
-	return "", i18n.Err("hub-selfupdate.err_release_moved", i18n.Args{"version": m.Version, "newer": moved.Now.Manifest.Version})
+	u.noteBehind(src, now.Manifest)
 }
 
 // stagedDir is where the update to build downloads its files: the hub's binary, the node binaries in nodes/ and the
@@ -871,55 +783,6 @@ func (u *updater) nodesEnabledLocked() bool {
 		return *u.settings.AutoUpdateNodes
 	}
 	return u.h.cfg != nil && u.h.cfg.AutoUpdateNodes
-}
-
-// stageNodes never fetches or recreates the node package directory unless fleet
-// updates are explicitly enabled. Hub-only releases can contain just one platform.
-func (u *updater) stageNodesFrom(ctx context.Context, m *update.Manifest, staged, bin, localSource string, development bool, programs map[string]string) (string, error) {
-	if !u.nodesEnabled() && !development {
-		return "", nil
-	}
-	nodes := filepath.Join(staged, "nodes")
-	if err := os.MkdirAll(nodes, 0o755); err != nil {
-		return "", err
-	}
-	own := runtime.GOOS + "-" + runtime.GOARCH
-	for _, pkg := range []struct {
-		program string
-		files   map[string]update.File
-		own     string
-	}{
-		{"personad", m.Files, bin},
-		{"persona-node", m.Nodes["persona-node"], ""},
-		{"persona-manager", m.Programs["persona-manager"], programs["persona-manager"]},
-		{"persona-link", m.Links, ""},
-	} {
-		for _, plat := range updateprogram.SortedKeys(pkg.files) {
-			name := update.PackageName(pkg.program, plat)
-			if filepath.Base(name) != name || strings.ContainsAny(plat, `/\`) {
-				return "", fmt.Errorf("invalid platform %q", plat)
-			}
-			u.set("downloading", name, "")
-			dest := filepath.Join(nodes, name)
-			if plat == own && pkg.own != "" {
-				// Reuse the Hub and Manager binaries already verified on this platform.
-				if err := update.InstallPrepared(dest, pkg.own); err != nil {
-					return "", err
-				}
-				continue
-			}
-			src, err := u.download(ctx, m, pkg.files[plat], nodes, localSource)
-			if err != nil {
-				return "", err
-			}
-			if src != dest {
-				if err := os.Rename(src, dest); err != nil {
-					return "", err
-				}
-			}
-		}
-	}
-	return nodes, nil
 }
 
 func (u *updater) developmentBackupReadErr() error {

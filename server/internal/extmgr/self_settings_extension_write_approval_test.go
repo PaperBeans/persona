@@ -656,6 +656,154 @@ func TestSelfSettingsExtensionWriteApprovalConcurrentReinstallInterleaving(t *te
 	}
 }
 
+// TestSelfSettingsExtensionWriteApprovalPartialWriteFailureFailClosed verifies that a failure on the
+// second PutSetting call during either enable or disable leaves both memory and persisted storage
+// strictly fail-closed (never an unpinned Skip=true that could carry across a reinstall).
+func TestSelfSettingsExtensionWriteApprovalPartialWriteFailureFailClosed(t *testing.T) {
+	h, store := extensionTestHub(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	installMCPToolsExtension(t, h)
+	first := h.extensions.reg.Snapshot("mcptest")
+	if first == nil {
+		t.Fatal("mcptest not installed")
+	}
+	key := first.Record.StorageKey()
+
+	// 1. Enable (skip=true): first write (generations) succeeds, second write (Skip) fails.
+	//    Result must stay fail-closed (false) in memory and after reload.
+	store.mu.Lock()
+	store.failSetting = extensionWriteApprovalKey
+	store.mu.Unlock()
+	if err := h.extensions.setWriteApproval(ctx, first, true, actorAssistant); err == nil {
+		t.Fatal("enable succeeded despite failing extensions.write_approval write")
+	}
+	store.mu.Lock()
+	store.failSetting = ""
+	store.mu.Unlock()
+	if h.extensions.skipWriteApproval(ctx, first) {
+		t.Fatal("partial enable failure left skip_write_approval=true in memory")
+	}
+	h.extensions.writeApprovals.mu.Lock()
+	h.extensions.writeApprovals.loaded = false
+	h.extensions.writeApprovals.settings = writeApprovalSettings{}
+	h.extensions.writeApprovals.generations = writeApprovalGenerations{}
+	h.extensions.writeApprovals.mu.Unlock()
+	if h.extensions.skipWriteApproval(ctx, first) {
+		t.Fatal("partial enable failure left skip_write_approval=true in store")
+	}
+
+	// 2. Enable cleanly, then disable (skip=false) with second write (generations delete) failing:
+	//    Skip[key] MUST already be cleared on disk while the old generation pin remains intact,
+	//    so neither the current installation nor a reinstalled generation ever observes an unpinned Skip=true.
+	if err := h.extensions.setWriteApproval(ctx, first, true, actorAssistant); err != nil {
+		t.Fatalf("clean enable: %v", err)
+	}
+	store.mu.Lock()
+	store.failSetting = extensionWriteApprovalGenerationsKey
+	store.mu.Unlock()
+	if err := h.extensions.setWriteApproval(ctx, first, false, actorAssistant); err == nil {
+		t.Fatal("disable succeeded despite failing extensions.write_approval_generations write")
+	}
+	store.mu.Lock()
+	store.failSetting = ""
+	store.mu.Unlock()
+
+	var persistedSettings writeApprovalSettings
+	if _, err := store.Setting(ctx, extensionWriteApprovalKey, &persistedSettings); err != nil {
+		t.Fatal(err)
+	}
+	var persistedGens writeApprovalGenerations
+	if _, err := store.Setting(ctx, extensionWriteApprovalGenerationsKey, &persistedGens); err != nil {
+		t.Fatal(err)
+	}
+	if persistedSettings.Skip[key] {
+		t.Fatalf("partial disable failure left Skip[%q]=true on disk (fail-open)", key)
+	}
+	if persistedGens.Pins[key] != writeApprovalInstallToken(first) {
+		t.Fatalf("partial disable failure dropped generation pin before clearing Skip: pins=%+v", persistedGens.Pins)
+	}
+	if h.extensions.skipWriteApproval(ctx, first) {
+		t.Fatal("partial disable failure left skip_write_approval=true in memory")
+	}
+	// Reload from store: still fail-closed for both first and a newly reinstalled generation.
+	h.extensions.writeApprovals.mu.Lock()
+	h.extensions.writeApprovals.loaded = false
+	h.extensions.writeApprovals.settings = writeApprovalSettings{}
+	h.extensions.writeApprovals.generations = writeApprovalGenerations{}
+	h.extensions.writeApprovals.mu.Unlock()
+	if h.extensions.skipWriteApproval(ctx, first) {
+		t.Fatal("partial disable failure left skip_write_approval=true after reload")
+	}
+	reinstalledFake := &extension.Extension{Record: first.Record}
+	reinstalledFake.Record.InstalledAt = first.Record.InstalledAt.Add(time.Second)
+	if h.extensions.skipWriteApproval(ctx, reinstalledFake) {
+		t.Fatal("partial disable failure allowed skip_write_approval on reinstalled generation")
+	}
+}
+
+// TestSelfSettingsExtensionWriteApprovalLegacyInlinePinPersistedAcrossN1Rewrite verifies that
+// loading a legacy inline skip_generations pin (from #42550) immediately persists it into
+// extensions.write_approval_generations, so a subsequent N-1 Skip-only rewrite followed by a
+// manager restart/reload preserves the generation fence and still fails closed for a reinstall.
+func TestSelfSettingsExtensionWriteApprovalLegacyInlinePinPersistedAcrossN1Rewrite(t *testing.T) {
+	h, store := extensionTestHub(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	installMCPToolsExtension(t, h)
+	first := h.extensions.reg.Snapshot("mcptest")
+	if first == nil {
+		t.Fatal("mcptest not installed")
+	}
+	key := first.Record.StorageKey()
+	oldToken := writeApprovalInstallToken(first)
+
+	// Seed only the legacy inline skip_generations format inside extensions.write_approval.
+	if err := store.PutSetting(ctx, extensionWriteApprovalKey, map[string]any{
+		"skip":             map[string]bool{key: true},
+		"skip_generations": map[string]string{key: oldToken},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.extensions.writeApprovals.mu.Lock()
+	h.extensions.writeApprovals.loaded = false
+	h.extensions.writeApprovals.settings = writeApprovalSettings{}
+	h.extensions.writeApprovals.generations = writeApprovalGenerations{}
+	h.extensions.writeApprovals.mu.Unlock()
+
+	// Initial read triggers loadWriteApprovals, which must durably migrate the pin to the dedicated key.
+	if !h.extensions.skipWriteApproval(ctx, first) {
+		t.Fatal("expected skip_write_approval=true for matching generation after legacy load")
+	}
+
+	// Simulate an N-1 manager rewriting extensions.write_approval without skip_generations,
+	// before any write-approval toggle or uninstall occurs on this manager.
+	if err := store.PutSetting(ctx, extensionWriteApprovalKey, map[string]any{
+		"skip": map[string]bool{key: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate manager restart/reload.
+	h.extensions.writeApprovals.mu.Lock()
+	h.extensions.writeApprovals.loaded = false
+	h.extensions.writeApprovals.settings = writeApprovalSettings{}
+	h.extensions.writeApprovals.generations = writeApprovalGenerations{}
+	h.extensions.writeApprovals.mu.Unlock()
+
+	// Same generation still works; reinstalled generation MUST fail closed (pin survived N-1 rewrite + reload).
+	if !h.extensions.skipWriteApproval(ctx, first) {
+		t.Fatal("matching generation lost skip_write_approval after N-1 rewrite + reload")
+	}
+	reinstalledFake := &extension.Extension{Record: first.Record}
+	reinstalledFake.Record.InstalledAt = first.Record.InstalledAt.Add(time.Second)
+	if h.extensions.skipWriteApproval(ctx, reinstalledFake) {
+		t.Fatal("legacy inline pin was lost across N-1 rewrite + reload, allowing skip on reinstalled generation")
+	}
+}
+
 // TestWriteApprovalGenerationFencingProperty exercises arbitrary sequences of reinstall, upgrade/rollback,
 // unrelated record revisions (config/enable bumps), Postgres microsecond + JSONB NUL-sanitization reloads,
 // and N-1 Skip-only rewrites using pgregory.net/rapid, verifying that:

@@ -51,9 +51,9 @@ func signHarmonyBinary(ctx context.Context, path string, dirs []string) error {
 			args = []string{"sign", "-selfSign", "1", "-inFile", path, "-outFile", path}
 		}
 		if err := exec.CommandContext(ctx, tool, args...).Run(); err != nil {
-			return fmt.Errorf("HarmonyOS 自签名失败 (%s): %w", name, err)
+			return fmt.Errorf("%s could not sign the binary for HarmonyOS: %w", name, err)
 		}
 		return nil
 	}
-	return fmt.Errorf("HarmonyOS 需要本地自签名，请先运行 brew install ohos-selfsign 或安装 SDK 的 binary-sign-tool")
+	return fmt.Errorf("HarmonyOS requires a local signature. Run brew install ohos-selfsign or install binary-sign-tool from the HarmonyOS SDK.")
 }

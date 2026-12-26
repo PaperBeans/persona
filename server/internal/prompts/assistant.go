@@ -826,9 +826,15 @@ func RenderPRFollowupNotice(n PRFollowupNotice) string { return render("assistan
 type RelayRefused struct {
 	Language                       string
 	Tool, ID, Title, Code, Excerpt string
+	Held                           bool // not refused for good: it waits there until what Code names is put right
 }
 
-func RenderRelayRefused(d RelayRefused) string { return render("assistant/relay_refused", d) }
+func RenderRelayRefused(d RelayRefused) string {
+	if d.Held {
+		return render("assistant/relay_held", d)
+	}
+	return render("assistant/relay_refused", d)
+}
 
 // RelayLater is what conversation_send with wake: false kept for a conversation (#11614): it goes in, as a context
 // block, at the start of the next message the hub delivers there for any other reason. Language is the owner's

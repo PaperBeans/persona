@@ -63,16 +63,14 @@ func (h *Hub) forwardUIPlacements(w http.ResponseWriter, r *http.Request) {
 		}
 		id = target
 	}
-	if !assistantwire.ValidUIPlacementTimelineQuery(r.URL.Query()) || !assistantwire.ValidUIPlacementComposerSlotsQuery(r.URL.Query()) {
+	if !assistantwire.ValidUIPlacementQueries(r.URL.Query()) {
 		w.WriteHeader(http.StatusBadRequest)
 		writeJSON(w, assistantwire.UIPlacementRejection{Code: assistantwire.UIPlacementRejectCodeInvalidOperation})
 		return
 	}
 	query := r.URL.Query()
 	c, capabilities := h.placementManager(id)
-	if c == nil || (assistantwire.IsUIPlacementUsageRoute(r.Pattern) && !slices.Contains(capabilities, assistantwire.CapabilityUIPlacementsUsageV1)) || (query.Has("view") && !slices.Contains(capabilities, assistantwire.CapabilityUIPlacementsEntryPresentationV1)) ||
-		(query.Has(assistantwire.UIPlacementTimelineQuery) && !slices.Contains(capabilities, assistantwire.CapabilityUIPlacementsTimelineV1)) ||
-		(query.Has(assistantwire.UIPlacementComposerSlotsQuery) && !slices.Contains(capabilities, assistantwire.CapabilityUIPlacementsComposerSlotsV1)) {
+	if c == nil || (assistantwire.IsUIPlacementUsageRoute(r.Pattern) && !slices.Contains(capabilities, assistantwire.CapabilityUIPlacementsUsageV1)) || !assistantwire.UIPlacementQueriesSupported(query, capabilities) {
 		if h.busConnOf(id) == nil {
 			writeErrCode(w, http.StatusServiceUnavailable, assistantwire.CodeAssistantOffline, errAssistantOffline)
 		} else {

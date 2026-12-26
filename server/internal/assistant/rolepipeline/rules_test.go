@@ -589,6 +589,21 @@ func TestStageMessageNotesTruncationAndReworkChecklist(t *testing.T) {
 	}
 }
 
+func TestStageMessageNilAndOutOfRangeSafe(t *testing.T) {
+	if got := StageMessage(nil, 0, "en", "Task", "notes"); got != "" {
+		t.Fatalf("StageMessage(nil, ...) = %q, want empty string", got)
+	}
+	p := testPipeline(t, 1)
+	for _, idx := range []int{-1, len(p.Stages), len(p.Stages) + 5} {
+		if got := StageMessage(p, idx, "en", "Task", "notes"); got != "" {
+			t.Fatalf("StageMessage(p, %d, ...) = %q, want empty string", idx, got)
+		}
+	}
+	if got := StageMessage(&assistantwire.RolePipeline{}, 0, "en", "Task", "notes"); got != "" {
+		t.Fatalf("StageMessage(empty, 0, ...) = %q, want empty string", got)
+	}
+}
+
 func TestPrepareResumeReworkExhaustedAndStageRetry(t *testing.T) {
 	now := time.Now()
 	p := testPipeline(t, 1)

@@ -1165,6 +1165,7 @@ func (n *Node) fetchState(ctx context.Context) bool {
 	}, func(v sessionState) bool { return v.Guest != nil && len(v.Guest) == 0 },
 		func(id string, v sessionState, ver, epoch uint64) { _ = n.notifyStateVer(id, v, ver, epoch) })
 	n.state.persistMu.Unlock()
+	n.replayAssistantRestarts()
 	n.state.rememberOlderStarts(res.OlderStarts)
 	if applied, _ := n.stopLoss.ApplyStateLoad(res.StopLoss); applied {
 		n.stopLoss.ScheduleInterrupt(ctx, func() { _ = n.interruptStopLossMatches() })

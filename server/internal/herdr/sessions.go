@@ -144,7 +144,7 @@ func (c *Client) OnDefaultServer() bool {
 // sessionSocket is where herdr's session name listens ("" the default server), whatever this process's environment
 // says: herdr.sock in its directory under the config directory.
 func sessionSocket(name string) string {
-	d := identity.HarmonySocketDir("herdr", configDir())
+	d := identity.HarmonySocketDir("herdr", configDir(), platformConfigDir)
 	if d == "" {
 		return ""
 	}

@@ -33,7 +33,7 @@ const (
 	UIPlacementComposerSlotsQuery         = "composer_slots"
 
 	// CapabilityUIPlacementsResolvedV1 advertises server-resolved effective layouts (?resolved=<host> paired with
-	// ?view=ui_placements_entry_presentation_v1). Defined in the wire contract ahead of server activation.
+	// ?view=ui_placements_entry_presentation_v1). Published only by the public layout owner when its catalog is wired.
 	CapabilityUIPlacementsResolvedV1 = "ui_placements_resolved_v1"
 	UIPlacementResolvedQuery         = "resolved"
 
@@ -59,7 +59,7 @@ const (
 // UIPlacementCapabilities returns the public capability list supported by a live Manager connection.
 func UIPlacementCapabilities(present []string) []string {
 	capabilities := []string{CapabilityUIPlacementsV1}
-	for _, capability := range []string{CapabilityUIPlacementsEntryPresentationV1, CapabilityUIPlacementsTimelineV1, CapabilityUIPlacementsComposerSlotsV1, CapabilityUIPlacementsUsageV1} {
+	for _, capability := range []string{CapabilityUIPlacementsEntryPresentationV1, CapabilityUIPlacementsTimelineV1, CapabilityUIPlacementsComposerSlotsV1, CapabilityUIPlacementsResolvedV1, CapabilityUIPlacementsUsageV1} {
 		if slices.Contains(present, capability) {
 			capabilities = append(capabilities, capability)
 		}
@@ -81,6 +81,19 @@ func ValidUIPlacementComposerSlotsQuery(query url.Values) bool {
 func ValidUIPlacementResolvedQuery(query url.Values) bool {
 	values, requested := query[UIPlacementResolvedQuery]
 	return !requested || len(values) == 1 && UIPlacementHost(values[0]).Valid()
+}
+
+// ValidUIPlacementQueries validates every optional query parameter on the placement routes.
+func ValidUIPlacementQueries(query url.Values) bool {
+	return ValidUIPlacementTimelineQuery(query) && ValidUIPlacementComposerSlotsQuery(query) && ValidUIPlacementResolvedQuery(query)
+}
+
+// UIPlacementQueriesSupported reports whether capabilities cover every optional query parameter in query.
+func UIPlacementQueriesSupported(query url.Values, capabilities []string) bool {
+	return (!query.Has("view") || slices.Contains(capabilities, CapabilityUIPlacementsEntryPresentationV1)) &&
+		(!query.Has(UIPlacementTimelineQuery) || slices.Contains(capabilities, CapabilityUIPlacementsTimelineV1)) &&
+		(!query.Has(UIPlacementComposerSlotsQuery) || slices.Contains(capabilities, CapabilityUIPlacementsComposerSlotsV1)) &&
+		(!query.Has(UIPlacementResolvedQuery) || slices.Contains(capabilities, CapabilityUIPlacementsResolvedV1))
 }
 
 func validOptionalOneQuery(query url.Values, key string) bool {

@@ -838,7 +838,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 					refused = true
 					stays, then = s.relayRefused(machine, id, &msg, err)
 				} else if failure != relayFailedInDoubt && failure != relayFailedGone {
-					permCode, perm := relayPermanentRPCError(err)
+					permCode, perm := supervisequeue.PermanentRPCError(err)
 					msgID := relayMsgID(id, msg)
 					b.mu.Lock()
 					delay, fails := supervisequeue.RelayRetryDelay(&b.permanentFails, msgID, failure, perm, relayRetryGap, b.msgBackoff[id][msgID])
@@ -874,7 +874,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 				s.handovers.Ended(msg.Handover, relayfold.HandoverGone)
 				switch {
 				case msg.Tool == "conversation_send" || msg.Tool == "conversation_new":
-					then = func(ctx context.Context) { s.tellRelayRefused(ctx, machine, id, msg, relayfold.HandoverGone) }
+					then = func(ctx context.Context) { s.tellRelayRefused(ctx, machine, id, msg, relayfold.HandoverGone, false) }
 				case msg.Tool == superviseTool:
 					then = func(ctx context.Context) { s.markRelayTaskResultOutcome(ctx, msg, assistantwire.TaskResultUnconfirmed) }
 				case msg.Tool == askAnswerTool && !strings.HasPrefix(msg.From, approvalResultFrom):
@@ -1077,13 +1077,21 @@ func (s *Service) recordSetupFailureLocked(machine, id string, err error, now ti
 	if !supervisequeue.SetupNoticeDue(code, b.setup.Fails(id)) || !s.relayLocked(context.Background()) {
 		return wait, nil
 	}
-	next, newly := supervisequeue.MarkSetupNotice(b.st.SetupNotified, id, code)
-	if !newly {
+	next, owner := supervisequeue.MarkSetupNotice(b.st.SetupNotified, id, code)
+	next, senders := supervisequeue.HeldSenders(next, id, code, b.st.Queue[id], relayMsg.sentBy)
+	if !owner && len(senders) == 0 {
 		return wait, nil
 	}
 	b.st.SetupNotified = next
 	s.saveRelayBestEffortLocked()
-	return wait, func(ctx context.Context) { s.reportRelaySetupHeld(ctx, machine, id, code, err) }
+	return wait, func(ctx context.Context) {
+		if owner {
+			s.reportRelaySetupHeld(ctx, machine, id, code, err)
+		}
+		for _, msg := range senders {
+			go s.tellRelayRefused(ctx, machine, id, msg, code, true) // each may be a send of its own
+		}
+	}
 }
 func (s *Service) scheduleQueuedRetry(machine, id string, err error) {
 	if machine == "" || id == "" || err == nil || errors.Is(err, safetyrefusal.ErrWaits) {

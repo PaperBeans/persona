@@ -260,8 +260,10 @@ func humanReason(p *assistantwire.RolePipeline, facts TaskFacts, effective assis
 			return i18n.T(lang, "assistant-role_pipeline.reason_receipt_missing_escalated", args("max", fmt.Sprintf("%d", n.Max)))
 		}
 		// Only while that attempt is what blocked it: a later start may be the one that is waited for.
-		if n := len(p.Attempts); n > 0 && p.Attempts[n-1].NotStarted == assistantwire.RolePipelineNoReadonlyAgent && p.Attempts[n-1].At.Equal(p.BlockedAt) {
-			return i18n.T(lang, "assistant-role_pipeline.reason_no_readonly_agent", args())
+		if n := len(p.Attempts); n > 0 && p.Attempts[n-1].At.Equal(p.BlockedAt) {
+			if key := notStartedReason(p.Attempts[n-1].NotStarted, p.Attempts[n-1].StartRefusal); key != "" {
+				return i18n.T(lang, key, args())
+			}
 		}
 		return i18n.T(lang, "assistant-role_pipeline.reason_blocked", args())
 	case assistantwire.RolePipelineEffectiveStateInterrupted:

@@ -400,6 +400,8 @@ func TestRuntimeStyleInstructionsJoinPolicyAndNeverRefuse(t *testing.T) {
 	if st, _ := n.state.get(sid); st.SupervisionInstructions != policy || st.StyleInstructions != testToneCard {
 		t.Fatalf("state mixed the policy and the card: %+v", st)
 	}
+	// The card can change only at an opening refresh.
+	n.contextCompacted(sid)
 	_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{{"session_id": sid, "cwd": dir, "status": "working"}}})
 	waitFor(t, "session working", func() bool { return listed(t, n)[sid].Status == "working" })
 	if err := send("New card while working", ""); err != nil {

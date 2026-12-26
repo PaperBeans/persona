@@ -33,7 +33,8 @@ func Current(ctx context.Context, d Deps, id string, req *Request) error {
 	if !req.Valid() {
 		return changed("incomplete automatic resume fence")
 	}
-	if cause := d.StopCause(id); cause == proto.StopUser || cause == proto.StopExit {
+	cause := d.StopCause(id)
+	if cause.UserStopped() {
 		return changed("the owner stopped the turn")
 	}
 	if alive, _, _ := d.ProcState(id); alive {
@@ -59,9 +60,9 @@ func Current(ctx context.Context, d Deps, id string, req *Request) error {
 	if err := d.Refresh(id, f); err != nil {
 		return err
 	}
-	items, hasMore := ScopeItems(f)
+	items, _ := ScopeItems(f)
 	items = d.EchoTag(id, items)
-	boundary, reason := transcript.AssessTurnResume(items, hasMore, req.OwnerID(), req.OwnerHash())
+	boundary, reason := transcript.AssessTurnResumeWithCause(items, req.OwnerID(), req.OwnerHash(), cause, false)
 	if reason != transcript.TurnResumeEligible || boundary.LastItemID() != req.After() {
 		return changed(reason)
 	}

@@ -9,7 +9,6 @@ import (
 	"slices"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/kbwire"
@@ -295,10 +294,9 @@ func (e *Engine) forgetTrash(chats, people, posts []string, items map[string]boo
 				slices.ContainsFunc(p.Moments, func(m ProjectMoment) bool { return slices.Contains(posts, m.ID) })
 		}
 		if !hit {
-			raw, _ := os.ReadFile(e.Store.trashPath(id, "project", "log.md"))
-			for _, l := range strings.Split(string(raw), "\n") {
-				if rest, ok := strings.CutPrefix(l, "- "); ok {
-					if parts := strings.SplitN(rest, " · ", 3); len(parts) == 3 && names[parts[1]] {
+			if lines, ok := readProjectLogLinesFromDir(e.Store.trashPath(id, "project")); ok {
+				for _, l := range lines {
+					if forgottenLogLine(l, names) {
 						hit = true
 						break
 					}

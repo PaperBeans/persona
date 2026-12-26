@@ -230,9 +230,13 @@ test('busy role change is refused without altering disk policy; same policy whil
       supervision_instructions: 'BUSY_POLICY_V2',
       client_msg_id: 'busy-change',
     }),
-    (err) => err.code === 'busy',
+    { code: 'busy', data: { delivered: 'none', retryable: true } },
   )
   assert.equal(readPolicy(env.policyRoot, raw), policyV1, 'failed busy change must leave on-disk policy untouched')
+
+  await assert.rejects(n.peer.call('session.send', {
+    session_id: pid, text: 'Invalid policy', supervision_instructions: 42,
+  }), { code: SUPERVISION_ERROR_CODE, data: { delivered: 'none', retryable: false } })
 
   // Sending with the SAME policy while busy queues cleanly without error.
   await n.peer.call('session.send', {
@@ -249,6 +253,14 @@ test('busy role change is refused without altering disk policy; same policy whil
   assert.equal(received(env.record).filter((m) => m.ended === raw).length, 1)
   assert.equal(received(env.record).filter((m) => m.method === 'session/prompt').length, 1)
   assert.equal(readPolicy(env.policyRoot, raw), policyV1)
+
+  await n.peer.call('session.send', {
+    session_id: pid, text: 'change policy now', assistant: true,
+    supervision_instructions: 'BUSY_POLICY_V2', client_msg_id: 'busy-change',
+  })
+  await until('retried prompt finished', () => received(env.record).filter(m => m.ended === raw).length === 2, SLOW)
+  assert.equal(received(env.record).filter(m => m.method === 'session/prompt').length, 2)
+  assert.equal(readPolicy(env.policyRoot, raw), 'BUSY_POLICY_V2')
 })
 
 test('ordinary Assistant turns omit optional memory on ACP without directory support', async (t) => {
@@ -319,7 +331,7 @@ test('fail closed when agy acp does not advertise additionalDirectories; ordinar
       supervision_instructions: 'SUPERVISION_ONLY',
       client_msg_id: 'sup-fail',
     }),
-    (err) => err.code === SUPERVISION_ERROR_CODE,
+    { code: SUPERVISION_ERROR_CODE, data: { delivered: 'none', retryable: false } },
   )
   assert.equal(received(env.record).filter((m) => m.method === 'session/prompt').length, promptsBefore, 'prompt must never run when policy cannot be applied')
   assert.equal(existsSync(policyDirOf(env.policyRoot, raw)), false)
@@ -380,7 +392,7 @@ test('fail closed on unwritable policyRoot, oversized policy (>48KB), and roll b
       supervision_instructions: tooBig,
       client_msg_id: 'too-big',
     }),
-    (err) => err.code === SUPERVISION_ERROR_CODE,
+    { code: SUPERVISION_ERROR_CODE, data: { delivered: 'none', retryable: false } },
   )
   assert.equal(readPolicy(sizeEnv.policyRoot, raw), 'INITIAL_OK', 'oversized policy leaves previous valid policy intact')
   assert.equal(received(sizeEnv.record).filter((m) => m.method === 'session/prompt').length, 0)

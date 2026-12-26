@@ -316,3 +316,20 @@ func W123RunnerHandOff(sink W123RunnerAttachSink, within time.Duration) (uint64,
 	sink.W123StreamHalt()
 	return sink.W123StreamCursor(), true
 }
+
+// SignalStop stops a runner or direct child. An interactive shell in its
+// startup files ignores TERM and could launch the assistant after teardown.
+func SignalStop(force, runner bool, exited <-chan struct{}, signal func(bool)) {
+	signal(force)
+	if !force && (runner || exited != nil) {
+		go func() {
+			timer := time.NewTimer(5 * time.Second)
+			defer timer.Stop()
+			select {
+			case <-exited:
+			case <-timer.C:
+				signal(true)
+			}
+		}()
+	}
+}

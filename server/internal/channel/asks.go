@@ -49,6 +49,10 @@ type Ask struct {
 	AwayAt time.Time `json:"away_at,omitzero"`
 	// Text is what was sent to ask it, to say it again. Empty on an ask kept from before.
 	Text string `json:"text,omitempty"`
+	// Refused: the core takes no yes to its card from a channel (ReplyRefused), so it is answered elsewhere: refusedInApp
+	// or refusedInTerminal. It waits all the same, with Later, so that a yes, a no or a number meant for it reaches no
+	// earlier question; ReadAnswer then says where to go. Empty: a reply answers it.
+	Refused string `json:"refused,omitempty"`
 }
 
 // NewAsk is ix as something to ask in channel.
@@ -88,8 +92,8 @@ func AskHead(l i18n.Lang, a *Ask) string {
 	return ""
 }
 
-// AskText is the text asking ix in l (it fills in a's options); false when it cannot be answered in a channel (the
-// text then says where).
+// AskText is the text asking ix in l (it fills in a's options); false when a does not wait for a reply in the channel
+// (the text then says where it is answered). A card ReplyRefused also says where, but waits (Ask.Refused).
 func AskText(l i18n.Lang, ix proto.Interaction, a *Ask) (string, bool) {
 	head := AskHead(l, a)
 	switch {
@@ -97,6 +101,8 @@ func AskText(l i18n.Lang, ix proto.Interaction, a *Ask) (string, bool) {
 		return head + ToReadText(ix) + "\n\n" + i18n.T(l, "card-answer_in.orca"), false
 	case len(ix.Fields) > 0:
 		return head + i18n.T(l, "channel-asks.fields_in_app", i18n.Args{"summary": FirstLine(ix.Summary)}), false
+	case ReplyRefused(ix):
+		return head + refuse(l, ix, a), true
 	case ix.Kind == proto.IxPermission:
 		what := strings.TrimSpace(ix.Summary)
 		if what == "" {
@@ -111,10 +117,9 @@ func AskText(l i18n.Lang, ix proto.Interaction, a *Ask) (string, bool) {
 	case ix.Kind == proto.IxQuestion && len(ix.Questions) > 0:
 		return head + QuestionText(l, a, 0), true
 	case ix.Kind == proto.IxScreen && ix.Dialog != nil && len(ix.Dialog.Options) > 0 && !ix.Dialog.Multi:
-		a.Options = nil
+		a.numberOptions(ix)
 		var lines []string
 		for i, o := range ix.Dialog.Options {
-			a.Options = append(a.Options, o.Key)
 			lines = append(lines, fmt.Sprintf("%d. %s", i+1, o.Label))
 		}
 		q := strings.TrimSpace(ix.Dialog.Question)
@@ -124,6 +129,16 @@ func AskText(l i18n.Lang, ix proto.Interaction, a *Ask) (string, bool) {
 		return head + i18n.T(l, "channel-asks.screen", i18n.Args{"question": Clip(q, 1500), "options": strings.Join(lines, "\n")}), true
 	}
 	return head + i18n.T(l, "channel-asks.other", i18n.Args{"summary": FirstLine(ix.Summary)}), false
+}
+
+// numberOptions keeps the keys of ix's dialog's options, in the order a reply numbers them.
+func (a *Ask) numberOptions(ix proto.Interaction) {
+	a.Options = nil
+	if ix.Dialog != nil {
+		for _, o := range ix.Dialog.Options {
+			a.Options = append(a.Options, o.Key)
+		}
+	}
 }
 
 // ToReadText is what ix, a card to read, asks: its question with the choices under it, its plan, or what it wants to run.
@@ -184,8 +199,11 @@ func QuestionText(l i18n.Lang, a *Ask, i int) string {
 }
 
 // StillAsks says again what a waits for, as it was asked: the question it is at now, or its card's text. For an ask kept
-// from before Text, no more than which conversation asks; "" when that is not known either.
+// from before Text, no more than which conversation asks; "" when that is not known either, or no reply answers it.
 func StillAsks(l i18n.Lang, a *Ask) string {
+	if a.Refused != "" { // no reply answers it
+		return ""
+	}
 	if step := min(a.Step, len(a.Questions)-1); a.Kind == proto.IxQuestion && step >= 0 {
 		return AskHead(l, a) + QuestionText(l, a, step)
 	}
@@ -295,6 +313,9 @@ var TypedAnswerKinds = []string{proto.IxPermission, proto.IxPlan, proto.IxScreen
 // not answer it (again). A question of several takes one answer per message: a.Step moves on, and the caller asks
 // QuestionText(l, a, a.Step) next.
 func ReadAnswer(l i18n.Lang, a *Ask, text string) (r proto.Resolution, done bool, again string) {
+	if a.Refused != "" {
+		return r, false, AskHead(l, a) + refusedWhere(l, a)
+	}
 	t, f := true, false
 	switch a.Kind {
 	case proto.IxPermission:

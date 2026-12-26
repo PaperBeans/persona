@@ -214,9 +214,9 @@ func (m *botChatMeta) same(o *botChatMeta) bool {
 // orcaBotsState is the bridge's part for the bots.
 type orcaBotsState struct {
 	mu        sync.Mutex
-	wg        sync.WaitGroup
-	at        time.Time // when the bots were last read
-	running   bool      // a read is under way
+	wg        sync.WaitGroup // the goroutines that read the bots, put their questions up and send answers: Run waits
+	at        time.Time      // when the bots were last read
+	running   bool           // a read is under way
 	asks      map[string]*orcaItemAsk
 	known     sync.Once  // asks has what the bridge before this one kept (knownItems)
 	keeping   sync.Mutex // one keepItems at a time; taken before mu
@@ -500,7 +500,7 @@ func (b *Bridge) offerItem(ctx context.Context, key, bot, persona string, it pro
 	b.bots.asks[key] = mine
 	if m := mine.answer; m != nil {
 		b.bots.mu.Unlock()
-		go b.sendItemMessage(ctx, key, mine, *m)
+		b.bots.wg.Go(func() { b.sendItemMessage(ctx, key, mine, *m) })
 		return
 	}
 	ix := orcaItemInteraction(persona, it)
@@ -509,7 +509,7 @@ func (b *Bridge) offerItem(ctx context.Context, key, bot, persona string, it pro
 	up, cancel := context.WithCancel(ctx)
 	mine.cancel = cancel
 	b.bots.mu.Unlock()
-	go func() {
+	b.bots.wg.Go(func() {
 		defer cancel()
 		// Taken down, the card is withdrawn, and the ask goes on until the hub says how it ended: the owner may have
 		// answered it a moment before.
@@ -533,7 +533,7 @@ func (b *Bridge) offerItem(ctx context.Context, key, bot, persona string, it pro
 		default:
 			b.answerItem(ctx, key, mine, it, ix.ID, text)
 		}
-	}()
+	})
 }
 
 // itemCardEnded notes that the hub said how a's card ended, with an answer or without. false: there is nothing more to

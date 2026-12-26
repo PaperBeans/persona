@@ -1306,6 +1306,8 @@ button:disabled { cursor: default; }
   &:not(:has(.code-block, pre, .md-table, .md-table-wrap, table, .katex-display, img, .card-ui)) {
     max-width: 65ch;
     &:where([data-chat-scroll] [data-answer] > .prose-j:lang(zh) *) { max-width: 42ic; }
+    /* Wide is an explicit choice to use the whole column. */
+    &:where(:root[data-chat-width="wide"] [data-chat-scroll] *) { max-width: none; }
   }
 }
 .prose-j :is(h1, h2, h3, h4) { font-weight: 600; }

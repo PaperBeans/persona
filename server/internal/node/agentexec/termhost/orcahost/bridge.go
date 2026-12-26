@@ -820,6 +820,13 @@ func (b *Bridge) ask(ctx context.Context, key string, mine *orcaAsk, persona str
 		}
 		from := ""
 		b.mu.Lock()
+		// Another card may have taught us who takes answers since this one went up.
+		// Let prompts replace it with a card to read if Orca is still waiting.
+		if b.answers.inOrca && b.answers.runtime == b.c.RuntimeID() {
+			b.mu.Unlock()
+			again(func(a *orcaAsk) { a.failed, a.attempt, a.retryAt = "", a.attempt+1, b.now() })
+			return
+		}
 		if head := b.heads[orca]; head != nil {
 			from = orcaRowMode(head.opts)
 		}

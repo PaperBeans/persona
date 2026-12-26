@@ -29,16 +29,24 @@ func TestUnimplementedContractOperationsAndResolvedQueryAreRejected(t *testing.T
 	}
 	beforeBytes := append([]byte(nil), initialResp.Body.Bytes()...)
 
-	// ?resolved=<host> is explicitly rejected before ui_placements_resolved_v1 is implemented.
-	for _, path := range []string{
-		assistantwire.UIPlacementsPath + "?resolved=web",
-		assistantwire.UIPlacementsPath + "?view=" + assistantwire.CapabilityUIPlacementsEntryPresentationV1 + "&resolved=web",
-	} {
-		w := uiPlacementRequest(mux, http.MethodGet, path, "home-hub", "full", nil)
-		got := response[assistantwire.UIPlacementRejection](t, w, http.StatusBadRequest)
-		if got.Code != assistantwire.UIPlacementRejectCodeInvalidOperation || got.Reread {
-			t.Fatalf("GET %s rejection = %+v, want invalid_operation without reread", path, got)
-		}
+	// ?resolved=<host> without entry-presentation view is invalid_operation; with a valid view but without an
+	// injected released catalog, the route returns 503 ui_placements_unavailable rather than silently falling back.
+	wMissingView := uiPlacementRequest(mux, http.MethodGet, assistantwire.UIPlacementsPath+"?resolved=web", "home-hub", "full", nil)
+	gotMissingView := response[assistantwire.UIPlacementRejection](t, wMissingView, http.StatusBadRequest)
+	if gotMissingView.Code != assistantwire.UIPlacementRejectCodeInvalidOperation || gotMissingView.Reread {
+		t.Fatalf("GET ?resolved=web rejection = %+v, want invalid_operation without reread", gotMissingView)
+	}
+	wUninjected := uiPlacementRequest(mux, http.MethodGet,
+		assistantwire.UIPlacementsPath+"?view="+assistantwire.CapabilityUIPlacementsEntryPresentationV1+"&resolved=web",
+		"home-hub", "full", nil)
+	var uninjectedErr struct {
+		Code string `json:"code"`
+	}
+	uninjectedErr = response[struct {
+		Code string `json:"code"`
+	}](t, wUninjected, http.StatusServiceUnavailable)
+	if uninjectedErr.Code != assistantwire.CodeUIPlacementsUnavailable {
+		t.Fatalf("GET uninjected ?resolved=web code = %q, want %q", uninjectedErr.Code, assistantwire.CodeUIPlacementsUnavailable)
 	}
 
 	// apply_plan and take_over_timeline are explicitly rejected before server implementation, alone or mixed.

@@ -87,6 +87,36 @@ it("measures prose without constraining the ancestors of wide blocks", () => {
   expect(properties(".prose-j table")["overflow-x"]).toBe("auto");
 });
 
+it("lifts the prose measure in conversations only at the Wide chat width", () => {
+  const measure = css.nodes.find(node => node.type === "rule" && node.selector.startsWith(".prose-j :is(p, li, blockquote, h1"));
+  const caps: { selector: string; value: string }[] = [];
+  if (measure?.type === "rule") measure.walkDecls("max-width", decl => {
+    if (decl.parent?.type === "rule") caps.push({ selector: decl.parent.selector, value: decl.value });
+  });
+  const root = document.documentElement;
+  const host = document.createElement("div");
+  host.innerHTML = '<div data-chat-scroll><div data-answer><div class="prose-j"><p></p></div></div></div><div class="prose-j"><p></p></div>';
+  document.body.append(host);
+  // Every nested override is one :where(), so they tie on specificity and the last match wins.
+  const cap = (el: Element) => caps.filter(({ selector }) => selector.startsWith("&:not(") || el.matches(selector.replace("&", ""))).at(-1)?.value;
+  const [reply, outside] = host.querySelectorAll("p");
+  const lang = root.lang;
+  try {
+    for (const [language, normal] of [["en", "65ch"], ["zh-Hans", "42ic"]]) {
+      root.lang = language;
+      for (const [width, expected] of [[undefined, normal], ["focus", normal], ["wide", "none"]]) {
+        if (width) root.dataset.chatWidth = width; else delete root.dataset.chatWidth;
+        expect(cap(reply)).toBe(expected);
+        expect(cap(outside)).toBe("65ch");
+      }
+    }
+  } finally {
+    delete root.dataset.chatWidth;
+    root.lang = lang;
+    host.remove();
+  }
+});
+
 it("keeps the more specific first-child reset and later compact overrides", () => {
   const margins = ["1.5em 0 .45em", "1.4em 0 .4em", "1.2em 0 .35em", "1.15em 0 .25em"];
   const compact = ".prose-compact :is(p, ul, ol, blockquote, pre, table, h1, h2, h3, h4, h5, h6)";

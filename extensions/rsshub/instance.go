@@ -30,14 +30,32 @@ var (
 
 var errAddress = errors.New("RSSHub 实例要是 https 网址；同一台机器上的实例（127.0.0.1、localhost、[::1]）可以用 http")
 
+// canonicalHost normalizes a host for comparison: lower case, without IPv6 brackets
+// and without the root-label trailing dot(s). "localhost." and "host.example." name
+// the same host as their dotless forms.
+func canonicalHost(h string) string {
+	h = strings.ToLower(strings.TrimSpace(h))
+	h = strings.Trim(h, "[]")
+	for strings.HasSuffix(h, ".") {
+		h = strings.TrimSuffix(h, ".")
+	}
+	return h
+}
+
 // isLoopbackHost reports whether h names this machine's loopback: 127.0.0.1 (any 127/8), localhost or ::1.
 func isLoopbackHost(h string) bool {
-	h = strings.ToLower(strings.TrimSuffix(strings.Trim(strings.TrimSpace(h), "[]"), "."))
+	h = canonicalHost(h)
 	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
 		return true
 	}
 	ip := net.ParseIP(h)
 	return ip != nil && ip.IsLoopback()
+}
+
+// isSandboxHost reports whether h is the hub's sandbox egress host, ignoring a
+// trailing root dot.
+func isSandboxHost(h string) bool {
+	return canonicalHost(h) == sandboxHost
 }
 
 // instance is the RSSHub instance the settings name.
@@ -221,7 +239,7 @@ func feedAddressOK(u *url.URL) error {
 		return fmt.Errorf("订阅源只能是 http(s) 网址")
 	}
 	h := u.Hostname()
-	if isLoopbackHost(h) || strings.EqualFold(h, sandboxHost) {
+	if isLoopbackHost(h) || isSandboxHost(h) {
 		return errors.New("本机的订阅源要通过设置里的「RSSHub 服务地址」来读")
 	}
 	if ip := net.ParseIP(h); ip != nil && blockedIP(ip) {

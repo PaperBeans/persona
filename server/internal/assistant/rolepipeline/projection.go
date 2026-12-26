@@ -532,6 +532,9 @@ func cmpOr(a, b string) string {
 
 // StageMessage renders the compact handoff an advancing stage receives on an existing or newly started Agent.
 func StageMessage(p *assistantwire.RolePipeline, stageIndex int, locale, title, notes string) string {
+	if p == nil || stageIndex < 0 || stageIndex >= len(p.Stages) {
+		return ""
+	}
 	language := answerlang.Of(locale)
 	stage := p.Stages[stageIndex]
 	var rework *assistantwire.RolePipelineRework

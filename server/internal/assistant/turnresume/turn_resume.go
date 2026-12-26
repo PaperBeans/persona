@@ -232,17 +232,23 @@ func (c *Component) reconcile(ctx context.Context, t db.TurnExecution, end *prot
 	}
 	failure, failureKind := "", "" // the error the conversation rests with, unless the restart itself stopped it
 	row, listed := c.host.HistorySession(ctx, active.MachineID, active.SessionID)
+	cause := proto.StopUnknown
 	if listed {
 		if row.IsDeleted() {
 			return
 		}
-		if row.Capabilities == nil || row.Capabilities.StopCause != proto.StopRestart {
-			failure, failureKind = turnerr.LatestTurnError(row)
+		if row.Capabilities != nil {
+			cause = row.Capabilities.StopCause
 		}
-		if row.Capabilities != nil && (row.Capabilities.StopCause == proto.StopUser || row.Capabilities.StopCause == proto.StopExit) {
-			c.finish(ctx, t, db.TurnCancelled, db.TurnClaimStop)
-			return
-		}
+	}
+	// An end event can precede the history update. Neither source may
+	// override an explicit stop in the other.
+	if endEvent && end.Capabilities != nil && !cause.UserStopped() && end.Capabilities.StopCause != proto.StopUnknown {
+		cause = end.Capabilities.StopCause
+	}
+	if cause.UserStopped() {
+		c.finish(ctx, t, db.TurnCancelled, db.TurnClaimStop)
+		return
 	}
 	var execution proto.AssistantExecution
 	if !endEvent {
@@ -254,8 +260,19 @@ func (c *Component) reconcile(ctx context.Context, t db.TurnExecution, end *prot
 			execution.Source == "runtime" && !execution.RuntimeConnected) {
 			return
 		}
+		// The startup sweep can run before the first refreshed history list.
+		if execution.StopCause.UserStopped() {
+			c.finish(ctx, t, db.TurnCancelled, db.TurnClaimStop)
+			return
+		}
+		if execution.StopCause != proto.StopUnknown {
+			cause = execution.StopCause
+		}
 	}
-	pageItems, hasMore, pageOK := c.fetchScope(ctx, active.MachineID, active.SessionID, strings.TrimPrefix(t.ClientMsgID, transcript.SystemTurnClientIDPrefix))
+	if listed && cause != proto.StopRestart {
+		failure, failureKind = turnerr.LatestTurnError(row)
+	}
+	pageItems, _, pageOK := c.fetchScope(ctx, active.MachineID, active.SessionID, strings.TrimPrefix(t.ClientMsgID, transcript.SystemTurnClientIDPrefix))
 	if !pageOK {
 		return
 	}
@@ -263,12 +280,10 @@ func (c *Component) reconcile(ctx context.Context, t db.TurnExecution, end *prot
 		if t.State == db.TurnResuming {
 			return transcript.AssessTurnResumeSettled(items, t.ClientMsgID, int(t.CheckpointSeq), t.OwnerTextHash, transcript.AutoResumeClientIDPrefix+t.ClaimToken)
 		}
-		if !transcript.IsSystemTurnID(t.ClientMsgID) {
-			// The ordinary missing-reply prompt may have reached the node just
-			// before the restart. Its answer belongs to the same owner input.
-			return transcript.AssessTurnResumeSettled(items, t.ClientMsgID, 0, t.OwnerTextHash, "")
-		}
-		return transcript.AssessTurnResume(items, hasMore, t.ClientMsgID, t.OwnerTextHash)
+		// An ordinary missing-reply prompt before restart belongs to the
+		// same owner input. System turns require a fresh opening.
+		settled := !transcript.IsSystemTurnID(t.ClientMsgID)
+		return transcript.AssessTurnResumeWithCause(items, t.ClientMsgID, t.OwnerTextHash, cause, settled)
 	}
 	boundary, reason := assess(pageItems)
 	if reason == transcript.TurnResumeNoOwner && len(t.OwnerTextHash) == 32 && c.hydrateTruncatedUserItems(ctx, active.MachineID, active.SessionID, pageItems, !transcript.IsSystemTurnID(t.ClientMsgID)) {
@@ -299,8 +314,7 @@ func (c *Component) reconcile(ctx context.Context, t db.TurnExecution, end *prot
 	if endEvent {
 		// A stop during teardown leaves the row for startup, as does a synthetic no-output
 		// or stopped error. Only the startup sweep can dispatch.
-		if reason != transcript.TurnResumeEligible || ctx.Err() != nil ||
-			end.Capabilities != nil && end.Capabilities.StopCause == proto.StopRestart {
+		if reason != transcript.TurnResumeEligible || ctx.Err() != nil || cause == proto.StopRestart {
 			return
 		}
 		switch {

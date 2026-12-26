@@ -137,6 +137,7 @@ internal fun InterfaceLayoutSettingsPage(
                     item("conversation-header-placement") { ConversationHeaderPlacementSettings(editor, collapsible = true) }
                     item("message-footer-placement") { MessagePlacementSettings(editor) }
                     item("message-process-block-placement") { MessageProcessBlockPlacementSettings(editor) }
+                    item("timeline-placement") { TimelinePlacementSettings(editor) }
                 }
                 if (hasPrompts) item("saved-prompt-placement") { SavedPromptPlacementSettings(assistantName, collapsible = true) }
             }
@@ -862,7 +863,7 @@ data class PlacementRow(
     val choiceLabels: Map<UIPlacementVisibility, String>? = null,
 )
 
-private data class PlacementMoves(val up: (() -> Unit)?, val down: (() -> Unit)?)
+internal data class PlacementMoves(val up: (() -> Unit)?, val down: (() -> Unit)?)
 
 @Composable
 private fun PlacementSettingsSection(
@@ -931,77 +932,205 @@ private fun PlacementSettingsSection(
     Column {
         if (!collapsible && groupReset.isEmpty()) JSectionHeader(title)
         if (scopeHint != null) Text(scopeHint, style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink2)
-        val status = when {
-            saving || state.access == UIPlacementAccess.Saving -> R.string.settings_layout_saving
-            state.access == UIPlacementAccess.Loading -> R.string.settings_layout_loading
-            state.access == UIPlacementAccess.Unsupported -> R.string.settings_layout_unsupported
-            state.access == UIPlacementAccess.ReadOnly -> R.string.settings_layout_read_only
-            state.access == UIPlacementAccess.Unavailable -> R.string.settings_layout_unavailable
-            result == UIPlacementEditResult.Conflict -> R.string.settings_layout_conflict
-            result == UIPlacementEditResult.Failed -> R.string.settings_layout_failed
+        val fallbackStatus = when {
             rows.isEmpty() && privatePrompts -> R.string.settings_layout_prompt_empty
             rows.isNotEmpty() && rows.all { it.target == null } -> R.string.settings_layout_unsupported
             else -> null
         }
-        if (status != null) {
-            Spacer(Modifier.height(Tokens.Space.s))
-            val feedback = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-            if (status == R.string.settings_layout_unavailable) {
-                JNotice(stringResource(status), feedback, status = Status.Offline,
-                    actionLabel = stringResource(R.string.settings_retry_read), onAction = editor::refresh)
-            } else {
-                Text(stringResource(status), feedback, style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink2)
-            }
+        PlacementStatusFeedback(
+            saving = saving,
+            state = state,
+            result = result,
+            fallbackStatus = fallbackStatus,
+            onRetry = editor::refresh,
+        )
+        val sectionItems = rows.map { row ->
+            val value = row.choiceLabels?.get(row.choice) ?: labels.getValue(row.choice)
+            val actions = moves(row)
+            PlacementSectionItem(
+                id = row.id,
+                title = row.title,
+                value = value,
+                enabled = ready && row.target != null,
+                onClick = { editing = row.id },
+                forceSubtitle = actions != null,
+                trailing = actions?.let { { PlacementMoveButtons(row.title, it, ready) } },
+                extraContent = row.modelDisplay?.let { display -> { display(ready, ::save) } },
+            )
         }
-        if (rows.isNotEmpty()) Spacer(Modifier.height(Tokens.Space.s))
-        val stacked = LocalDensity.current.fontScale >= 1.3f
-        val groupSize = rows.size + if (restore != null || groupReset.isNotEmpty()) 1 else 0
-        rows.forEachIndexed { index, row ->
-            key(row.id) {
-                JGroupItem(GroupPosition.of(index, groupSize)) {
-                    val value = row.choiceLabels?.get(row.choice) ?: labels.getValue(row.choice)
-                    val actions = moves(row)
-                    val useSubtitle = stacked || actions != null
-                    JRow(row.title, value = value.takeUnless { useSubtitle }, subtitle = value.takeIf { useSubtitle },
-                        titleLines = Int.MAX_VALUE, enabled = ready && row.target != null, onClick = { editing = row.id },
-                        trailing = actions?.let { { PlacementMoveButtons(row.title, it, ready) } })
-                    row.modelDisplay?.invoke(ready, ::save)
-                }
-            }
-        }
-        if (restore != null || groupReset.isNotEmpty()) JGroupItem(GroupPosition.of(rows.size, groupSize)) {
-            val resetLabel = if (groupReset.isEmpty()) stringResource(R.string.settings_layout_restore_section)
-                else stringResource(R.string.settings_layout_restore_page, title)
-            JRow(resetLabel, titleLines = 2, enabled = ready, chevron = false,
-                onClick = { if (groupReset.isEmpty()) save(restore) else save(groupReset) })
-        }
+        val resetLabel = if (restore != null || groupReset.isNotEmpty()) {
+            if (groupReset.isEmpty()) stringResource(R.string.settings_layout_restore_section)
+            else stringResource(R.string.settings_layout_restore_page, title)
+        } else null
+        PlacementOptionGroup(
+            items = sectionItems,
+            ready = ready,
+            resetLabel = resetLabel,
+            onReset = if (resetLabel != null) {
+                { if (groupReset.isEmpty()) save(restore) else save(groupReset) }
+            } else null,
+        )
     }
     if (picked != null && target != null && ready) {
         val actions = moves(picked)
-        JActionSheet(
+        val choices = picked.choices ?: if (picked.id in inlineOnlyPlacements) {
+            listOf(UIPlacementVisibility.Pinned, UIPlacementVisibility.Hidden)
+        } else UIPlacementVisibility.ALL
+        val choiceLabels = picked.choiceLabels ?: labels
+        PlacementChoiceSheet(
             title = picked.title,
-            onDismiss = { editing = null },
-            multilineActions = true,
-            actions = buildList {
-                val choices = picked.choices ?: if (picked.id in inlineOnlyPlacements) {
-                    listOf(UIPlacementVisibility.Pinned, UIPlacementVisibility.Hidden)
-                } else UIPlacementVisibility.ALL
-                val choiceLabels = picked.choiceLabels ?: labels
-                choices.forEach { choice ->
-                    add(JAction(choiceLabels[choice] ?: labels.getValue(choice), checked = picked.choice == choice,
-                        enabled = picked.choice != choice || !target.hasOverride, onClick = { save(target.change(choice)) }))
-                }
-                actions?.up?.let {
-                    add(JAction(stringResource(R.string.settings_layout_move_up), separatorBefore = true, onClick = it))
-                }
-                actions?.down?.let {
-                    add(JAction(stringResource(R.string.settings_layout_move_down), separatorBefore = actions.up == null, onClick = it))
-                }
-                add(JAction(stringResource(R.string.settings_layout_restore),
-                    enabled = target.hasOverride, separatorBefore = true, onClick = { save(target.change(null)) }))
+            options = choices.map { choice ->
+                PlacementChoiceOption(
+                    label = choiceLabels[choice] ?: labels.getValue(choice),
+                    checked = picked.choice == choice,
+                    enabled = picked.choice != choice || !target.hasOverride,
+                    onSelect = { save(target.change(choice)) },
+                )
             },
+            onDismiss = { editing = null },
+            moves = actions,
+            restoreEnabled = target.hasOverride,
+            onRestore = { save(target.change(null)) },
         )
     }
+}
+
+internal data class PlacementSectionItem(
+    val id: Any,
+    val title: String,
+    val value: String,
+    val enabled: Boolean,
+    val onClick: () -> Unit,
+    val forceSubtitle: Boolean = false,
+    val trailing: (@Composable () -> Unit)? = null,
+    val extraContent: (@Composable () -> Unit)? = null,
+)
+
+internal data class PlacementChoiceOption(
+    val label: String,
+    val checked: Boolean,
+    val enabled: Boolean,
+    val onSelect: () -> Unit,
+)
+
+internal fun placementAccessStatusMessage(access: UIPlacementAccess): Int? = when (access) {
+    UIPlacementAccess.Saving -> R.string.settings_layout_saving
+    UIPlacementAccess.Loading -> R.string.settings_layout_loading
+    UIPlacementAccess.Unsupported -> R.string.settings_layout_unsupported
+    UIPlacementAccess.ReadOnly -> R.string.settings_layout_read_only
+    UIPlacementAccess.Unavailable -> R.string.settings_layout_unavailable
+    UIPlacementAccess.Ready -> null
+}
+
+@Composable
+internal fun PlacementStatusFeedback(
+    saving: Boolean,
+    state: UIPlacementEditorState,
+    result: UIPlacementEditResult?,
+    fallbackStatus: Int? = null,
+    onRetry: () -> Unit,
+) {
+    val status = when {
+        saving -> R.string.settings_layout_saving
+        else -> placementAccessStatusMessage(state.access) ?: when (result) {
+            UIPlacementEditResult.Conflict -> R.string.settings_layout_conflict
+            UIPlacementEditResult.Failed -> R.string.settings_layout_failed
+            else -> fallbackStatus
+        }
+    }
+    if (status != null) {
+        Spacer(Modifier.height(Tokens.Space.s))
+        val feedback = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+        if (status == R.string.settings_layout_unavailable) {
+            JNotice(
+                stringResource(status),
+                feedback,
+                status = Status.Offline,
+                actionLabel = stringResource(R.string.settings_retry_read),
+                onAction = onRetry,
+            )
+        } else {
+            Text(stringResource(status), feedback, style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink2)
+        }
+    }
+}
+
+@Composable
+internal fun PlacementOptionGroup(
+    items: List<PlacementSectionItem>,
+    ready: Boolean,
+    resetLabel: String? = null,
+    onReset: (() -> Unit)? = null,
+) {
+    val hasReset = resetLabel != null && onReset != null
+    val groupSize = items.size + if (hasReset) 1 else 0
+    if (items.isNotEmpty()) Spacer(Modifier.height(Tokens.Space.s))
+    val stacked = LocalDensity.current.fontScale >= 1.3f
+    items.forEachIndexed { index, item ->
+        key(item.id) {
+            JGroupItem(GroupPosition.of(index, groupSize)) {
+                val useSubtitle = stacked || item.forceSubtitle
+                JRow(
+                    item.title,
+                    value = item.value.takeUnless { useSubtitle },
+                    subtitle = item.value.takeIf { useSubtitle },
+                    titleLines = Int.MAX_VALUE,
+                    enabled = item.enabled,
+                    onClick = item.onClick,
+                    trailing = item.trailing,
+                )
+                item.extraContent?.invoke()
+            }
+        }
+    }
+    if (hasReset) {
+        JGroupItem(GroupPosition.of(items.size, groupSize)) {
+            JRow(
+                resetLabel!!,
+                titleLines = 2,
+                enabled = ready,
+                chevron = false,
+                onClick = onReset!!,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun PlacementChoiceSheet(
+    title: String,
+    options: List<PlacementChoiceOption>,
+    onDismiss: () -> Unit,
+    moves: PlacementMoves? = null,
+    restoreEnabled: Boolean? = null,
+    onRestore: (() -> Unit)? = null,
+) {
+    JActionSheet(
+        title = title,
+        onDismiss = onDismiss,
+        multilineActions = true,
+        actions = buildList {
+            options.forEach { option ->
+                add(JAction(option.label, checked = option.checked, enabled = option.enabled, onClick = option.onSelect))
+            }
+            moves?.up?.let {
+                add(JAction(stringResource(R.string.settings_layout_move_up), separatorBefore = true, onClick = it))
+            }
+            moves?.down?.let {
+                add(JAction(stringResource(R.string.settings_layout_move_down), separatorBefore = moves.up == null, onClick = it))
+            }
+            if (restoreEnabled != null && onRestore != null) {
+                add(
+                    JAction(
+                        stringResource(R.string.settings_layout_restore),
+                        enabled = restoreEnabled,
+                        separatorBefore = true,
+                        onClick = onRestore,
+                    ),
+                )
+            }
+        },
+    )
 }
 
 @Composable
@@ -1015,7 +1144,7 @@ private fun PlacementMoveButtons(title: String, moves: PlacementMoves, ready: Bo
 }
 
 @Composable
-private fun PlacementDisclosure(title: String): Boolean {
+internal fun PlacementDisclosure(title: String): Boolean {
     var open by rememberSaveable { mutableStateOf(false) }
     val description = stringResource(if (open) R.string.settings_src_quota_expanded else R.string.settings_src_quota_collapsed)
     JGroupItem(GroupPosition.Single) {

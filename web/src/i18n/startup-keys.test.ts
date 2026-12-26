@@ -67,6 +67,12 @@ describe("startupMatcher", () => {
     for (const key of ["settings.theme", "settings.avata", "todos.stage", "todos.kicker_plan", "other.avatar"]) expect(inStartup(key), key).toBe(false);
   });
 
+  it("leaves out one key of a listed namespace, and no other that begins like it", () => {
+    const matcher = startupMatcher(["!common.back", "common", "settings.avatar", "!settings.avatar_hint"]);
+    for (const key of ["common.ok", "common.back_to_chat", "settings.avatar", "settings.avatar_one"]) expect(matcher(key), key).toBe(true);
+    for (const key of ["common.back", "common.back_one", "common.back_other", "settings.avatar_hint"]) expect(matcher(key), key).toBe(false);
+  });
+
   it("takes nothing from an empty list", () => {
     expect(startupMatcher([])("common.ok")).toBe(false);
   });

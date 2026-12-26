@@ -140,20 +140,38 @@ func (ps *extensions) loadWriteApprovals(ctx context.Context) error {
 	}
 	wa := &ps.writeApprovals
 	wa.mu.Lock()
-	defer wa.mu.Unlock()
 	if wa.loaded {
+		wa.mu.Unlock()
 		return nil
 	}
+	wa.mu.Unlock()
+
+	wa.save.Lock()
+	defer wa.save.Unlock()
+	return ps.loadWriteApprovalsSaveLocked(ctx)
+}
+
+func (ps *extensions) loadWriteApprovalsSaveLocked(ctx context.Context) error {
+	wa := &ps.writeApprovals
+	wa.mu.Lock()
+	if wa.loaded {
+		wa.mu.Unlock()
+		return nil
+	}
+	wa.mu.Unlock()
+
+	var s writeApprovalSettings
+	var g writeApprovalGenerations
 	if ps.h != nil && ps.h.store != nil {
-		var s writeApprovalSettings
 		if _, err := ps.h.store.Setting(ctx, extensionWriteApprovalKey, &s); err != nil {
 			return err
 		}
-		var g writeApprovalGenerations
 		if _, err := ps.h.store.Setting(ctx, extensionWriteApprovalGenerationsKey, &g); err != nil {
 			return err
 		}
-		// Migrate any legacy inline pin from #42550 into g.Pins if the dedicated key has no entry for that key yet.
+		// Migrate any legacy inline pin from #42550 into the dedicated key immediately and durably,
+		// so an N-1 manager rewriting extensions.write_approval before the next toggle cannot erase the pin.
+		migrated := false
 		for k, legacyPin := range s.LegacyInlineGenerations {
 			if legacyPin == "" || strings.ContainsRune(legacyPin, '\x00') {
 				continue
@@ -163,13 +181,21 @@ func (ps *extensions) loadWriteApprovals(ctx context.Context) error {
 					g.Pins = map[string]string{}
 				}
 				g.Pins[k] = legacyPin
+				migrated = true
+			}
+		}
+		if migrated {
+			if err := ps.h.store.PutSetting(ctx, extensionWriteApprovalGenerationsKey, g.clone()); err != nil {
+				return err
 			}
 		}
 		s.LegacyInlineGenerations = nil
-		wa.settings = s
-		wa.generations = g
 	}
+	wa.mu.Lock()
+	wa.settings = s
+	wa.generations = g
 	wa.loaded = true
+	wa.mu.Unlock()
 	return nil
 }
 
@@ -236,6 +262,9 @@ func (ps *extensions) setWriteApprovalGuarded(
 		wa := &ps.writeApprovals
 		wa.save.Lock()
 		defer wa.save.Unlock()
+		if err := ps.loadWriteApprovalsSaveLocked(ctx); err != nil {
+			return err
+		}
 
 		cur := p
 		if guarded {
@@ -278,13 +307,32 @@ func (ps *extensions) setWriteApprovalGuarded(
 			beforeSave()
 		}
 		if ps.h != nil && ps.h.store != nil {
-			// Persist the generation pin before setting Skip[key]=true so a crash or concurrent reader never
-			// observes Skip[key]=true without its generation pin.
-			if err := ps.h.store.PutSetting(ctx, extensionWriteApprovalGenerationsKey, outGens); err != nil {
-				return err
-			}
-			if err := ps.h.store.PutSetting(ctx, extensionWriteApprovalKey, outSettings); err != nil {
-				return err
+			// Order the two writes so every partial failure or crash leaves persisted state fail-closed:
+			//   - enable (skip == true): write the generation pin first, then Skip[key]=true
+			//     (failure on the second write leaves Skip=false with a pin).
+			//   - disable (skip == false): clear Skip[key] first, then delete the generation pin
+			//     (failure on the second write leaves Skip=false with the old pin still intact,
+			//      never an unpinned Skip=true).
+			if skip {
+				if err := ps.h.store.PutSetting(ctx, extensionWriteApprovalGenerationsKey, outGens); err != nil {
+					return err
+				}
+				if err := ps.h.store.PutSetting(ctx, extensionWriteApprovalKey, outSettings); err != nil {
+					wa.mu.Lock()
+					wa.generations = candidateGens
+					wa.mu.Unlock()
+					return err
+				}
+			} else {
+				if err := ps.h.store.PutSetting(ctx, extensionWriteApprovalKey, outSettings); err != nil {
+					return err
+				}
+				if err := ps.h.store.PutSetting(ctx, extensionWriteApprovalGenerationsKey, outGens); err != nil {
+					wa.mu.Lock()
+					wa.settings = candidateSettings
+					wa.mu.Unlock()
+					return err
+				}
 			}
 		}
 		wa.mu.Lock()
@@ -343,6 +391,9 @@ func (ps *extensions) forgetWriteApproval(ctx context.Context, key string) {
 			return
 		}
 		if err := ps.h.store.PutSetting(ctx, extensionWriteApprovalGenerationsKey, outGens); err != nil {
+			wa.mu.Lock()
+			wa.settings = candidateSettings
+			wa.mu.Unlock()
 			ps.logf("plugin %s: forgetting write-approval generation pin: %v", key, err)
 			return
 		}

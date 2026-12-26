@@ -5660,8 +5660,18 @@ function pinIdleTask(rawId, pid, params) {
     onRefresh: record => { loaded = record; },
   };
 }
+// Only local refusals before input handoff can supply a missing receipt. Policy
+// helpers also run outside session.send, where they cannot attest delivery.
+function preExecSendError(error) {
+  if (!(error instanceof RpcError) || !error.code || error.data !== undefined) return error;
+  const retryable = ["busy", "rewind_busy", "fork_turn_running", "write_boundary"].includes(error.code);
+  return new RpcError(error.message, error.code, { delivered: "none", retryable });
+}
+function beforeInput(check) {
+  try { return check(); } catch (error) { throw preExecSendError(error); }
+}
 async function sendTurn(params, preserveLatest = false, policyFollowUpCount = 0) {
-  const rawId = ownedId(params.session_id), pid = toPersonaId(rawId);
+  const rawId = beforeInput(() => ownedId(params.session_id)), pid = toPersonaId(rawId);
   checkQueue(rawId);
   // Only a journaled relay with a resume key can be replayed via Send Now after restart.
   // The other saved inputs are visible for editing but need the sender to supply fresh context.
@@ -5680,7 +5690,7 @@ async function sendTurn(params, preserveLatest = false, policyFollowUpCount = 0)
   const onlyRunning = params.compaction_generation || params.require_idle || params.require_compaction_generation;
   if (!onlyRunning && detectStuckIdleSession(rawId)) await recoverStuckIdleSession(rawId, "send");
   const pin = onlyRunning ? pinIdleTask(rawId, pid, params) : undefined;
-  const entry = prepareEntry(rawId, pid, params, preserveLatest, policyFollowUpCount);
+  const entry = beforeInput(() => prepareEntry(rawId, pid, params, preserveLatest, policyFollowUpCount));
   if (pin) entry.pin = pin;
   entry.at = Date.now(), entry.timing = {};
   const runner = activeTurns.get(pid), waiting = queueHead(pid);
@@ -5696,7 +5706,7 @@ async function sendTurn(params, preserveLatest = false, policyFollowUpCount = 0)
     }
     // A queued receipt hands ownership to this companion. Refuse known mismatches
     // before a journal entry, steer, or interruption, but only after deduplication.
-    if (params.orchestrator) checkOrchestrator(params, true);
+    if (params.orchestrator) beforeInput(() => checkOrchestrator(params, true));
     if (runner?.turn) runner.turn.hasLaterInput = true;
     entry.envSeq && noteEnv(runner?.acp || assistantAcps.get(rawId), params.env, entry.envSeq);
     if (runner && !waiting && !release && (params.steer === true || runner.turn?.compactionContinued) &&
@@ -5902,6 +5912,9 @@ async function runQueue(rawId, pid, runner, entry) {
 async function runTurn(rawId,pid,runner,entry){const{params,images,cwd,isAsst,hasPolicy,prevPolicy,resolve:readyResolve,reject:readyReject,continuation}=entry;markEntry(entry,"turn");let{nextPolicy}=entry;const blocks=buildPromptBlocks(params,images);const userText=cleanUserText(params.text||"");
 const compaction = isCompactCommand(userText) ? { state: "running", started_at: new Date().toISOString() } : undefined;
 const { pin } = entry;
+// Direct sends resolve at prepare(), before nativePrompt.run. A pinned
+// send resolves on write instead, and a queued input already has an owner.
+const directSetup = !entry.fromQueue && !entry.input && !continuation && !pin;
 const turn={pin,seq:nextTurnSeq++,historySeq:void 0,userText,compaction,clientMsgId:typeof params.client_msg_id=="string"&&params.client_msg_id?params.client_msg_id:void 0,streamingText:"",liveSteps:[],activeThoughtStep:null,pendingThought:"",liveToolsById:new Map,nextToolNum:0,thoughtTimer:void 0,priorPending:[],exportedBaseMax:void 0,baseMaxIndex:void 0,nextStepIndex:void 0,startedIso:"",failed:!1,newMessage:!1,startedAt:Date.now(),bgSettledIndex:void 0,pollTimer:void 0,cancelled:!1};runner.turn=turn,runner.exportPoll=void 0,runner.setupPending=!0,runner.pendingSteers=[];
 if (!continuation) {
 const cur=isAsst?assistantAcps.get(rawId):void 0;runner.acp=void 0,runner.nativePrompt=void 0,runner.activeIsAsst=isAsst,runner.activePolicy=nextPolicy,runner.activeEnvKey=isAsst?envKey(desiredEnv(cur,cleanEnv(params.env),entry.envSeq)??cur?.assistantEnv):"",runner.activeChannelKey=params.channel?normalizeChannel(params.channel,providerEnv,agyDir).key:(isAsst?cur?.channelSpec?.key:acpPool.sessionPools.has(rawId)?acpOf(rawId)?.channelSpec?.key:void 0)||(personaSessions.get(rawId)?.channel?savedChannelKey(rawId):defaultChannel.key),runner.activeGuest=!1,runner.activeInbox=!1,runner.activeGuestPolicyKey="",runner.activeInboxPolicyKey="",runner.heldSince=void 0,runner.activeModel=params.model||sessionModels.get(rawId)||readStoredModel(rawId)||configuredModel()||"",runner.activeMode=params.mode||effectiveModeOf(rawId),runner.activeEffort=params.effort||readStoredMode(rawId)?.effort||"";try{const g=wantGuestOf(rawId,params.guest_policy,params.origin),i=!g&&(params.origin!==void 0?params.origin===INBOX_ORIGIN:isInboxSession(rawId));runner.activeGuest=g,runner.activeInbox=i,g&&(runner.activeGuestPolicyKey=JSON.stringify(normalizeGuestPolicy(params.guest_policy??guestSessions.get(rawId)?.rawPolicy??personaSessions.get(rawId)?.guest_policy))),i&&(runner.activeInboxPolicyKey=JSON.stringify(normalizeInboxPolicy(params.inbox_policy??inboxSessions.get(rawId)?.rawPolicy??personaSessions.get(rawId)?.inbox_policy,agyDir,home)))}catch{}try{runner.activeOrchestrator=validateOrchestratorParam(params.orchestrator)}catch{runner.activeOrchestrator={planner:"",executor:""}}
@@ -5916,7 +5929,15 @@ markEntry(entry,"credentials");
 pin?.assertLoaded();
 acp=acpFor(rawId,isAsst,params.env,params.channel,cwd,{origin:params.origin,inboxPolicy:params.inbox_policy,guestPolicy:params.guest_policy,restartWorker:params.restart_worker===!0,markLatest:!entry.preserveLatest,fromTurn:!0,envSeq:entry.envSeq,originToken:params.origin_token,guestToken:params.guest_token,enforceReadonly:!!entry.readonlyProfile,readonlyProfile:entry.readonlyProfile})
 if (pin && acp !== pin.worker) throw idleSendFailure();
-}}catch(err){turn.failed=!0,!readyResolve&&!stopped&&!turn.cancelled&&!archived.has(rawId)&&!cancelling.has(rawId)&&(promptFailures.set(rawId,{input:inputKey(rawId),fields:{turn_error:err.message,turn_error_after_work:!1}}),rt.sessionsChanged(0));throw err}runner.acp=acp,runner.activeEnvKey=acp.isAsst?envKey(acp.assistantEnv):"",runner.activeChannelKey=acp.channelSpec?.key||runner.activeChannelKey,runner.activeGuest=!!acp.guest,runner.activeInbox=!!acp.inbox,runner.activeGuestPolicyKey=acp.guest?acp.guestPolicyKey:"",runner.activeInboxPolicyKey=acp.inbox?acp.inboxPolicyKey:"";let retireUnreadable=!1,markedUnreadable=!1;
+}}catch(err){turn.failed=!0,!readyResolve&&!stopped&&!turn.cancelled&&!archived.has(rawId)&&!cancelling.has(rawId)&&(promptFailures.set(rawId,{input:inputKey(rawId),fields:{turn_error:err.message,turn_error_after_work:!1}}),rt.sessionsChanged(0));
+  // The receipt belongs to this sender. Keep the original error for
+  // runQueue, which can refuse the backlog on a shared channel failure.
+  if (directSetup && readyReject) {
+    readyReject(preExecSendError(err));
+    entry.reject = undefined;
+  }
+  throw err;
+}runner.acp=acp,runner.activeEnvKey=acp.isAsst?envKey(acp.assistantEnv):"",runner.activeChannelKey=acp.channelSpec?.key||runner.activeChannelKey,runner.activeGuest=!!acp.guest,runner.activeInbox=!!acp.inbox,runner.activeGuestPolicyKey=acp.guest?acp.guestPolicyKey:"",runner.activeInboxPolicyKey=acp.inbox?acp.inboxPolicyKey:"";let retireUnreadable=!1,markedUnreadable=!1;
 const invalidateMcpForTurn = () => {
   // A compaction invalidates the receipt, but while the background prompt keeps the same worker/session open the
   // live receipt is still the one that verifies safe continuations. Defer its deletion until the prompt closes;
@@ -6203,7 +6224,9 @@ const { result: nativeResult, failure, semantic } = await nativePrompt.run(block
 }
 })}catch(err){try{await rollbackMigrate()}catch{}if(retireUnreadable&&acp?.isAsst)try{await retireAssistantAcp(acp,void 0,"session_unreadable")}catch{}if(markedUnreadable&&!stopped)rt.sessionsChanged();if(isCompact&&(compactErr=err?.message||"Compaction failed"),readyReject?.(continuation && turn.written
   ? queueRejected(pid, "send", "continuation_written", new RpcError(err.message, "echo_unconfirmed", { delivered: "unknown" }))
-  : !prepared && !turn.written ? preExecAuthError(err) : err),!prepared&&hasPolicy&&nextPolicy!==prevPolicy)try{syncPolicy(policyRoot,rawId,prevPolicy)}catch{}turn.failed=!0,turn.signInReplaced=err?.signInReplaced===!0,turn.signInReplaced||noteAccountTrouble(acp,turn.streamedError||err),err.code!=="echo_unconfirmed"&&(prepared||!readyResolve)&&!stopped&&!turn.cancelled&&!turn.pendingDetach&&!cancelling.has(rawId)&&!isInterruptedErrorText(err.message)&&promptFailures.set(rawId,{input:inputKey(rawId),clientMsgId:turn.clientMsgId,inputCount:turn.inputCount,userText:comparableInput(turn.userText),startedAt:Date.parse(turn.startedIso)||turn.startedAt,fields:{
+  : !prepared && !turn.written ? preExecAuthError(
+      directSetup ? preExecSendError(err) : err
+    ) : err),!prepared&&hasPolicy&&nextPolicy!==prevPolicy)try{syncPolicy(policyRoot,rawId,prevPolicy)}catch{}turn.failed=!0,turn.signInReplaced=err?.signInReplaced===!0,turn.signInReplaced||noteAccountTrouble(acp,turn.streamedError||err),err.code!=="echo_unconfirmed"&&(prepared||!readyResolve)&&!stopped&&!turn.cancelled&&!turn.pendingDetach&&!cancelling.has(rawId)&&!isInterruptedErrorText(err.message)&&promptFailures.set(rawId,{input:inputKey(rawId),clientMsgId:turn.clientMsgId,inputCount:turn.inputCount,userText:comparableInput(turn.userText),startedAt:Date.parse(turn.startedIso)||turn.startedAt,fields:{
   ...turn.signInReplaced || err?.stuckIdleRecovered || /^agy acp exited \((?:0|SIGTERM|SIGKILL)\)$/.test(err.message || "")
     ? { turn_error_kind: "stopped" }
     : /^agy acp exited \([^)]+\)$/.test(err.message || "") ? { turn_error_kind: "transient" }

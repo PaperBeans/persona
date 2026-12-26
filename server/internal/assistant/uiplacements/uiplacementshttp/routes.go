@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/reqbody"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistant/uiplacements/uiplacementsadapt"
+	"github.com/nwverse/persona/server/internal/assistant/uiplacements/usage"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -46,8 +47,11 @@ type handler struct {
 	// assistant.main_background_folded setting. Nil in unit tests and deployments without the
 	// assistant profile seam; the catalog and generic placement behavior still work without it.
 	backgroundActivity *BackgroundActivityBridge
-	bots               BotsListed // the default of Android's Bots section (bots_default.go)
-	usagePool          func(context.Context) context.Context
+	// released supplies the frozen released behavior for ?resolved=<host> reads (provided by catalog task C).
+	// When nil, ?resolved=<host> stays rejected and ui_placements_resolved_v1 is not active.
+	released  uiplacementsadapt.ReleasedSource
+	bots      BotsListed // the default of Android's Bots section (bots_default.go)
+	usagePool func(context.Context) context.Context
 }
 
 // RouteOption configures optional handler seams.
@@ -56,6 +60,32 @@ type RouteOption func(*handler)
 // WithBackgroundActivityBridge installs the single-source bridge for the background-activity leaf.
 func WithBackgroundActivityBridge(bridge *BackgroundActivityBridge) RouteOption {
 	return func(h *handler) { h.backgroundActivity = bridge }
+}
+
+// WithReleasedCatalog installs the frozen released-behavior provider for ?resolved=<host> reads.
+func WithReleasedCatalog(catalog uiplacementsadapt.ReleasedSource) RouteOption {
+	return func(h *handler) { h.released = catalog }
+}
+
+// WithCapabilities appends the Manager's live UI placement capabilities to caps.
+// ui_placements_resolved_v1 is included only when a non-nil released catalog is injected.
+func WithCapabilities(caps []string, store Store, released uiplacementsadapt.ReleasedSource) []string {
+	if store == nil {
+		return caps
+	}
+	caps = append(caps,
+		assistantwire.CapabilityUIPlacementsV1,
+		assistantwire.CapabilityUIPlacementsEntryPresentationV1,
+		assistantwire.CapabilityUIPlacementsTimelineV1,
+		assistantwire.CapabilityUIPlacementsComposerSlotsV1,
+	)
+	if released != nil {
+		caps = append(caps, assistantwire.CapabilityUIPlacementsResolvedV1)
+	}
+	if _, ok := store.(usage.Database); ok {
+		caps = append(caps, assistantwire.CapabilityUIPlacementsUsageV1)
+	}
+	return caps
 }
 
 // Routes binds each exact resource to this Manager and its independently stored owner records. The variadic options
@@ -99,7 +129,8 @@ func (h handler) resource(w http.ResponseWriter, r *http.Request, usageRequest b
 		owner.Kind = assistantwire.UIPlacementOwnerKindAssistantPrivate
 	}
 	query := r.URL.Query()
-	if query.Has(assistantwire.UIPlacementResolvedQuery) {
+	resolvedRequested := query.Has(assistantwire.UIPlacementResolvedQuery)
+	if resolvedRequested && (r.Method != http.MethodGet || owner.Kind != assistantwire.UIPlacementOwnerKindHubPublic || !assistantwire.ValidUIPlacementResolvedQuery(query)) {
 		reject(w, assistantwire.UIPlacementRejection{Code: assistantwire.UIPlacementRejectCodeInvalidOperation})
 		return
 	}
@@ -133,8 +164,15 @@ func (h handler) resource(w http.ResponseWriter, r *http.Request, usageRequest b
 			view.recommendation = h.composerSlots
 			view.composerSlots = true
 		}
-	} else if composerSlotsRequested {
-		// The composer vocabulary is an increment of the entry-presentation view, never of the original V1 view.
+		if resolvedRequested {
+			if h.released == nil {
+				unavailable(w)
+				return
+			}
+			view.resolvedHost = assistantwire.UIPlacementHost(query.Get(assistantwire.UIPlacementResolvedQuery))
+		}
+	} else if composerSlotsRequested || resolvedRequested {
+		// The composer vocabulary and resolved layout are increments of the entry-presentation view, never of V1.
 		reject(w, assistantwire.UIPlacementRejection{Code: assistantwire.UIPlacementRejectCodeInvalidOperation})
 		return
 	} else if owner.Kind == assistantwire.UIPlacementOwnerKindAssistantPrivate {
@@ -161,6 +199,7 @@ type placementView struct {
 	unified        bool
 	composerSlots  bool
 	timeline       bool
+	resolvedHost   assistantwire.UIPlacementHost
 }
 
 func (view placementView) record(raw json.RawMessage) uiplacementsadapt.Record {
@@ -341,7 +380,12 @@ func (h handler) get(w http.ResponseWriter, r *http.Request, st Store, owner ass
 		unavailable(w)
 		return
 	}
-	state, err := uiplacementsadapt.Read(view.record(stored), view.recommendation)
+	var state assistantwire.UIPlacementState
+	if view.resolvedHost != "" {
+		state, err = uiplacementsadapt.ReadResolved(view.record(stored), view.recommendation, view.resolvedHost, h.released)
+	} else {
+		state, err = uiplacementsadapt.Read(view.record(stored), view.recommendation)
+	}
 	if err != nil || state.Layout.Owner != owner {
 		unavailable(w)
 		return

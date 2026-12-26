@@ -103,6 +103,11 @@ const NON_ASSISTANT_INLINE_FOOTER_IDS = new Set([
   "core/message.translate",
 ]);
 
+// TurnUsage is a readout with no More menu entry; it neither collapses under limit nor spends a cap slot.
+const MESSAGE_FOOTER_LIMIT_EXEMPT_IDS = new Set([
+  "core/message.turn-usage",
+]);
+
 const PRIMARY_TRAY_IDS = new Set([
   "core/conversation.task-tray-needs",
   "core/conversation.task-tray-running",
@@ -194,8 +199,14 @@ export function ChatScene({
     !(showHidden && entry.visibility === "hidden");
   const footerContextVisible = messageFooterRegion.items.filter((entry) => !isFooterContextHidden(entry));
   const footerContextOverflow = messageFooterRegion.items.filter((entry) => isFooterContextHidden(entry) && entry.visibility !== "hidden");
-  // The production projection applies its pinned-item limit (counting all pinned items, adopted or not) before host-context filtering.
-  const replySplit = visibleForBar(messageFooterRegion.items, showHidden, messageFooterRegion.limit);
+  // The production projection applies its pinned-item limit (counting all pinned buttons, adopted or not,
+  // while exempting core/message.turn-usage) before host-context filtering.
+  const replySplit = visibleForBar(
+    messageFooterRegion.items,
+    showHidden,
+    messageFooterRegion.limit,
+    MESSAGE_FOOTER_LIMIT_EXEMPT_IDS,
+  );
   const contextVisibleIds = new Set(footerContextVisible.map((entry) => entry.item.id));
   replySplit.exposed = replySplit.exposed.filter((entry) => contextVisibleIds.has(entry.item.id));
   const replyExposedButtons = replySplit.exposed.filter((e) => e.item.id !== "core/message.turn-usage");
@@ -208,7 +219,9 @@ export function ChatScene({
     activeRegionId === messageMenu.region.id || replyMenuEntries.some((e) => e.item.id === focusedItemId);
   const inlineReplies = showSideChatInline ? regularInlineReplies : [];
   const replyMoreEntries = [...new Map(
-    [...replySplit.overflow, ...footerContextOverflow].map((entry) => [entry.item.id, entry]),
+    [...replySplit.overflow, ...footerContextOverflow]
+      .filter((entry) => entry.item.id !== "core/message.turn-usage")
+      .map((entry) => [entry.item.id, entry]),
   ).values()];
   const replyMoreItems = [
     ...makeMenuItems(

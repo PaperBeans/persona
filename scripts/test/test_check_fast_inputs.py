@@ -103,7 +103,7 @@ class CheckFastServerInputsTests(unittest.TestCase):
         # The fake go records GOOS only as check-fast's Windows vet sets it; the test binaries' DWARF switch (#26136)
         # stays at its default.
         self.env = {**{key: value for key, value in os.environ.items()
-                       if key not in ("GOOS", "GOARCH", "PERSONA_GO_TEST_DWARF")},
+                       if key not in ("GOOS", "GOARCH", "PERSONA_GO_TEST_DWARF", "PERSONA_GO_TEST_PARTITIONS_MAX")},
                     "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "FAKE_GO_LOG": str(self.go_log),
                     "FAKE_GOFMT_LOG": str(self.gofmt_log)}
 

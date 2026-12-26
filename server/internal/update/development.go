@@ -92,7 +92,7 @@ type DevelopmentCandidate struct {
 }
 
 // DevelopmentManifest builds the provisional manifest for a pinned web-dev
-// candidate. Its resolve-time floors are best-effort: buildDevelopment replaces
+// candidate. Its resolve-time floors are best-effort: staging the build replaces
 // them with the compiled binary's hub preflight --export declaration.
 func DevelopmentManifest(c *DevelopmentCandidate, build int64, edition string) *Manifest {
 	return &Manifest{

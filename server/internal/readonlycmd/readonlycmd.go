@@ -50,6 +50,10 @@ func SafeCardWithExternal(raw json.RawMessage, cwd string, loopVerified bool, ex
 }
 
 func (policy scope) evaluatePaths(raw json.RawMessage, cwd string, external ExternalClassifier, check func(string) bool) Verdict {
+	return policy.evaluatePathsWithGlob(raw, cwd, external, check, policy.local())
+}
+
+func (policy scope) evaluatePathsWithGlob(raw json.RawMessage, cwd string, external ExternalClassifier, check func(string) bool, allowInnerGlob bool) Verdict {
 	value, ok := shellread.InputCommand(raw, false)
 	var line string
 	syntax := Verdict{Code: "deny_shell_syntax", Subject: "Bash"}
@@ -69,7 +73,7 @@ func (policy scope) evaluatePaths(raw json.RawMessage, cwd string, external Exte
 			return policy.readPath(target, cwd, false)
 		}
 	}
-	segments, ok := shellread.CheckedPipelineWithOptions(line, stdinStage, check, inputCheck, policy.local())
+	segments, ok := shellread.CheckedPipelineWithOptions(line, stdinStage, check, inputCheck, allowInnerGlob)
 	verdict := syntax
 	if ok {
 		// Node-local dispatch can propagate a validated literal `cd` through the

@@ -284,6 +284,7 @@ assistant.ask        GET /api/v1/assistant/capabilities
 -                    GET /api/v1/assistant/capabilities/{kind}/{id}
 -                    GET /api/v1/assistant/capability-matrix
 -                    GET /api/v1/assistant/captures
+-                    GET /api/v1/assistant/captures/export
 -                    GET /api/v1/assistant/cli-capabilities
 -                    GET /api/v1/assistant/collaboration-roles
 -                    GET /api/v1/assistant/conversation-projects
@@ -467,6 +468,9 @@ machines.read        GET /api/v1/execution/topology
 -                    GET /api/v1/extensions/{id}/-/nav-icon
 -                    GET /api/v1/extensions/{id}/-/offload/{cid}/inventory
 -                    GET /api/v1/extensions/{id}/-/offload/{cid}/jobs/{job}
+-                    GET /api/v1/extensions/{id}/-/storage/records
+-                    GET /api/v1/extensions/{id}/-/storage/records/{space}
+-                    GET /api/v1/extensions/{id}/-/storage/records/{space}/export
 -                    GET /api/v1/extensions/{id}/-/storage/retained
 -                    GET /api/v1/extensions/{id}/-/web-bundles/{page}
 -                    GET /api/v1/extensions/{id}/-/web-surfaces/{surface}

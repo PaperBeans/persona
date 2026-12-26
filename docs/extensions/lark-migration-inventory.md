@@ -89,6 +89,7 @@ Three owners have no move scheduled here:
 ### Extension manager
 
 A manager file is listed when its name, an import, a declaration or the takeover of the old `lark` ID ties it to Lark.
+A declaration counts by its own name and by the types in its signature or fields. Use inside a function body does not.
 Many of these files also serve other channels. The step covers only their Lark part.
 
 | Step | State domain | Files | Responsibility and handoff |
@@ -106,10 +107,10 @@ Many of these files also serve other channels. The step covers only their Lark p
 | B-L12a | Chat dispatch | extmgr/bots_recall.go | Accept a recall only for the same bot, owner and chat. |
 | B-L12c | Push delivery | extmgr/bots_answer_files.go, extmgr/bots_view_links.go | Send a long answer as a file once and add short-lived view links to the owner's private cards. |
 | A-L03 | CLI execution | extmgr/config.go, extmgr/connectors.go, extmgr/extension_host_cli.go, extmgr/manager.go | Read the CLI settings, build the connector and serve bounded extension calls while the module is on. |
-| A-L02 | Command classification | extmgr/extension_assistant.go, extmgr/serve.go | Hand the assistant's computer the command rules. |
+| A-L02 | Command classification | extmgr/assistant_gate_rules.go, extmgr/extension_assistant.go, extmgr/serve.go | Collect the command rules from the running extensions and hand them to the assistant's computer. |
 | B-L13 | Provider activation | extmgr/connectors_migrate.go, extmgr/connectors_list.go, extmgr/extension_api.go, extmgr/extensions.go, extmgr/extension_ui.go, extmgr/inbox_read.go, extmgr/inbox_sources.go, extmgr/integration_reads.go | Let an extension take over the old ID, and give it back. See [Takeover of the old ID](#takeover-of-the-old-id). |
 | ROOT | Root package direction | extmgr/collab_lark.go, extmgr/collab_lark_consent.go, extmgr/collab_lark_delivery.go | Round tables started from a group. |
-| LARKX | larkx direction | extmgr/larkxdm/receive.go, extmgr/larkxdm/rules.go, extmgr/larkxdm/service.go, extmgr/larkxdm/workspace.go, extmgr/assistant_apps.go, extmgr/channels_extension.go, extmgr/workspace_bind.go | Admit private-message guests and connect them to the manager. |
+| LARKX | larkx direction | extmgr/larkxdm/receive.go, extmgr/larkxdm/rules.go, extmgr/larkxdm/service.go, extmgr/larkxdm/workspace.go, extmgr/guestdm/port.go, extmgr/assistant_apps.go, extmgr/channels_extension.go, extmgr/workspace_bind.go | Admit private-message guests and connect them to the manager. |
 
 | Step | Site | Entries | Single active path |
 | --- | --- | --- | --- |
@@ -159,7 +160,7 @@ Core code that only calls a port in `larkhost` is not listed. It works the same 
 | Step | State domain | Files | Responsibility and handoff |
 | --- | --- | --- | --- |
 | CORE | Core policy and contracts | db/lark_sync.go, lark/*.go, extension/lark_token_providers.go | Keep the sync tables, the CLI configuration and the registry of token providers in the host. |
-| CORE | Core policy and contracts | larkhost/*.go, larkcommentwire/*.go, larkmeetingwire/*.go, larksyncwire/*.go, botcard/viewfeishu.go | Define what the core and the module exchange. The bot and CLI ports in `botport` and `cliport` follow the same rule. |
+| CORE | Core policy and contracts | larkhost/*.go, larkcommentwire/*.go, larkmeetingwire/*.go, larksyncwire/*.go, botport/botport.go, cliport/cliport.go, botcard/viewfeishu.go | Define what the core and the module exchange. |
 | CORE | Core policy and contracts | assistantwire/feishu_group_access.go, assistantwire/larkasks.go, assistantwire/larkchat.go, assistantwire/larkprogress.go, assistantwire/larkpush.go, connectorwire/lark_reply.go, extwire/lark_avatars.go, proto/larksent.go | Keep the formats that released clients, extensions and computers already use. |
 | ROOT | Root package direction | collabport/lark_rules.go | Pure rules for round tables. |
 
@@ -478,6 +479,6 @@ List files once under a step and its exact state domain. List entries by site an
 space. Include exported module and extension functions and methods, all functions in the nine host files, provider slots,
 registration calls, routes and dispatch cases. In the manager's other files, list the file and its Lark routes. The
 shared bot handler's event switch is listed too. The test reads all of `server/internal` and `server/extensions/lark`.
-A new manager file fails it by name, by import or by declaration, so renaming a file does not hide it. A migration that
-creates a Lark table also needs an owner.
+A new manager file fails it by name, by import or by declaration, including the types in its signatures and fields, so
+renaming a file does not hide it. A migration that creates a Lark table also needs an owner.
 Update the tables in the same PR that moves or removes a source. Check both old and new paths before transferring state.

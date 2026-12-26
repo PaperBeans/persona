@@ -45,7 +45,8 @@ var migrationDomains = map[string]string{
 }
 
 var (
-	larkName = regexp.MustCompile(`(?i)lark|feishu`)
+	// The bot and CLI ports are Lark's as well, though their packages are not named after it.
+	larkName = regexp.MustCompile(`(?i)lark|feishu|botport|cliport`)
 	// A table keeps its rows after its code moves, so each one needs an owner as well.
 	larkTable = regexp.MustCompile(`(?i)create\s+table\s+(?:if\s+not\s+exists\s+)?"?(\w*(?:lark|feishu)\w*)`)
 )
@@ -188,23 +189,26 @@ func larkTables(src string, add func(string)) error {
 }
 
 // managerServesLark says whether a file of the extension manager holds a part of Lark, whatever the file is called:
-// by its name, by importing a Lark port or contract, by declaring something named after Lark, or by taking part in
-// the takeover of the hub's old "lark" ID.
+// by its name, by importing a Lark port or contract, by declaring something named after Lark or with a parameter,
+// result or field of a type that is, or by taking part in the takeover of the hub's old "lark" ID. Types are matched as
+// written, and those only used inside a function body do not count.
 func managerServesLark(file string, f *ast.File) bool {
 	if larkName.MatchString(file) || strings.HasPrefix(path.Base(file), "bots") || strings.HasPrefix(path.Base(file), "bot_") {
 		return true
 	}
 	for _, imp := range f.Imports {
 		pkg := strings.Trim(imp.Path.Value, "\"`")
-		if base := path.Base(pkg); strings.Contains(pkg, "/persona/server/") &&
-			(larkName.MatchString(base) || base == "botport" || base == "cliport") {
+		if strings.Contains(pkg, "/persona/server/") && larkName.MatchString(path.Base(pkg)) {
 			return true
 		}
 	}
 	found := false
 	for _, decl := range f.Decls {
-		ast.Inspect(decl, func(n ast.Node) bool {
+		ast.PreorderStack(decl, nil, func(n ast.Node, parents []ast.Node) bool {
 			switch x := n.(type) {
+			case *ast.Field:
+				inBody := slices.ContainsFunc(parents, func(p ast.Node) bool { _, ok := p.(*ast.BlockStmt); return ok })
+				found = found || !inBody && larkName.MatchString(types.ExprString(x.Type))
 			case *ast.FuncDecl:
 				found = found || larkName.MatchString(x.Name.Name)
 			case *ast.TypeSpec:
@@ -250,7 +254,12 @@ func TestLarkInventorySeesManagerFiles(t *testing.T) {
 		{"extmgr/new.go", `type larkState struct{}`, true},
 		{"extmgr/new.go", `var takenOver = []string{"lark"}`, true},
 		{"extmgr/new.go", `func f() { use(connector.MigratableConnectors) }`, true},
+		{"extmgr/new.go", `func rules(raw []byte) ([]proto.LarkRule, error) { return nil, nil }`, true},
+		{"extmgr/new.go", `func (m *Manager) take(turn assistantwire.LarkxDMGuestTurn) {}`, true},
+		{"extmgr/new.go", `type host interface { Call(assistantwire.LarkxDMGuestTurn) error }`, true},
+		{"extmgr/new.go", `type state struct { rules map[string][]proto.LarkRule }`, true},
 		{"extmgr/robots.go", `func f() { larkLocal := g("lark"); use(larkLocal) }`, false},
+		{"extmgr/new.go", `func f() { var r proto.LarkRule; g := func(proto.LarkRule) {}; type local struct{ r proto.LarkRule }; g(r) }`, false},
 		{"extmgr/new.go", `import _ "example.com/larkspur"`, false},
 	} {
 		f, err := parser.ParseFile(token.NewFileSet(), c.file, "package extmgr\n"+c.body, parser.SkipObjectResolution)

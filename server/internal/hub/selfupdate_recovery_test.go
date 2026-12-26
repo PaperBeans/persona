@@ -430,6 +430,15 @@ func TestInstallGivesUpOnAWriteThatNeverEnds(t *testing.T) {
 	requireThat(t, len(execs()) == 0, "restarted with a write under way")
 }
 
+func TestInstallRemovesABuildItCannotUse(t *testing.T) {
+	h, _, _, _ := updatingHub(t, newPublisher(t, "unused", 202611021700), "release")
+	r := savedVersion(t, h, update.MachineToolsBackupPolicyVersion)
+	h.upd.target = func() (string, error) { return "", errors.New("fixture: no program") }
+	h.upd.installCandidate(t.Context(), false, r, nil)
+	left, err := os.ReadDir(filepath.Join(h.upd.dir, "development"))
+	requireThat(t, err == nil && len(left) == 0 && strings.Contains(h.upd.view().Error, "fixture: no program"), "left %v, %v after %q", left, err, h.upd.view().Error)
+}
+
 func TestInstallGoesBackWhenTheWebOverrideCannotMove(t *testing.T) {
 	h, _, target, execs := updatingHub(t, newPublisher(t, "unused", 202611021700), "release")
 	r := savedVersion(t, h, update.MachineToolsBackupPolicyVersion)

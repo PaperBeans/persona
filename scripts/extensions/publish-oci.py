@@ -41,19 +41,36 @@ PACKAGES_JOB_NAME = "Build and push OCI packages"
 
 
 def gh(*args):
-    result = subprocess.run(["gh", *map(str, args)], capture_output=True, timeout=180)
+    try:
+        result = subprocess.run(["gh", *map(str, args)], capture_output=True, timeout=180)
+    except (OSError, subprocess.TimeoutExpired):
+        # A missing binary or a timeout must fail closed without exposing the subprocess diagnostic.
+        raise ValueError("GitHub read operation failed: " + str(args[0])) from None
     if result.returncode:
-        raise ValueError("GitHub read operation failed: " + args[0])
+        raise ValueError("GitHub read operation failed: " + str(args[0]))
     return result.stdout
 
 
 def identity(repository, repository_id, ref):
     # The source checkout is the monorepo. Name alone is insufficient: a fork or the former
     # distribution repository must never publish with this trusted provenance.
-    if repository != SOURCE_REPOSITORY or str(repository_id) != str(SOURCE_REPOSITORY_ID):
+    if not isinstance(repository, str) or repository != SOURCE_REPOSITORY:
+        raise ValueError("publication cutover requires the nwverse/persona monorepo identity")
+    # bool is a subclass of int and must be rejected explicitly; only a real integer or a
+    # pure decimal id string is accepted (GitHub emits both forms across CLI and API).
+    if isinstance(repository_id, bool) or not isinstance(repository_id, (int, str)):
+        raise ValueError("publication cutover requires the nwverse/persona monorepo identity")
+    if isinstance(repository_id, str):
+        # GitHub sends the CLI id as a decimal string; compare against the canonical digits so
+        # whitespace, signs, leading zeros and non-numeric input never coerce into a match.
+        if not re.fullmatch(r"[0-9]+", repository_id) or \
+                repository_id != str(SOURCE_REPOSITORY_ID):
+            raise ValueError("publication cutover requires the nwverse/persona monorepo identity")
+    elif repository_id != SOURCE_REPOSITORY_ID:
         raise ValueError("publication cutover requires the nwverse/persona monorepo identity")
     # A tag named main has the same short name: only the full branch ref is trusted.
-    if not ref.startswith("refs/heads/") or ref[len("refs/heads/"):] not in TRUSTED_BRANCHES:
+    if not isinstance(ref, str) or not ref.startswith("refs/heads/") or \
+            ref[len("refs/heads/"):] not in TRUSTED_BRANCHES:
         raise ValueError("publication requires trusted main")
 
 
@@ -93,8 +110,15 @@ class ScanBudget:
     def __init__(self, stream):
         self.stream, self.left = stream, MAX_TAR_BYTES
 
-    def read(self, size):
-        data = self.stream.read(min(size, self.left + 1))
+    def read(self, size=-1):
+        # A missing or negative size means "read until EOF" for an unbounded stream. Never pass that
+        # sentinel to the underlying stream: cap every call to the remaining budget plus the one
+        # byte used to detect overflow, so a caller cannot trigger an unbounded decompressed read.
+        if size is None or size < 0:
+            want = self.left + 1
+        else:
+            want = min(size, self.left + 1)
+        data = self.stream.read(want)
         self.left -= len(data)
         if self.left < 0:
             raise ValueError("archive exceeds decompressed scan budget")
@@ -113,6 +137,8 @@ class BoundedTarInfo(tarfile.TarInfo):
 
 
 def scan_archive(data, extension_id, capture=(), image_capture=()):
+    if not isinstance(data, (bytes, bytearray)):
+        raise ValueError("archive input must be bytes")
     if len(data) > PACKAGE_MOST:
         raise ValueError("archive exceeds compressed byte limit")
     files, saved, names = {}, {}, set()
@@ -152,7 +178,15 @@ def scan_archive(data, extension_id, capture=(), image_capture=()):
                         if ((rel.endswith(".json") and member.size <= MANIFEST_MOST) or
                                 (rel in capture and member.size <= MANIFEST_MOST) or
                                 (rel in image_capture and member.size <= icons.MAX_BYTES)):
-                            saved[rel] = archive.extractfile(member).read()
+                            extracted = archive.extractfile(member)
+                            if extracted is None:
+                                raise ValueError("archive member could not be extracted")
+                            # Read at most the declared size plus one byte and require exactly the
+                            # declared length: a short read means truncation, a long one a mismatch.
+                            raw = extracted.read(member.size + 1)
+                            if len(raw) != member.size:
+                                raise ValueError("archive member size mismatch or truncated data")
+                            saved[rel] = raw
                     else:
                         raise ValueError("archive member is not an ordinary file or directory")
                     # Streaming tarfile still caches TarInfo objects on older Python versions.

@@ -167,7 +167,7 @@ func TestStreamFilterAndTreeReadsReadOnlyForms(t *testing.T) {
 		{"sed", "1p", "file.txt"},
 		{"sed", "-e", "1p", "file.txt"},
 		{"awk", "-f", "script.awk"},
-		{"awk", "-v", "x=1", "{print $1}"},
+		{"awk", "-v", "ENVIRON=x", "{print $1}"},
 		{"awk", "-F:", "{print $1}", "file.txt"},
 		{"awk", "{system(\"id\")}"},
 		{"awk", "{print $1 > \"out\"}"},

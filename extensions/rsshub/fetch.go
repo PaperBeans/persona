@@ -60,8 +60,21 @@ func newClient(getenv func(string) (string, bool)) *http.Client {
 			if via[0].URL.Scheme == "https" && req.URL.Scheme == "http" {
 				return errors.New("从 https 跳转到了 http")
 			}
-			if h := req.URL.Hostname(); !strings.EqualFold(h, via[0].URL.Hostname()) {
-				if isLoopbackHost(h) || strings.EqualFold(h, sandboxHost) {
+			// Credentials and proxy credentials never follow a cross-origin redirect: the
+			// target differs in scheme, host or effective port from the initial request or
+			// from the previous hop (the request that answered this redirect).
+			previous := via[len(via)-1]
+			if !sameOrigin(req.URL, via[0].URL) || (previous != nil && !sameOrigin(req.URL, previous.URL)) {
+				for _, header := range sensitiveRedirectHeaders {
+					req.Header.Del(header)
+				}
+			}
+			// Compare canonical hosts so a host that differs only by a trailing root dot
+			// (for example localhost. or the sandbox egress host) cannot slip past the
+			// loopback/sandbox checks.
+			h := canonicalHost(req.URL.Hostname())
+			if h != canonicalHost(via[0].URL.Hostname()) {
+				if isLoopbackHost(h) || isSandboxHost(h) {
 					return errors.New("跳转到了本机地址")
 				}
 				if ip := net.ParseIP(h); ip != nil && blockedIP(ip) {
@@ -70,6 +83,39 @@ func newClient(getenv func(string) (string, bool)) *http.Client {
 			}
 			return nil
 		}}
+}
+
+// sensitiveRedirectHeaders are credentials that must not be copied to a different
+// origin on redirect. The standard library already drops the first four in some
+// cases, but it keeps them for subdomains and omits Proxy-Authorization, so the
+// redirect policy removes them explicitly once an origin change is detected.
+var sensitiveRedirectHeaders = []string{
+	"Authorization",
+	"Cookie",
+	"Proxy-Authorization",
+}
+
+// effectivePort returns the port a URL connects to when Port() is empty: the scheme's
+// default port (80 for http, 443 for https).
+func effectivePort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	if strings.EqualFold(u.Scheme, "https") {
+		return "443"
+	}
+	return "80"
+}
+
+// sameOrigin reports whether two URLs share scheme, canonical host and effective
+// port, so a default port and its explicit form are the same origin.
+func sameOrigin(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return strings.EqualFold(a.Scheme, b.Scheme) &&
+		canonicalHost(a.Hostname()) == canonicalHost(b.Hostname()) &&
+		effectivePort(a) == effectivePort(b)
 }
 
 // fetchResult is one read of a feed.

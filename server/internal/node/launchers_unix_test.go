@@ -20,6 +20,7 @@ import (
 // list comes back once the shell is done, not when that child is (the hub gives up on the computer after 30 s, and
 // every ask after it waited behind this one), and it is cached for the next ask within the minute.
 func TestLaunchersDoNotWaitForWhatTheRcFileLeavesRunning(t *testing.T) {
+	saveAndRestoreNodeLauncherState(t)
 	home := zshHome(t)
 	pidFile := filepath.Join(home, "pid")
 	if err := os.WriteFile(filepath.Join(home, ".zshrc"), []byte("sleep 300 &\necho $! > "+pidFile+"\n"), 0o600); err != nil {
@@ -28,16 +29,8 @@ func TestLaunchersDoNotWaitForWhatTheRcFileLeavesRunning(t *testing.T) {
 	killPidFileAtCleanup(t, pidFile)
 
 	launcherCache.Lock()
-	at, list := launcherCache.at, launcherCache.list
-	codex, settings, scripts := launcherCache.codex, launcherCache.settings, launcherCache.scripts
 	launcherCache.at, launcherCache.list = time.Time{}, nil
 	launcherCache.Unlock()
-	t.Cleanup(func() {
-		launcherCache.Lock()
-		launcherCache.at, launcherCache.list = at, list
-		launcherCache.codex, launcherCache.settings, launcherCache.scripts = codex, settings, scripts
-		launcherCache.Unlock()
-	})
 
 	type answer struct {
 		list []proto.Launcher
@@ -72,12 +65,14 @@ func TestLaunchersDoNotWaitForWhatTheRcFileLeavesRunning(t *testing.T) {
 	}
 }
 
-func TestLaunchersRefreshReplacesTheCachedList(t *testing.T) {
+// isolatedZshHome creates a temporary HOME/ZDOTDIR with only zsh and extraBins symlinked on PATH.
+func isolatedZshHome(t *testing.T, extraBins ...string) (home, rc string) {
+	t.Helper()
 	zsh, err := exec.LookPath("zsh")
 	if err != nil {
 		t.Skip("no zsh")
 	}
-	home := t.TempDir()
+	home = t.TempDir()
 	bin := filepath.Join(home, "bin")
 	if err := os.Mkdir(bin, 0o700); err != nil {
 		t.Fatal(err)
@@ -85,26 +80,32 @@ func TestLaunchersRefreshReplacesTheCachedList(t *testing.T) {
 	if err := os.Symlink(zsh, filepath.Join(bin, "zsh")); err != nil {
 		t.Fatal(err)
 	}
-	rc := filepath.Join(home, ".zshrc")
-	if err := os.WriteFile(rc, []byte("alias custom-a='claude'\n"), 0o600); err != nil {
-		t.Fatal(err)
+	for _, name := range extraBins {
+		p, err := exec.LookPath(name)
+		if err != nil {
+			t.Skip("no " + name)
+		}
+		if err := os.Symlink(p, filepath.Join(bin, name)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Setenv("HOME", home)
 	t.Setenv("ZDOTDIR", home)
 	t.Setenv("SHELL", zsh)
 	t.Setenv("PATH", bin)
+	return home, filepath.Join(home, ".zshrc")
+}
+
+func TestLaunchersRefreshReplacesTheCachedList(t *testing.T) {
+	saveAndRestoreNodeLauncherState(t)
+	_, rc := isolatedZshHome(t)
+	if err := os.WriteFile(rc, []byte("alias custom-a='claude'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	launcherCache.Lock()
-	at, list := launcherCache.at, launcherCache.list
-	codex, settings, scripts := launcherCache.codex, launcherCache.settings, launcherCache.scripts
 	launcherCache.at, launcherCache.list = time.Time{}, nil
 	launcherCache.Unlock()
-	t.Cleanup(func() {
-		launcherCache.Lock()
-		launcherCache.at, launcherCache.list = at, list
-		launcherCache.codex, launcherCache.settings, launcherCache.scripts = codex, settings, scripts
-		launcherCache.Unlock()
-	})
 	n := &Node{}
 	first, err := n.launchers(context.Background())
 	if err != nil || byName(first)["custom-a"].Name != "custom-a" {
@@ -128,43 +129,14 @@ func TestLaunchersRefreshReplacesTheCachedList(t *testing.T) {
 }
 
 func TestLaunchersQueuedRefreshUsesDiscoveryCompletedWhileWaiting(t *testing.T) {
-	zsh, err := exec.LookPath("zsh")
-	if err != nil {
-		t.Skip("no zsh")
-	}
-	sleep, err := exec.LookPath("sleep")
-	if err != nil {
-		t.Skip("no sleep")
-	}
-	home := t.TempDir()
-	bin := filepath.Join(home, "bin")
-	if err := os.Mkdir(bin, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for name, program := range map[string]string{"zsh": zsh, "sleep": sleep} {
-		if err := os.Symlink(program, filepath.Join(bin, name)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	rc := filepath.Join(home, ".zshrc")
+	saveAndRestoreNodeLauncherState(t)
+	home, rc := isolatedZshHome(t, "sleep")
 	if err := os.WriteFile(rc, []byte("alias custom-a='claude'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", home)
-	t.Setenv("ZDOTDIR", home)
-	t.Setenv("SHELL", zsh)
-	t.Setenv("PATH", bin)
 	launcherCache.Lock()
-	at, list, generation := launcherCache.at, launcherCache.list, launcherCache.generation
-	codex, settings, scripts := launcherCache.codex, launcherCache.settings, launcherCache.scripts
 	launcherCache.at, launcherCache.list = time.Time{}, nil
 	launcherCache.Unlock()
-	t.Cleanup(func() {
-		launcherCache.Lock()
-		launcherCache.at, launcherCache.list, launcherCache.generation = at, list, generation
-		launcherCache.codex, launcherCache.settings, launcherCache.scripts = codex, settings, scripts
-		launcherCache.Unlock()
-	})
 
 	n, _ := testNode(t)
 	if _, err := n.launchers(context.Background()); err != nil {
@@ -246,54 +218,40 @@ func TestLaunchersQueuedRefreshUsesDiscoveryCompletedWhileWaiting(t *testing.T) 
 	if err := os.WriteFile(release, []byte("release\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for i, done := range []chan answer{firstDone, secondDone} {
-		select {
-		case got := <-done:
-			if names := byName(got.list); got.err != nil || names["custom-b"].Name != "custom-b" || names["custom-c"].Name != "" {
-				t.Fatalf("discovery %d = %v, %v; want the result completed while queued", i+1, got.list, got.err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatalf("discovery %d did not finish", i+1)
+	select {
+	case got := <-firstDone:
+		if !errors.Is(got.err, context.Canceled) {
+			t.Fatalf("canceled first discovery = %v, %v; want context.Canceled", got.list, got.err)
 		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("canceled first discovery did not return")
+	}
+	// The queued forced refresh arrived after custom-c was written and scan #1 had already started,
+	// so it must run a new discovery after scan #1 finishes and observe custom-c.
+	select {
+	case got := <-secondDone:
+		if names := byName(got.list); got.err != nil || names["custom-c"].Name != "custom-c" || names["custom-b"].Name != "" {
+			t.Fatalf("queued refresh = %v, %v; want custom-c from a scan started after refresh arrived", got.list, got.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("queued refresh did not finish")
 	}
 }
 
 func TestLaunchersRejectUnframedDiscovery(t *testing.T) {
-	zsh, err := exec.LookPath("zsh")
-	if err != nil {
-		t.Skip("no zsh")
-	}
 	for _, exit := range []string{"0", "7"} {
 		t.Run("exit-"+exit, func(t *testing.T) {
-			home := t.TempDir()
-			bin := filepath.Join(home, "bin")
-			if err := os.Mkdir(bin, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(zsh, filepath.Join(bin, "zsh")); err != nil {
-				t.Fatal(err)
-			}
+			saveAndRestoreNodeLauncherState(t)
+			_, rc := isolatedZshHome(t)
 			// Exiting from the rc file prevents launcherScript from printing even its begin marker.
-			if err := os.WriteFile(filepath.Join(home, ".zshrc"), []byte("print -r -- unframed\nexit "+exit+"\n"), 0o600); err != nil {
+			if err := os.WriteFile(rc, []byte("print -r -- unframed\nexit "+exit+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			t.Setenv("HOME", home)
-			t.Setenv("ZDOTDIR", home)
-			t.Setenv("SHELL", zsh)
-			t.Setenv("PATH", bin)
 			launcherCache.Lock()
-			at, list, generation := launcherCache.at, launcherCache.list, launcherCache.generation
-			codex, settings, scripts := launcherCache.codex, launcherCache.settings, launcherCache.scripts
 			launcherCache.at = time.Now()
 			launcherCache.list = []proto.Launcher{{Name: "custom-a"}}
 			observed := launcherCache.generation
 			launcherCache.Unlock()
-			t.Cleanup(func() {
-				launcherCache.Lock()
-				launcherCache.at, launcherCache.list, launcherCache.generation = at, list, generation
-				launcherCache.codex, launcherCache.settings, launcherCache.scripts = codex, settings, scripts
-				launcherCache.Unlock()
-			})
 
 			got, err := (&Node{}).launchers(context.Background(), true)
 			if err == nil || got != nil {
@@ -310,47 +268,19 @@ func TestLaunchersRejectUnframedDiscovery(t *testing.T) {
 }
 
 func TestLaunchersCanceledQueuedRefreshDoesNotStartAnotherShell(t *testing.T) {
-	zsh, err := exec.LookPath("zsh")
-	if err != nil {
-		t.Skip("no zsh")
-	}
-	sleep, err := exec.LookPath("sleep")
-	if err != nil {
-		t.Skip("no sleep")
-	}
-	home := t.TempDir()
-	bin := filepath.Join(home, "bin")
-	if err := os.Mkdir(bin, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for name, program := range map[string]string{"zsh": zsh, "sleep": sleep} {
-		if err := os.Symlink(program, filepath.Join(bin, name)); err != nil {
-			t.Fatal(err)
-		}
-	}
+	saveAndRestoreNodeLauncherState(t)
+	home, rcPath := isolatedZshHome(t, "sleep")
 	started, release := filepath.Join(home, "discovery-started"), filepath.Join(home, "discovery-release")
 	starts := filepath.Join(home, "discovery-starts")
 	rc := "print -r -- started > \"$HOME/discovery-started\"\nprint -r -- start >> \"$HOME/discovery-starts\"\n" +
 		"while [[ ! -f \"$HOME/discovery-release\" ]]; do sleep 0.02; done\nexit 7\n"
-	if err := os.WriteFile(filepath.Join(home, ".zshrc"), []byte(rc), 0o600); err != nil {
+	if err := os.WriteFile(rcPath, []byte(rc), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", home)
-	t.Setenv("ZDOTDIR", home)
-	t.Setenv("SHELL", zsh)
-	t.Setenv("PATH", bin)
 	launcherCache.Lock()
-	at, list, generation := launcherCache.at, launcherCache.list, launcherCache.generation
-	codex, settings, scripts := launcherCache.codex, launcherCache.settings, launcherCache.scripts
 	launcherCache.at, launcherCache.list = time.Time{}, nil
 	launcherCache.Unlock()
-	t.Cleanup(func() {
-		launcherCache.Lock()
-		launcherCache.at, launcherCache.list, launcherCache.generation = at, list, generation
-		launcherCache.codex, launcherCache.settings, launcherCache.scripts = codex, settings, scripts
-		launcherCache.Unlock()
-		_ = os.WriteFile(release, []byte("release\n"), 0o600)
-	})
+	t.Cleanup(func() { _ = os.WriteFile(release, []byte("release\n"), 0o600) })
 
 	n := &Node{}
 	firstDone := make(chan error, 1)
@@ -383,11 +313,9 @@ func TestLaunchersCanceledQueuedRefreshDoesNotStartAnotherShell(t *testing.T) {
 		t.Fatal("the second refresh did not queue for discovery")
 	}
 	cancelSecond()
-	if err := os.WriteFile(release, []byte("release\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-firstDone; err == nil {
-		t.Fatal("the failed first discovery unexpectedly succeeded")
+	drain := launcherCache.fetch.DoChan("shell", func() (any, error) { return nil, errors.New("unexpected second scan") })
+	if err := <-firstDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled first discovery err = %v, want context.Canceled", err)
 	}
 	select {
 	case err := <-secondDone:
@@ -397,6 +325,10 @@ func TestLaunchersCanceledQueuedRefreshDoesNotStartAnotherShell(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("canceled queued refresh did not return")
 	}
+	if err := os.WriteFile(release, []byte("release\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	<-drain
 	out, err := os.ReadFile(starts)
 	if err != nil || string(out) != "start\n" {
 		t.Fatalf("shell starts = %q, %v; want only the first discovery", out, err)
@@ -404,6 +336,7 @@ func TestLaunchersCanceledQueuedRefreshDoesNotStartAnotherShell(t *testing.T) {
 }
 
 func TestLaunchersListShellDiscoveryErrorWithRuntimeOnlyWhenForced(t *testing.T) {
+	saveAndRestoreNodeLauncherState(t)
 	n, _ := runtimeNode(t)
 	dialRuntime(t, n, dshHello())
 	home := t.TempDir()
@@ -411,16 +344,8 @@ func TestLaunchersListShellDiscoveryErrorWithRuntimeOnlyWhenForced(t *testing.T)
 	t.Setenv("SHELL", "bash")
 	t.Setenv("PATH", home) // neither zsh nor bash can be found, so shell discovery fails immediately
 	launcherCache.Lock()
-	at, list, generation := launcherCache.at, launcherCache.list, launcherCache.generation
-	codex, settings, scripts := launcherCache.codex, launcherCache.settings, launcherCache.scripts
 	launcherCache.at, launcherCache.list = time.Time{}, nil
 	launcherCache.Unlock()
-	t.Cleanup(func() {
-		launcherCache.Lock()
-		launcherCache.at, launcherCache.list, launcherCache.generation = at, list, generation
-		launcherCache.codex, launcherCache.settings, launcherCache.scripts = codex, settings, scripts
-		launcherCache.Unlock()
-	})
 	for _, cacheOnly := range []bool{false, true} {
 		if _, err := nodeCall(t, n, "launchers.list", map[string]any{"refresh": true, "cache_only": cacheOnly}); err == nil {
 			t.Fatalf("cache_only=%v: forced shell discovery should report its failure", cacheOnly)
@@ -446,6 +371,7 @@ func TestLaunchersListShellDiscoveryErrorWithRuntimeOnlyWhenForced(t *testing.T)
 // of plain claude alone for a minute (#11580); with no list yet, the read is an error. Forced recovery reads are covered
 // separately above and must return the error even when an older list exists.
 func TestLaunchersKeepTheLastListWhenTheShellEndsBeforeListing(t *testing.T) {
+	saveAndRestoreNodeLauncherState(t)
 	home := zshHome(t)
 	rc := filepath.Join(home, ".zshrc")
 	write := func(defs string) {
@@ -456,16 +382,8 @@ func TestLaunchersKeepTheLastListWhenTheShellEndsBeforeListing(t *testing.T) {
 	}
 
 	launcherCache.Lock()
-	at, list := launcherCache.at, launcherCache.list
-	codex, settings, scripts := launcherCache.codex, launcherCache.settings, launcherCache.scripts
 	launcherCache.at, launcherCache.list = time.Time{}, nil
 	launcherCache.Unlock()
-	t.Cleanup(func() {
-		launcherCache.Lock()
-		launcherCache.at, launcherCache.list = at, list
-		launcherCache.codex, launcherCache.settings, launcherCache.scripts = codex, settings, scripts
-		launcherCache.Unlock()
-	})
 	expire := func() {
 		launcherCache.Lock()
 		launcherCache.at = time.Time{}

@@ -155,7 +155,7 @@ func SocketDir(home string) string {
 	if dir != filepath.Join(home, ".persona") && dir != filepath.Join(home, compat.StateDir) {
 		return dir
 	}
-	return HarmonySocketDir("persona", dir)
+	return HarmonySocketDir("persona", dir, nil)
 }
 
 func AssistantDir(home string) string {

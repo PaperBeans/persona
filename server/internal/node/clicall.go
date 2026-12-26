@@ -1085,8 +1085,34 @@ func (n *Node) verifiedCodexPaneCaller(ctx context.Context, line []int, reqPane,
 		lookup, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		return n.harmonyCodexCaller(reqPane, thread, claimed, func(pane string) bool {
-			return n.harmonyCodexLineage(lookup, pane, line)
+			h, ref, err := n.paneHost(pane)
+			classic, ok := h.(*herdrHost)
+			if err != nil || !ok {
+				return false
+			}
+			return classic.MatchesShellLineage(lookup, ref.ID, line, nodeLineage(), agentExecutableOnDisk("codex"), processExecPath)
 		})
+	}
+	return ""
+}
+
+// Restrict the fallback to a live Codex binding, never a cached pane, and
+// check again after the herdr RPC in case the pane changed hands.
+func (n *Node) harmonyCodexCaller(reqPane, thread, claimed string, verify func(string) bool) string {
+	for _, pane := range n.livePanes() {
+		if reqPane != "" && pane != reqPane {
+			continue
+		}
+		id := n.sessionOfPane(pane)
+		if id == "" || (claimed != "" && claimed != id) || !n.codexSessionMatchesThread(id, thread) || n.isAssistantSession(id) {
+			continue
+		}
+		n.mu.Lock()
+		codex := n.agents[id].Agent == "codex"
+		n.mu.Unlock()
+		if codex && verify(pane) && n.sessionOfPane(pane) == id {
+			return id
+		}
 	}
 	return ""
 }

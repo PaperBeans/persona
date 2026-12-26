@@ -425,7 +425,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 	}
 	pendingPlacementBatchIdx := 0
 	var createdTodos []Todo
-	initialRoleStages := map[int]assistantwire.RolePipelineStage{}
+	initialRolePipelines := map[int]*assistantwire.RolePipeline{}
 	for i := range p.Tasks {
 		t := &p.Tasks[i]
 		if opts.excluded[i] || t.Skipped {
@@ -563,7 +563,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 			}
 			if t.ReuseTodo == "" && saved != nil && len(saved.Stages) > 0 && saved.Stages[0].PersonalAgent == nil {
 				if stage := saved.Stages[0]; rolepipeline.PreserveWritablePlanTask(stage.ReadOnly, readonly) {
-					initialRoleStages[i] = stage
+					initialRolePipelines[i] = saved
 				} else {
 					s.prepareRolePlanStart(ctx, t, stage, rolepipeline.StageMessage(saved, 0, string(s.lang(ctx)), t.Title, t.Prompt))
 				}
@@ -708,9 +708,8 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 				req := *opts.shareDelegation
 				task.shareDelegation = &req
 			}
-			if stage, ok := initialRoleStages[i]; ok {
-				saved, _ := s.loadRolePipeline(ctx, task.TodoID)
-				s.prepareRolePlanStart(ctx, &task, stage, rolepipeline.StageMessage(saved, 0, string(s.lang(ctx)), task.Title, task.Prompt))
+			if saved := initialRolePipelines[i]; saved != nil && len(saved.Stages) > 0 {
+				s.prepareRolePlanStart(ctx, &task, saved.Stages[0], rolepipeline.StageMessage(saved, 0, string(s.lang(ctx)), task.Title, task.Prompt))
 			}
 			s.startPlanTaskAsync(p.ID, p.Conversation, i, task, false, func() { s.releaseTakenTodo(held) })
 		}

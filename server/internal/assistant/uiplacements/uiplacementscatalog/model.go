@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
@@ -364,28 +365,25 @@ func (e entryDecl) webPreAdoptionMount(vis assistantwire.UIPlacementVisibility) 
 	return e.webMounts(map[string]MountState{"pre_adoption": mountState(vis)})
 }
 
-func (e entryDecl) hostPreAdoption(host string, vis assistantwire.UIPlacementVisibility) entryDecl {
+func (e entryDecl) scopePreAdoption(scope assistantwire.UIPlacementScope, vis assistantwire.UIPlacementVisibility) entryDecl {
 	if e.releasedMounts == nil {
 		e.releasedMounts = map[assistantwire.UIPlacementScope]map[string]MountState{}
 	}
-	var scopes []assistantwire.UIPlacementScope
-	if host == "macos" {
-		scopes = []assistantwire.UIPlacementScope{"macos:regular"}
-	} else {
-		scopes = []assistantwire.UIPlacementScope{
-			assistantwire.UIPlacementScope(host + ":compact"),
-			assistantwire.UIPlacementScope(host + ":regular"),
-		}
+	cp := make(map[string]MountState, len(e.releasedMounts[scope])+1)
+	for k, v := range e.releasedMounts[scope] {
+		cp[k] = v
 	}
-	for _, s := range scopes {
-		cp := make(map[string]MountState, len(e.releasedMounts[s])+1)
-		for k, v := range e.releasedMounts[s] {
-			cp[k] = v
-		}
-		cp["pre_adoption"] = mountState(vis)
-		e.releasedMounts[s] = cp
-	}
+	cp["pre_adoption"] = mountState(vis)
+	e.releasedMounts[scope] = cp
 	return e
+}
+
+func (e entryDecl) hostPreAdoption(host string, vis assistantwire.UIPlacementVisibility) entryDecl {
+	if host == "macos" {
+		return e.scopePreAdoption("macos:regular", vis)
+	}
+	return e.scopePreAdoption(assistantwire.UIPlacementScope(host+":compact"), vis).
+		scopePreAdoption(assistantwire.UIPlacementScope(host+":regular"), vis)
 }
 
 func limitPtr(v int) *int { return &v }
@@ -521,8 +519,9 @@ func (r regionDecl) resolveRegion() RegionDef {
 	return def
 }
 
-// PublicCatalog returns the full unified Core UI placement catalog with both released and recommended declarations.
-func PublicCatalog() Catalog {
+var publicCatalogOnce = sync.OnceValue(buildPublicCatalog)
+
+func buildPublicCatalog() Catalog {
 	decls := allRegionDecls()
 	regions := make([]RegionDef, 0, len(decls))
 	for _, decl := range decls {
@@ -533,6 +532,12 @@ func PublicCatalog() Catalog {
 		generatedBy:   "server/internal/assistant/uiplacements/uiplacementscatalog",
 		regions:       regions,
 	}
+}
+
+// PublicCatalog returns the full unified Core UI placement catalog with both released and recommended declarations.
+// The catalog is immutable and built once per process.
+func PublicCatalog() Catalog {
+	return publicCatalogOnce()
 }
 
 // PublicRecommendation builds the hub-public wire recommendation (baseline, presets, and digest) directly
