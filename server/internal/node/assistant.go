@@ -3149,12 +3149,13 @@ func (n *Node) publishSessionsSoon() <-chan struct{} {
 
 func (n *Node) scheduleSessionsSoon(notify bool) <-chan struct{} {
 	done := make(chan struct{})
-	if n.peer == nil {
+	b := &n.listPush
+	b.mu.Lock()
+	if b.stopped || n.peer == nil {
+		b.mu.Unlock()
 		close(done)
 		return done
 	}
-	b := &n.listPush
-	b.mu.Lock()
 	if b.building {
 		b.again = true
 		b.nextNotify = b.nextNotify || notify
@@ -3164,8 +3165,7 @@ func (n *Node) scheduleSessionsSoon(notify bool) <-chan struct{} {
 	}
 	b.building = true
 	b.current = append(b.current, done)
-	b.mu.Unlock()
-	go func() {
+	b.wg.Go(func() {
 		for {
 			if notify {
 				n.notifySessions()
@@ -3188,20 +3188,19 @@ func (n *Node) scheduleSessionsSoon(notify bool) <-chan struct{} {
 			b.again, b.current, b.next = false, b.next, nil
 			b.mu.Unlock()
 		}
-	}()
+	})
+	b.mu.Unlock()
 	return done
 }
 
-// listPush is notifySessionsSoon's state: a build running, an ask that came during it, who waits for which build,
-// and how many builds went out.
+// listPush coalesces requests into the running build and at most one queued build.
 type listPush struct {
-	mu         sync.Mutex
-	building   bool
-	again      bool
-	nextNotify bool            // an assistant ask requires the next build to send all changed fields
-	current    []chan struct{} // closed when the build running now has gone out
-	next       []chan struct{} // closed when the build after it has
-	pushed     int
+	mu                       sync.Mutex
+	wg                       sync.WaitGroup
+	stopped, building, again bool
+	nextNotify               bool            // an assistant ask requires the next build to send all changed fields
+	current, next            []chan struct{} // closed when the corresponding build has gone out
+	pushed                   int
 }
 
 // listPushWait is how long a send waits for the list that shows its conversation working, so its answer goes after
