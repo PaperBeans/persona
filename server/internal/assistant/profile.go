@@ -1624,10 +1624,10 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 	meetingReady, dictationReady := s.readTranscriptionReady(v)
 	v.MeetingTranscriptionInstall = nil // the hub's own, never shown
 	v.DictationTranscriptionInstall = nil
-	// The retired v2 boolean shells stay in storage for binary rollback, but the
-	// protocol-2 wire projection must never emit them. Clear the promoted copies
-	// so the embedded Settings cannot serialize the rollback values.
-	v.TodosV2, v.IntegrationsV2, v.SettingsV2 = nil, nil, labsPreference{}
+	// Keep the retired Labs values in storage for binary rollback, but omit them from the protocol-2 wire copy.
+	v.TodosV2 = nil
+	v.IntegrationsV2 = nil
+	v.SettingsV2 = labsPreference{}
 	if sp == "" {
 		v.MainMachineID = s.confirmedMainMachine(ctx, v)
 	} else {
