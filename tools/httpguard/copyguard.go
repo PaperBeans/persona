@@ -341,35 +341,8 @@ func (f *copyFlow) walk(n ast.Node) {
 				}
 			})
 			return false
-		case *ast.CaseClause:
-			for _, expr := range x.List {
-				f.walk(expr)
-			}
-			f.withBranch(func() {
-				for _, stmt := range x.Body {
-					f.walk(stmt)
-				}
-			})
-			return false
-		case *ast.CommClause:
-			if x.Comm != nil {
-				f.walk(x.Comm)
-			}
-			f.withBranch(func() {
-				for _, stmt := range x.Body {
-					f.walk(stmt)
-				}
-			})
-			return false
 		case *ast.IfStmt:
-			f.withBranch(func() {
-				f.walk(x.Init)
-				f.walk(x.Cond)
-				f.walk(x.Body)
-				if x.Else != nil {
-					f.walk(x.Else)
-				}
-			})
+			f.evalIf(x)
 			return false
 		case *ast.ForStmt:
 			f.withBranch(func() {
@@ -387,23 +360,19 @@ func (f *copyFlow) walk(n ast.Node) {
 			})
 			return false
 		case *ast.SwitchStmt:
-			f.withBranch(func() {
+			f.evalSwitch(func() {
 				f.walk(x.Init)
 				f.walk(x.Tag)
-				f.walk(x.Body)
-			})
+			}, x.Body)
 			return false
 		case *ast.TypeSwitchStmt:
-			f.withBranch(func() {
+			f.evalSwitch(func() {
 				f.walk(x.Init)
 				f.walk(x.Assign)
-				f.walk(x.Body)
-			})
+			}, x.Body)
 			return false
 		case *ast.SelectStmt:
-			f.withBranch(func() {
-				f.walk(x.Body)
-			})
+			f.evalSelect(x.Body)
 			return false
 		case *ast.DeclStmt:
 			f.handleDecl(x.Decl)
@@ -459,67 +428,207 @@ func (f *copyFlow) handleDecl(decl ast.Decl) {
 	}
 }
 
-// withBranch scans a nested lexical construct with isolated copies of all
-// visible symbols and Body-field state. Symbols declared inside the branch
-// (including if-init / range variables) are dropped on exit. Writes to outer
-// state are merged conservatively: an unbounded result on any branch path
-// propagates outward, while bounded/replaced writes never clear an existing
-// unbounded mark.
-func (f *copyFlow) withBranch(scan func()) {
-	outerIDs := map[int]bool{}
-	for _, scope := range f.scopes {
-		for _, sym := range scope {
-			outerIDs[sym.id] = true
+// flowState is an independent snapshot of the alias scopes and Body-field
+// state at one program point.
+type flowState struct {
+	scopes     []map[string]*copySym
+	fieldState map[string]bodyFieldState
+}
+
+func cloneScopes(in []map[string]*copySym) []map[string]*copySym {
+	out := make([]map[string]*copySym, len(in))
+	for i, scope := range in {
+		out[i] = make(map[string]*copySym, len(scope))
+		for name, sym := range scope {
+			cp := *sym
+			out[i][name] = &cp
 		}
 	}
+	return out
+}
 
-	child := make(map[string]*copySym)
-	for i := len(f.scopes) - 1; i >= 0; i-- {
-		for name, sym := range f.scopes[i] {
-			if _, exists := child[name]; exists {
+func (s *flowState) clone() *flowState {
+	return &flowState{scopes: cloneScopes(s.scopes), fieldState: cloneFieldState(s.fieldState)}
+}
+
+func (s *flowState) symIDs() map[int]bool {
+	ids := map[int]bool{}
+	for _, scope := range s.scopes {
+		for _, sym := range scope {
+			ids[sym.id] = true
+		}
+	}
+	return ids
+}
+
+func (f *copyFlow) snapshot() *flowState {
+	return &flowState{scopes: cloneScopes(f.scopes), fieldState: cloneFieldState(f.fieldState)}
+}
+
+func (f *copyFlow) restore(state *flowState) {
+	f.scopes = cloneScopes(state.scopes)
+	f.fieldState = cloneFieldState(state.fieldState)
+}
+
+// mergeState conservatively joins a branch result into the live parent state.
+// Alias/field symbols owned by a symbol declared inside the branch are ignored
+// for aliases; an unbounded Body field or alias on any branch propagates.
+// Bounded/replaced writes never clear an unbounded parent mark.
+func (f *copyFlow) mergeState(child *flowState, outerIDs map[int]bool) {
+	for _, scope := range child.scopes {
+		for _, csym := range scope {
+			if !outerIDs[csym.id] {
 				continue
 			}
-			cp := *sym
-			child[name] = &cp
-		}
-	}
-	savedField := f.fieldState
-	childField := cloneFieldState(savedField)
-
-	f.scopes = append(f.scopes, child)
-	f.fieldState = childField
-	scan()
-	f.scopes = f.scopes[:len(f.scopes)-1]
-
-	// Merge alias origins only for symbols owned by an outer scope. Once an
-	// alias is unbounded on either the parent path or the branch path, the
-	// conservative join keeps it unbounded.
-	for _, csym := range child {
-		if !outerIDs[csym.id] {
-			continue
-		}
-		psym, found := f.resolveByID(csym.id)
-		if !found {
-			continue
-		}
-		if psym.origin.kind == bodyOriginBody || csym.origin.kind == bodyOriginBody {
-			bodyKey := psym.origin.bodyKey
-			if bodyKey == "" {
-				bodyKey = csym.origin.bodyKey
+			psym, found := f.resolveByID(csym.id)
+			if !found {
+				continue
 			}
-			psym.origin = bodyOrigin{kind: bodyOriginBody, bodyKey: bodyKey}
+			if psym.origin.kind == bodyOriginBody || csym.origin.kind == bodyOriginBody {
+				bodyKey := psym.origin.bodyKey
+				if bodyKey == "" {
+					bodyKey = csym.origin.bodyKey
+				}
+				psym.origin = bodyOrigin{kind: bodyOriginBody, bodyKey: bodyKey}
+			}
+		}
+	}
+	for key, state := range child.fieldState {
+		if state == bodyFieldUnbounded {
+			f.fieldState[key] = state
+		}
+	}
+}
+
+// withBranch isolates a single non-exclusive nested block (standalone blocks,
+// loop bodies) and conservatively merges its result on exit.
+func (f *copyFlow) withBranch(scan func()) {
+	outer := f.snapshot()
+	outerIDs := outer.symIDs()
+	f.restore(outer)
+	scan()
+	child := f.snapshot()
+	f.restore(outer)
+	f.mergeState(child, outerIDs)
+}
+
+// evalIf evaluates the shared init/condition first, then starts then and else
+// from the same pre-branch snapshot so a write in one arm cannot leak into the
+// other. All arm results are merged conservatively into the outer state.
+func (f *copyFlow) evalIf(x *ast.IfStmt) {
+	outer := f.snapshot()
+	outerIDs := outer.symIDs()
+
+	f.restore(outer.clone())
+	f.walk(x.Init)
+	f.walk(x.Cond)
+	common := f.snapshot()
+
+	f.restore(common.clone())
+	for _, stmt := range x.Body.List {
+		f.walk(stmt)
+	}
+	thenEnd := f.snapshot()
+
+	var elseEnd *flowState
+	if x.Else != nil {
+		f.restore(common.clone())
+		switch e := x.Else.(type) {
+		case *ast.BlockStmt:
+			for _, stmt := range e.List {
+				f.walk(stmt)
+			}
+		case *ast.IfStmt:
+			f.evalIf(e)
+		}
+		elseEnd = f.snapshot()
+	}
+
+	f.restore(outer)
+	f.mergeState(common, outerIDs)
+	f.mergeState(thenEnd, outerIDs)
+	if elseEnd != nil {
+		f.mergeState(elseEnd, outerIDs)
+	}
+}
+
+// evalSwitch evaluates every case from the same pre-switch snapshot. The
+// single exception is a case ending in fallthrough, which inherits the prior
+// case's terminal state for the next case. All case results are merged after
+// the switch so any unbounded path remains visible afterwards.
+func (f *copyFlow) evalSwitch(pre func(), body *ast.BlockStmt) {
+	outer := f.snapshot()
+	outerIDs := outer.symIDs()
+
+	f.restore(outer.clone())
+	pre()
+	common := f.snapshot()
+
+	var ends []*flowState
+	next := common
+	for _, stmt := range body.List {
+		cc, ok := stmt.(*ast.CaseClause)
+		if !ok {
+			continue
+		}
+		f.restore(next.clone())
+		for _, expr := range cc.List {
+			f.walk(expr)
+		}
+		for _, cstmt := range cc.Body {
+			f.walk(cstmt)
+		}
+		end := f.snapshot()
+		ends = append(ends, end)
+		if caseFallthroughs(cc) {
+			next = end
+		} else {
+			next = common
 		}
 	}
 
-	// Merge Body-field state: an unbounded assignment inside the branch must
-	// survive for code after it; bounded/replaced writes do not downgrade a
-	// parent state that is already unbounded.
-	for key, state := range childField {
-		if state == bodyFieldUnbounded {
-			savedField[key] = state
-		}
+	f.restore(outer)
+	f.mergeState(common, outerIDs)
+	for _, end := range ends {
+		f.mergeState(end, outerIDs)
 	}
-	f.fieldState = savedField
+}
+
+func caseFallthroughs(cc *ast.CaseClause) bool {
+	if len(cc.Body) == 0 {
+		return false
+	}
+	branch, ok := cc.Body[len(cc.Body)-1].(*ast.BranchStmt)
+	return ok && branch.Tok == token.FALLTHROUGH
+}
+
+// evalSelect evaluates each communication clause from the same pre-select
+// snapshot; clauses are mutually exclusive and merged after the select.
+func (f *copyFlow) evalSelect(body *ast.BlockStmt) {
+	outer := f.snapshot()
+	outerIDs := outer.symIDs()
+	common := outer
+
+	var ends []*flowState
+	for _, stmt := range body.List {
+		cc, ok := stmt.(*ast.CommClause)
+		if !ok {
+			continue
+		}
+		f.restore(common.clone())
+		if cc.Comm != nil {
+			f.walk(cc.Comm)
+		}
+		for _, cstmt := range cc.Body {
+			f.walk(cstmt)
+		}
+		ends = append(ends, f.snapshot())
+	}
+
+	f.restore(outer)
+	for _, end := range ends {
+		f.mergeState(end, outerIDs)
+	}
 }
 
 func cloneFieldState(in map[string]bodyFieldState) map[string]bodyFieldState {
