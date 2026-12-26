@@ -71,6 +71,7 @@ type hubStore struct {
 	mu          sync.Mutex
 	states      map[string]json.RawMessage
 	modelReply  map[string]any
+	modelGate   <-chan struct{}
 	contextText string
 }
 
@@ -143,8 +144,20 @@ func startNodeHarness(t *testing.T, store *hubStore, withRuntimeHost bool, confi
 		case "assistant.context":
 			return map[string]any{"text": store.contextText}, nil
 		case "assistant.model":
-			if store.modelReply != nil {
-				return store.modelReply, nil
+			gate := store.modelGate
+			reply := store.modelReply
+			store.mu.Unlock()
+			if gate != nil {
+				select {
+				case <-gate:
+				case <-ctx.Done():
+					store.mu.Lock()
+					return nil, ctx.Err()
+				}
+			}
+			store.mu.Lock()
+			if reply != nil {
+				return reply, nil
 			}
 			return nil, fmt.Errorf("unknown method %s", method)
 		case "mcp.tools":

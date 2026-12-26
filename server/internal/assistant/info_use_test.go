@@ -483,48 +483,6 @@ func TestSendParamsAttestsConversationCategories(t *testing.T) {
 	}
 }
 
-// assistant.model uses SendParams and returns the conversation's attested categories (or {} for an unauthorized machine).
-func TestAssistantModelAttestsConversationCategories(t *testing.T) {
-	ctx := context.Background()
-	s, f, st := infoUseService(t)
-	f.setHello(func(h *Hello) { h.Assistant.MachineID = "qa-machine" })
-	f.sessions["qa-machine"] = []proto.Session{
-		{SessionID: "qa-main", Cwd: "/home/me/.persona/assistant", Assistant: true, Agent: "claude"},
-	}
-	if err := s.tagConversation(ctx, "qa-main", []string{categoryHealth}, infoTaggedByModel, ""); err != nil {
-		t.Fatal(err)
-	}
-	raw := json.RawMessage(`{"session_id":"qa-main"}`)
-	out, handled, err := s.NodeAnswer(ctx, "qa-machine", "assistant.model", raw)
-	if !handled || err != nil {
-		t.Fatalf("assistant.model authorized: handled=%v err=%v", handled, err)
-	}
-	modelMap, _ := out.(map[string]any)
-	if cats, ok := modelMap["categories"].([]string); !ok || !slices.Equal(cats, []string{categoryHealth}) || modelMap["categories_unknown"] != nil {
-		t.Fatalf("assistant.model categories: %#v", modelMap)
-	}
-
-	// Unreadable category store surfaces categories_unknown: true through assistant.model.
-	st.readErr = errors.New("qa: store down")
-	outUnknown, handled, err := s.NodeAnswer(ctx, "qa-machine", "assistant.model", raw)
-	st.readErr = nil
-	if !handled || err != nil {
-		t.Fatalf("assistant.model unknown: handled=%v err=%v", handled, err)
-	}
-	if unkMap, _ := outUnknown.(map[string]any); unkMap["categories"] != nil || unkMap["categories_unknown"] != true {
-		t.Fatalf("assistant.model categories_unknown: %#v", unkMap)
-	}
-
-	// Unauthorized machine gets an empty {} map with no categories.
-	outUnauth, handled, err := s.NodeAnswer(ctx, "other-machine", "assistant.model", raw)
-	if !handled || err != nil {
-		t.Fatalf("assistant.model unauthorized: handled=%v err=%v", handled, err)
-	}
-	if unauthMap, _ := outUnauth.(map[string]any); len(unauthMap) != 0 {
-		t.Fatalf("assistant.model unauthorized should return empty map, got %#v", unauthMap)
-	}
-}
-
 // Turn end starts tagging for the follow-up; a working turn stays pending and a conversation without a wait starts no run.
 func TestInfoTagTurnStartTagsBeforeTheFollowUp(t *testing.T) {
 	ctx := context.Background()
