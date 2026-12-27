@@ -82,6 +82,11 @@
   Reject unknown fields and duplicate model and span pairs before selecting reminders.
   Verify the original bytes survive a failed check and a corrected file works on the next read.
 
+- A Reader metadata item can have no progress value (#45229). A zero
+  fraction is different from missing progress. Check the remaining word
+  ceiling before rounding minutes and charge a transition only when the
+  next document enters the plan.
+
 - An archive keyed by ISO week can hold overlapping rolling reviews (#42429).
   Compare their actual local start dates and end times before taking differences.
   Test a year with week 53, the same local cutoff across a clock change and a
@@ -96,6 +101,11 @@
   can take six bytes in the host envelope. Send the exact decoded boundary
   through the SDK and try one extra byte. Copy selected CSV cells before
   caching them because they can share storage with unselected columns.
+
+- A Readwise client built directly around a test server can miss an
+  extra API prefix supplied by initialization (#45223). Intercept the
+  first initialized request. Check that a changed book page cannot export
+  a selected row, even when the number of highlights stays the same.
 
 - A quoted Study answer can span lines (#45116). Keep record numbers separate
   from source lines. If a later answer disagrees with the first one, block every
@@ -112,6 +122,11 @@
   both the packaged schema and the approval boundary, including a duplicate
   nested field replayed under an existing request ID. Existing work of
   unknown duration cannot imply free time for a new chore.
+
+- A grocery checklist can be continued with an explicit single batch
+  after the first page omitted that default (#45217). Normalize effective
+  quantities before computing the revision. Number the complete list before
+  paging so a pantry observation on the second page keeps its identity.
 
 - A Mealie ingredient's display text can already contain a rounded
   quantity (#45190). Use the saved quantity and serving count, keep
@@ -178,6 +193,11 @@
   date of the previous month using day zero in the reporting time zone. Test both sides
   of local midnight and count a date with records from two computers only once.
 
+- A Todoist project page can exceed 1 MiB even when the useful rows
+  are small (#45214). Read the page incrementally under the transport's
+  byte limit and check the response tail. Deduct the envelope and array
+  from the nesting budget when checking each task.
+
 - A Todoist parent and its last active child can appear on separate
   pages (#45165). Link the complete project before selecting a branch
   or counting leaf estimates. Test a moved task with a stable item count
@@ -190,6 +210,18 @@
 - A rolling ranking can name the wrong leader this month (#43020). Put a large usage record just
   before the first day in the reporting time zone and a different model on the first day.
   Check both rankings and keep the requested dates separate from what actually synced.
+
+- Meeting Times searches actual minutes and applies each person's local
+  calendar to that same interval (#45202). A working shift starting on
+  Monday can extend into Tuesday, but a Tuesday day off still excludes
+  those minutes. Compare the indexed result with a minute-by-minute day
+  and check a repeated hour on both sides of an offset transition.
+
+- A weekly call can shift twice for a participant while its organizer
+  still sees the same time (#45234). Advance civil dates and resolve
+  each one separately. A repeated local minute can have two valid UTC
+  starts for the same date. Validate the full set of chosen instants
+  before writing any events and reject two choices for one date.
 
 - A trip plan just outside a search date can still consume transfer time (#45124).
   Apply the connection allowance on the timeline before clipping to local hours.

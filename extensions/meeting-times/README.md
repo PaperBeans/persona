@@ -1,0 +1,201 @@
+# Meeting Times
+
+Ask Assistant “Find a 45-minute call next week that works in Paris and New
+York. Show both local times.” This optional Persona extension compares the
+hours you supply. It never connects to a calendar, looks up contacts, stores
+your schedules, books a room or sends an invitation.
+
+Use short group labels if they help. A time zone alone is enough for someone
+who is usually available Monday through Friday from 09:00 to 17:00. Include
+known commitments and days off when they matter. Only the supplied constraints
+are checked. Verify other commitments with participants before making plans.
+
+## Find shared time
+
+The first participant sets the organizer's calendar dates and grid of start
+times. For example, this `meetingtimes_find` request compares a split shift
+with a workday in another time zone. Replace the date and schedules with
+your own. The weekday list uses Monday as 1 through Sunday as 7.
+
+```json
+{
+  "participants": [
+    {
+      "zone": "Europe/Paris",
+      "hours": [
+        {"start": "09:00", "end": "12:00"},
+        {"start": "13:30", "end": "18:00"}
+      ],
+      "days_off": ["2028-03-01"]
+    },
+    {
+      "zone": "America/New_York",
+      "hours": [{"start": "08:00", "end": "15:00", "weekdays": [1, 2, 3, 4, 5]}],
+      "busy": [
+        {"start": "2028-02-29T09:00:00-05:00", "end": "2028-02-29T10:15:00-05:00"}
+      ]
+    }
+  ],
+  "from": "2028-02-28",
+  "days": 5,
+  "duration_minutes": 45,
+  "step_minutes": 30,
+  "limit": 3
+}
+```
+
+- Compare 2–8 participants. Supply a named time zone from the
+  [IANA database](https://www.iana.org/time-zones) or UTC. An optional
+  `label` can have up to 32 characters. Avoid addresses or event details.
+- Give each person up to four `hours` windows, 28 distinct `days_off` and
+  16 `busy` intervals. Omit `hours` for the weekday default. Overlapping or
+  adjoining windows work together. Use 00:00–24:00 for a whole available day.
+- A shift from 22:00 to 06:00 starts on the listed weekdays. Its early
+  hours carry over to the following day. A day off excludes the entire
+  actual local date, including any part of an overnight shift on that date.
+- Busy times use explicit offsets and whole minutes. An appointment ending
+  at 12:00 allows another one to start at 12:00. Even one minute of overlap
+  removes a candidate.
+- The search considers upcoming starts on 1–14 consecutive organizer
+  dates, starting at `from`. The default is 7 dates. The meeting can end on
+  the next date if every participant remains available. Durations range
+  from 1 to 240 elapsed minutes, default 30. Choose a 15, 30 or 60 minute
+  grid, default 30. Up to five options can be returned, default three.
+
+### Read the results
+
+Each choice gives one absolute interval plus everyone's local dates, times
+and offsets. The search counts every matching start, including overlapping
+possibilities. It presents alternatives on distinct dates first, then fills
+remaining places with non-overlapping options.
+
+The margin for a person is the smaller of the free time immediately before
+and after the meeting, capped at two hours on each side. Ranking maximizes
+the smallest individual margin, then the total margin, then favors the
+earlier instant. This gives priority to someone close to a shift boundary
+even when everyone else has plenty of time.
+
+`coverage` counts how many candidate starts each participant could attend.
+For a conflict, the first unavailable minute determines its category. Time
+off takes precedence over working hours and then busy intervals. If no time
+fits, `conflict_example` illustrates a conflict involving as few participants
+as possible. It has no export token. A search containing no upcoming starts
+can also have no example.
+
+## Check one time
+
+Use `meetingtimes_check` with the same `participants` and `duration_minutes`
+and one `start` timestamp such as `2028-02-28T15:00:00Z`. Omit the date
+range, grid and limit. This is also useful for times outside the search
+grid. The check shows the first conflict in each local zone. A past
+instant can be checked but cannot produce a calendar file.
+
+All durations are elapsed time. The planner indexes real minutes and applies
+local weekday and clock rules at each minute. The two occurrences of a
+repeated wall time therefore have distinct offsets. A skipped hour contributes
+no starts. The extension bundles time-zone data for hosts without a local copy.
+
+## Prepare a private calendar file
+
+On request, use `meetingtimes_calendar` with the original participants and
+duration, the chosen time's `start` and `preview`, and a short `title`.
+A changed schedule, past start or unavailable participant requires another
+check. The extension returns [iCalendar](https://www.rfc-editor.org/rfc/rfc5545)
+text for one private event. Save the decoded `icalendar` string as a UTF-8
+`.ics` file to import locally. The file contains the requested title and UTC
+times. Participant labels, time zones, availability and conflicts stay out
+of it. No attendees, alarms or invitation requests are created.
+
+## Plan a weekly or less frequent call
+
+Ask Assistant “What happens to our 15:00 Paris call over the next five
+Mondays in New York? If a date doesn't work, look up to half an hour on
+either side.” For example, `meetingtimes_series` accepts
+
+```json
+{
+  "participants": [
+    {"zone": "Europe/Paris"},
+    {
+      "zone": "America/New_York",
+      "busy": [
+        {"start": "2028-03-06T14:00:00Z", "end": "2028-03-06T14:15:00Z"}
+      ]
+    }
+  ],
+  "from": "2028-03-06",
+  "at": "15:00",
+  "count": 5,
+  "interval_weeks": 1,
+  "duration_minutes": 30,
+  "flex_minutes": 30
+}
+```
+
+The organizer is the first participant. Their local calendar date and
+clock time anchor the series. Check 2–12 dates spaced 1–4 weeks apart.
+Omit `interval_weeks` for weekly, `duration_minutes` for 30 minutes or
+`flex_minutes` to check only the original time. Use the same schedules,
+hours and date exceptions as in an individual search.
+
+On these dates, 15:00 in Paris corresponds to 09:00, 10:00, 10:00,
+09:00 and 09:00 in New York. The first date conflicts with the supplied
+commitment. The planner suggests 15:15 in Paris for just that call.
+The remaining dates stay at 15:00.
+
+- `exact_dates` counts dates with at least one selectable requested
+  instant. `alternative_dates` counts dates with a proposal to move the
+  meeting. `unresolved_dates` counts all other dates, including past ones.
+  The three counts add up to `count`.
+- Each `requested` list has one entry for an ordinary time, none for a
+  skipped minute (`gap`) and two for a repeated minute (`repeated`).
+  Keep the UTC offset when deciding between the two. A meeting already
+  underway cannot be selected. Conflicts name the participant number,
+  reason and first affected minute.
+- A nonzero `local_shift_minutes` describes the change in a person's
+  local start relative to the last unambiguous requested date shown
+  in `compared_to`. Positive means later. This comparison ignores any
+  proposed moves. Local dates and offsets are included for every start
+  and end, including meetings crossing midnight.
+- If the original time is unavailable, allow up to 180 minutes of
+  flexibility in 15-minute increments. The planner considers that same
+  local date only. The closest start on the organizer's clock wins,
+  then the usual margin ranking. `move_minutes` shows the proposed
+  change. The planner never moves past meetings forward.
+
+### Export only chosen dates
+
+Review the options with the participants first. For example, to take
+the first alternative and the fourth regular date, send the same request
+to `meetingtimes_series_calendar` with three more properties
+
+```json
+{
+  "title": "Planning",
+  "preview": "<preview from the series>",
+  "starts": ["2028-03-06T14:15:00Z", "2028-03-27T13:00:00Z"]
+}
+```
+
+Use exact `selectable` starts, at most one per organizer date. The tool
+rechecks the full series. A changed schedule, expired choice, duplicate
+or unrecognized instant rejects the whole selection. Review a fresh
+preview if a date has passed. The original request need not spell out
+default values that were previously omitted.
+
+`exported_starts` lists the included instants in order. The private
+iCalendar text contains one independent event per selected date. It
+does not generate additional occurrences, send invitations or keep later
+edits in sync. The file excludes the schedules and participant labels.
+Review the event title before sharing the file.
+
+## Integration
+
+This standalone package uses five read-only Assistant tools and starts on
+demand. It requires no settings, account, network access or storage. Weekly
+Review's own appointment flow remains independent. Install Meeting Times from
+the Persona extension marketplace when available.
+
+The tests use fixed clocks, synthetic schedules and the SDK's in-process
+host. They cover request validation, timezone transitions, split shifts,
+minute-level conflicts, candidate ranking, localization and calendar output.
