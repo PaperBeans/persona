@@ -156,36 +156,35 @@ func (s *Service) finishCodexAnswer(p *pending, r proto.Resolution, by, failure 
 func (s *Service) settleNativeQuestion(p *pending, out codexq.Outcome) {
 	ix := p.ix
 	var settled bool
-	var err error
 	s.fleet.withLock(func() {
-		release, free := out.Hold(p.answerSlot)
-		defer release()
-		if !free || !s.fleet.isCurrentCardLocked(p) || out.TurnAborted() && p.interruptAuthorized() {
-			return
+		if settled = s.endNativeLocked(p, out); settled {
+			s.fleet.removeCardLocked(p)
 		}
-		if err = s.recordEndOccurrenceStrictBy(ix, out.Status(), out.By(), out.Resolution()); err != nil {
-			return
-		}
-		s.fleet.removeCardLocked(p)
-		s.fleet.recordCodexEndLocked(ix, time.Now())
-		out.Close(&p.answerIntent, &p.answerDelivery, &p.answerWaitReason, p.answerRecheck)
-		if res := out.Resolution(); res != nil {
-			p.answeredBy, p.answeredReason, p.answeredWith = res.AnsweredBy, res.Reason, res.Answers
-		}
-		settled = true
 	})
-	if err != nil {
-		s.logf("persist native question receipt: %v", err)
-		return
-	}
-	if !settled {
-		return
-	}
-	if out.Status() == "resolved" {
+	if settled && out.Status() == "resolved" {
 		s.notifyCodexSettled(p, ix, out.Status(), out.By(), out.Resolution())
-		return
+	} else if settled {
+		s.finished(p)
 	}
-	s.finished(p)
+}
+
+// endNativeLocked saves out as the end of p's occurrence and reports whether it did; the caller holds the fleet lock and then takes the card out. A SessionOver outcome is not saved while an answer is at the node.
+func (s *Service) endNativeLocked(p *pending, out codexq.Outcome) bool {
+	release, free := out.Hold(p.answerSlot)
+	defer release()
+	if !free || !s.fleet.isCurrentCardLocked(p) || out.TurnAborted() && p.interruptAuthorized() {
+		return false
+	}
+	if err := s.recordEndOccurrenceStrictBy(p.ix, out.Status(), out.By(), out.Resolution()); err != nil {
+		s.logf("persist native question receipt: %v", err)
+		return false
+	}
+	s.fleet.recordCodexEndLocked(p.ix, time.Now())
+	out.Close(&p.answerIntent, &p.answerDelivery, &p.answerWaitReason, p.answerRecheck)
+	if res := out.Resolution(); res != nil {
+		p.answeredBy, p.answeredReason, p.answeredWith = res.AnsweredBy, res.Reason, res.Answers
+	}
+	return true
 }
 
 func (s *Service) notifyCodexSettled(p *pending, ix proto.Interaction, status, by string, res *proto.Resolution) {

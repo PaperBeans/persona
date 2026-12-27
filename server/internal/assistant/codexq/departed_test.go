@@ -34,59 +34,77 @@ func TestDepartedNeedsTheLedgerOrBothNodeReports(t *testing.T) {
 	}
 }
 
-// Only native questions end with their session, the ledger is asked with the time the question was asked, and the
-// node's session list is asked only about a question the listing left out.
-func TestEndDepartedAsksTheLedgerAndTheNodeAboutNativeQuestions(t *testing.T) {
+// weighedView is a pending card as the manager's read-only views show it.
+type weighedView struct {
+	ix    proto.Interaction
+	codex bool
+}
+
+func (v weighedView) Codex() bool           { return v.codex }
+func (v weighedView) MachineID() string     { return v.ix.MachineID }
+func (v weighedView) Ix() proto.Interaction { return v.ix }
+
+// Only native Codex questions of the machine asked about are weighed, the ledger is asked with the time the question
+// was asked, and a card ends on the ledger alone or on both of the node's reports, never on one of them.
+func TestWeighAsksTheLedgerAndTheNodeAboutNativeQuestions(t *testing.T) {
 	at := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
-	card := func(session string, native bool) proto.Interaction {
+	card := func(machine, session string, native, codex bool) weighedView {
 		ix := sampleNativeIx(at)
-		ix.ID, ix.SessionID = "cxq_"+session, session
+		ix.ID, ix.MachineID, ix.SessionID = "cxq_"+machine+"_"+session, machine, session
 		if !native {
 			ix.ToolName, ix.NativeQuestionIndices = "request_user_input", nil
 		}
-		return ix
+		return weighedView{ix: ix, codex: codex}
 	}
-	held := []Held[string]{
-		Holding("archived", card("archived", true), false),
-		Holding("exited", card("exited", true), true),
-		Holding("partial", card("partial", true), true),
-		Holding("listed", card("exited", true), false),
-		Holding("blocking", card("archived", false), true),
+	cards := []weighedView{
+		card("mac-a", "archived", true, true), card("mac-a", "exited", true, true), card("mac-a", "running", true, true),
+		card("mac-a", "blocking", false, true), card("mac-a", "screen", true, false), card("mac-b", "archived", true, true),
 	}
-	var ended, asked []string
-	EndDeparted(held, func(machine, session string, since time.Time) bool {
-		if machine != "mac-a" || !since.Equal(at) {
-			t.Errorf("the ledger was asked about %s/%s at %v, want mac-a at %v", machine, session, since, at)
-		}
-		return session == "archived"
-	}, func(ix proto.Interaction) bool {
-		asked = append(asked, ix.ID)
-		return ix.SessionID == "exited"
-	}, func(c string) { ended = append(ended, c) })
-	if got, want := strings.Join(ended, ","), "archived,exited"; got != want {
-		t.Errorf("ended %q, want %q", got, want)
+	var asked []string
+	weigh := func(machine string) Weighed {
+		asked = nil
+		return Weigh(machine, cards, func(machine, session string, since time.Time) bool {
+			if !since.Equal(at) {
+				t.Errorf("the ledger was asked about %s/%s at %v, want %v", machine, session, since, at)
+			}
+			return session == "archived"
+		}, func(ix proto.Interaction) bool {
+			asked = append(asked, ix.ID)
+			return ix.SessionID == "exited"
+		})
 	}
-	if got, want := strings.Join(asked, ","), "cxq_exited,cxq_partial"; got != want {
+	w := weigh("mac-a")
+	if got, want := strings.Join(asked, ","), "cxq_mac-a_archived,cxq_mac-a_exited,cxq_mac-a_running"; got != want {
 		t.Errorf("the node's session list was asked about %q, want %q", got, want)
 	}
-}
-
-// The end pass holds the Codex cards of the machine it was called for, every machine's for "", and no other card.
-func TestHeldOnTakesTheCodexCardsOfTheMachine(t *testing.T) {
-	ix := sampleNativeIx(time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC))
 	for _, tc := range []struct {
-		name, machine string
-		codex, want   bool
+		name           string
+		card           weighedView
+		unlisted, want bool
 	}{
-		{"its machine", "mac-a", true, true},
-		{"every machine", "", true, true},
-		{"another machine", "mac-b", true, false},
-		{"not a Codex card", "mac-a", false, false},
+		{"archived while listed", cards[0], false, true},
+		{"archived and left out", cards[0], true, true},
+		{"exited and left out", cards[1], true, true},
+		{"exited, still listed", cards[1], false, false},
+		{"running, left out of a partial inventory", cards[2], true, false},
+		{"a blocking question", cards[3], true, false},
+		{"not a Codex card", cards[4], true, false},
+		{"another computer", cards[5], true, false},
 	} {
-		held, ok := HeldOn(tc.machine, "card", tc.codex, &ix, true)
-		if ok != tc.want || ok && (held.card != "card" || held.ix.ID != ix.ID || !held.unlisted) {
-			t.Errorf("%s: HeldOn = %+v, %t, want held=%t", tc.name, held, ok, tc.want)
+		if got := w.Ends(&tc.card.ix, tc.unlisted); got != tc.want {
+			t.Errorf("%s: Ends = %t, want %t", tc.name, got, tc.want)
 		}
+	}
+	later := cards[0].ix
+	later.CreatedAt = at.Add(time.Minute)
+	if w.Ends(&later, true) {
+		t.Error("a later question under the same id ended by the evidence of the earlier one")
+	}
+	if all := weigh(""); !all.Ends(&cards[5].ix, false) || !all.Ends(&cards[0].ix, false) {
+		t.Error("weighing every machine left out an archived session's question")
+	}
+	if (Weighed{}).Ends(&cards[0].ix, true) {
+		t.Error("the zero Weighed ended a card")
 	}
 }
 

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/codexq"
-	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/screencard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -124,13 +123,15 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 
 // endDepartedCodexQuestions ends machine's native Codex questions whose session is over (codexq.Departed), every machine's for "". One whose answer is at the node stays for that attempt's result, and is asked about again after it.
 func (s *Service) endDepartedCodexQuestions(machine string) {
-	held := fleetstate.CollectMatchingCards(&s.fleet.mu, &s.fleet.interactions, func(p *pending) (codexq.Held[*pending], bool) {
-		return codexq.HeldOn(machine, p, p.codex, &p.ix, p.nativeUnlisted)
-	})
-	codexq.EndDeparted(held, s.agentArchives.snapshot.ArchivedSince, func(ix proto.Interaction) bool {
+	over := codexq.Weigh(machine, s.fleet.activeCardViews(), s.agentArchives.snapshot.ArchivedSince, func(ix proto.Interaction) bool {
 		row, listed := s.logicalHistory().NodeSessionNoDB(ix.MachineID, ix.SessionID)
 		return listed && screencard.Ended(row)
-	}, func(p *pending) { s.settleNativeQuestion(p, codexq.SessionOver()) })
+	})
+	for _, p := range s.fleet.takeMatchingCards(func(p *pending) bool {
+		return over.Ends(&p.ix, p.nativeUnlisted) && s.endNativeLocked(p, codexq.SessionOver())
+	}) {
+		s.finished(p)
+	}
 }
 
 func hasOwnedNativeCall(m map[string]*pending, ix proto.Interaction) bool {

@@ -18,43 +18,58 @@ func Departed(archived, unlisted, ended bool) bool {
 	return archived || unlisted && ended
 }
 
-// Held is a pending Codex card as the manager held it when it looked: the card, its interaction and whether the
-// node's latest listing left it out, all read under the manager's lock. The zero Held holds no card; make one with
-// Holding.
-type Held[P any] struct {
-	card     P
-	ix       proto.Interaction
-	unlisted bool
+// Weighed is the evidence about the sessions of the native questions that were pending when the manager looked,
+// read without its lock. The zero Weighed ends no card.
+type Weighed struct {
+	cards map[string]weighedCard
 }
 
-// Holding is card with its interaction ix and unlisted, as read under the manager's lock.
-func Holding[P any](card P, ix proto.Interaction, unlisted bool) Held[P] {
-	return Held[P]{card: card, ix: ix, unlisted: unlisted}
+// weighedCard is the evidence about one question's session: when the question was asked, which tells its
+// occurrence from a later one under the same id, whether the ledger holds the session archived since then, and
+// whether the node lists the session as ended.
+type weighedCard struct {
+	asked           time.Time
+	archived, ended bool
 }
 
-// HeldOn is Holding for a Codex card on machine, every machine's for "". Any other card is reported as not held
-// and is not copied.
-func HeldOn[P any](machine string, card P, codex bool, ix *proto.Interaction, unlisted bool) (Held[P], bool) {
-	if !codex || machine != "" && ix.MachineID != machine {
-		return Held[P]{}, false
-	}
-	return Holding(card, *ix, unlisted), true
+// pendingCard is the read-only view of a pending card that Weigh reads.
+type pendingCard interface {
+	Codex() bool
+	MachineID() string
+	Ix() proto.Interaction
 }
 
-// EndDeparted calls end for each held native question whose session is over (Departed). archived asks the archive
-// ledger whether the session was archived since the question was asked, and ended whether the node lists the
-// session as ended; ended is asked only about a question the listing left out. The manager's lock is not held, so
-// both may read other books, and end takes the lock again and looks at the card afresh.
-func EndDeparted[P any](held []Held[P], archived func(machine, session string, asked time.Time) bool,
-	ended func(proto.Interaction) bool, end func(P)) {
-	for _, h := range held {
-		if !h.ix.IsNativeCodexQuestion() {
+// Weigh gathers the evidence for the native Codex questions among cards on machine, every machine's for "".
+// archived asks the archive ledger whether a session was archived since its question was asked, and ended whether
+// the node lists the session as ended. Neither is asked with the manager's lock held, so both may read other books.
+func Weigh[C pendingCard](machine string, cards []C, archived func(machine, session string, asked time.Time) bool,
+	ended func(proto.Interaction) bool) Weighed {
+	var w Weighed
+	for _, c := range cards {
+		if !c.Codex() || machine != "" && c.MachineID() != machine {
 			continue
 		}
-		if Departed(archived(h.ix.MachineID, h.ix.SessionID, h.ix.CreatedAt), h.unlisted, h.unlisted && ended(h.ix)) {
-			end(h.card)
+		ix := c.Ix()
+		if !ix.IsNativeCodexQuestion() {
+			continue
+		}
+		card := weighedCard{asked: ix.CreatedAt, archived: archived(ix.MachineID, ix.SessionID, ix.CreatedAt), ended: ended(ix)}
+		if card.archived || card.ended {
+			if w.cards == nil {
+				w.cards = map[string]weighedCard{}
+			}
+			w.cards[ix.ID] = card
 		}
 	}
+	return w
+}
+
+// Ends reports that the session of the pending question ix is over (Departed). The manager asks under its lock,
+// with unlisted as its card has it now: the node's latest listing left the question out. A question asked after
+// the evidence was gathered, under the id of an earlier one, does not end by it.
+func (w Weighed) Ends(ix *proto.Interaction, unlisted bool) bool {
+	card, ok := w.cards[ix.ID]
+	return ok && card.asked.Equal(ix.CreatedAt) && Departed(card.archived, unlisted, card.ended)
 }
 
 // SessionOver is the outcome of a native question whose session is over (Departed): withdrawn, with no answer
