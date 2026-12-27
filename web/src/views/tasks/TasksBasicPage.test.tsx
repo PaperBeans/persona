@@ -1128,6 +1128,45 @@ describe("TasksBasicPage", () => {
     expect(getCachedTaskList(undefined, "active")?.counts.needs_you).toBe(0);
   });
 
+  it("keeps the source date distinct from age and a live approval distinct from a quiet decision", async () => {
+    const checked = "2026-12-02T12:30:00Z";
+    const row = { manager: "assistant", phase: "needs_you", needs: { kind: "decision" }, updated_at: "2026-12-01T11:00:00Z",
+      freshness_checked_at: checked, freshness: "recheck", freshness_reason: "source_unknown" };
+    vi.stubGlobal("fetch", vi.fn(() => json({ tasks: [
+      { ...row, id: "old", title: "Confirm booking" },
+      { ...row, id: "quiet", title: "Pick a date", quiet: true, freshness: "current", freshness_reason: "source_valid" },
+      { ...row, id: "live", title: "Approve the plan", needs: { kind: "plan" } },
+    ] })));
+    act(() => root.render(<TasksBasicPage />));
+    await flush();
+    const result = (id: string) => host.querySelector('[data-task-row="' + id + '"]')!;
+    expect(result("old").textContent).toContain(t("assistant-decisionrow.could_not_verify"));
+    expect(result("old").querySelector("time")?.dateTime).toBe(checked);
+    expect(result("quiet").getAttribute("data-needs-you")).toBe("false");
+    expect(result("quiet").textContent).toContain(t("tasks-core.quiet_status"));
+    expect(result("quiet").textContent).toContain(t("assistant-decisionrow.still_needed"));
+    expect(result("live").getAttribute("data-needs-you")).toBe("true");
+    expect(result("live").querySelector("[data-task-decision-check]")).toBeNull();
+  });
+
+  it.each([false, true])("keeps an independent delivery approval visible alongside a later outcome (owner hold: %s)", async (held) => {
+    const manager = "team-mgr", checked = "2026-12-02T10:30:00Z";
+    const detail = makeRichDetail({ images: [], start_error: "", needs: { kind: "decision" }, freshness: "recheck",
+      delivery: { state: "pr", unblock: held ? "user" : "supervisor" },
+      freshness_reason: "source_superseded", freshness_checked_at: checked });
+    chooseManager(manager);
+    vi.stubGlobal("fetch", vi.fn((input: string) => json(/\/(timeline|rounds)/.test(String(input)) ? { events: [], rounds: [] } : detail)));
+    act(() => root.render(<TaskDetailView taskId={detail.task.id} manager={manager} />));
+    await flush();
+    expect(host.querySelector("[data-task-decision-check]")?.textContent).toContain(t("assistant-decisionrow.newer_outcome"));
+    expect(host.querySelector("[data-task-decision-check] time")?.getAttribute("datetime")).toBe(checked);
+    const glance = host.querySelector('[data-testid="task-glance-status"]')!;
+    expect(glance.textContent === t("tasks-core.recheck")).toBe(!held);
+    const question = host.querySelector('[data-testid="task-ask-card"]')!;
+    expect(question.getAttribute("data-emphasis")).toBe(held ? "attention" : null);
+    expect(question.textContent).toContain(t(held ? "tasks-core.section_ask" : "tasks-core.recheck"));
+  });
+
   it.each([undefined, 0, 2])("keeps the Requests total separate from the attention hint with a scoped count of %s", async (n) => {
     const roster = { default: "assistant", managers: [{ id: "assistant", name: "Assistant", online: true, counts_view: true, tasks_contracts_v1: true }] };
     setRoster(roster);

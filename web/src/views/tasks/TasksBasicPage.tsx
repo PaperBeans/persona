@@ -59,6 +59,7 @@ import {
   type TaskCreateRetry,
   type TaskSummary,
 } from "../../features/tasks";
+import { taskDecisionCue } from "./task-decision-cue";
 import { TaskDetailView } from "./TaskDetailView";
 import { TasksRailToggle } from "./TasksRailToggle";
 import { useTasksRailCollapsed, useTasksSplitWidth } from "./tasks-split-layout";
@@ -254,6 +255,8 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
     const ac = new AbortController();
     setScopedListError(null);
 
+    // An active page slot also shows the owner list's Requests total.
+    const followChanges = showBasic || includeOwnerRows;
     const retry = new ListReadRetry();
     let dirty = false;
     const flush = () => {
@@ -334,7 +337,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
         setScopedListError({ scope: requestScope, error: err });
         // A failed read did not cover this hint. Revalidate once on return, even for a non-retryable response.
         if (coveringHint && document.visibilityState === "hidden") dirty = true;
-        else if (showBasic) retry.failed(err, changed);
+        else if (followChanges) retry.failed(err, changed);
         setSettledScope(requestScope);
       } finally {
         if (!ac.signal.aborted) {
@@ -345,7 +348,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
       }
     };
     refreshPending.current = flush;
-    const unsubscribe = showBasic && onTodoReadsChanged((change) => {
+    const unsubscribe = followChanges && onTodoReadsChanged((change) => {
       if (change === undefined || (typeof change === "object" && (!change.manager || !listManager || change.manager === listManager))) changed();
     });
     document.addEventListener("visibilitychange", flush);
@@ -919,11 +922,12 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
                         const key = taskCompositeKey(task.manager, task.id);
                         const isSelected = selectedKey === key;
                         const parsedPhase = parseCoreTaskPhase(task.phase);
-                        const recheck = parsedPhase === "needs_you" && recheckDecision(task);
-                        const isNeedsYou = parsedPhase === "needs_you" && !recheck;
+                        const cue = taskDecisionCue(task);
+                        const isNeedsYou = parsedPhase === "needs_you" && !cue?.muted;
                         const isTerminal = isTerminalTaskPhase(task.phase);
-                        const statusTone = isTerminal || recheck ? "muted" : taskPhaseTone(task.phase);
-                        const statusText = recheck ? t("tasks-core.recheck") : taskStatusLabel(task);
+                        const statusTone = isTerminal || cue?.muted ? "muted" : taskPhaseTone(task.phase);
+                        const statusText = cue?.recheck ? t("tasks-core.recheck") : taskStatusLabel(task);
+                        const showQuiet = cue?.quiet && (cue.recheck || !cue.check);
                         const scopeLabel = taskScopeLabel(task);
                         const activityTime = taskActivityTime(task);
                         const rawWaitText = waitSummary(task);
@@ -953,7 +957,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
                               <TaskListRowContent
                                 title={task.title}
                                 timeText={ago(activityTime) || formatDate(activityTime)}
-                                statusText={statusText}
+                                statusText={cue?.quiet && !showQuiet ? t("tasks-core.quiet_status") : statusText}
                                 statusTone={statusTone}
                                 phase={typeof parsedPhase === "string" ? parsedPhase : "unknown"}
                                 scopeLabel={scopeLabel}
@@ -962,6 +966,13 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
                                 managerLabel={managerLabel || undefined}
                                 terminal={isTerminal}
                               />
+                              {(cue?.check || showQuiet) && (
+                                <span className="text-submeta text-ink-2 [overflow-wrap:anywhere]" data-task-decision-check>
+                                  {showQuiet && t("tasks-core.quiet_status")}
+                                  {showQuiet && cue?.check && " · "}
+                                  {cue?.check}
+                                </span>
+                              )}
                             </button>
                             {rolesOn && task.role_pipeline && (
                               <div className="px-3" onClick={(e) => e.stopPropagation()}>
@@ -1067,6 +1078,16 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
             refreshTick={refreshTick}
             onSelectTask={selectTaskById}
             onSwitchToBasic={() => chooseViewMode("basic")}
+            requests={includeOwnerRows ? {
+              count: cachedList?.counts.needs_you,
+              open: () => {
+                setQuery("");
+                setHubWords("");
+                setFilter("needs_you");
+                if (isRailCollapsed) rail.setCollapsed(false);
+                setViewMode("basic");
+              },
+            } : undefined}
             onRefresh={refreshList}
             onNewTask={canWriteList ? toggleComposer : undefined}
             onToggleSidebar={onToggleSidebar}

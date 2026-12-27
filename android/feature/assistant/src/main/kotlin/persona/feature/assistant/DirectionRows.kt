@@ -131,7 +131,7 @@ internal enum class SidebarTreeMode { Pinned, Main, Conversation }
 internal fun Direction?.hasSidebarChildren(
     mode: SidebarTreeMode = SidebarTreeMode.Conversation,
     hiddenFiledKeys: Set<SessionKey> = emptySet(),
-): Boolean = this != null && (tasks.isNotEmpty() || (mode != SidebarTreeMode.Pinned && sessions.any { it.key !in hiddenFiledKeys }))
+): Boolean = this != null && tasks.isNotEmpty()
 
 /** The visible lines for an expanded home, using the task and agent order the hub supplied. */
 internal fun directionLines(
@@ -164,7 +164,8 @@ internal fun directionLines(
                 }
             }
         }
-        if (mode != SidebarTreeMode.Pinned) {
+        // Legacy filed sessions are retired from sidebar trees (#44826); keep the dedupe filter shape until full retirement.
+        if (false && mode != SidebarTreeMode.Pinned) {
             val taskAgents = direction.tasks.flatMap { it.agents }.flatMap { it.flatten() }.mapTo(HashSet()) { it.key }
             val filed = direction.sessions.distinctBy { it.key }.filterNot { it.key in taskAgents || it.key in hiddenFiledKeys }
             addAll(agents(direction.id, filed, depth = -1))
