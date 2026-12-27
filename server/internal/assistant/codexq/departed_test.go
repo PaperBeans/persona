@@ -122,22 +122,35 @@ func TestWeighAsksTheLedgerAndTheNodeAboutNativeQuestions(t *testing.T) {
 	}
 }
 
-// A card that ended since it was added is neither saved, which would reopen its stored end, nor shown; the others
-// are saved first and then published by what they are.
-func TestPublishAddedLeavesOutACardThatEndedSinceItWasAdded(t *testing.T) {
+// The first save of a new native question holds its slot, so an end by its session cannot come between the card
+// being added and that save; the slot is free once the save is back, and only then is the manager asked to look
+// again. A card that is no longer the pending one after that look is neither shown nor announced, and one that
+// was settled before its save is not saved either.
+func TestPublishAddedSavesUnderTheSlotAndLooksAgainBeforeShowing(t *testing.T) {
 	at := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
 	card := func(id string) proto.Interaction {
 		ix := sampleNativeIx(at)
 		ix.ID = id
 		return ix
 	}
-	open, ended, quiet, replaced, terminal := card("open"), card("ended"), card("quiet"), card("replaced"), card("terminal")
+	open, over, quiet, settled, replaced, terminal := card("open"), card("over"), card("quiet"), card("settled"), card("replaced"), card("terminal")
 	terminal.TerminalOnly = true
+	approval := card("approval")
+	approval.ToolName, approval.NativeQuestionIndices = "request_user_input", nil
+	added := []proto.Interaction{open, over, quiet, settled, replaced, terminal, approval}
+	var saving []chan struct{}
+	for _, ix := range added {
+		saving = append(saving, SavingSlot(ix))
+	}
+	if saving[6] != nil {
+		t.Fatal("a card that is not a native question took a saving slot")
+	}
+	ended := map[string]bool{"settled": true} // settled before its save by another path
 	pending := func(id string) (proto.Interaction, bool) {
-		switch id {
-		case "ended":
+		switch {
+		case ended[id]:
 			return proto.Interaction{}, false
-		case "replaced": // a later question took the id
+		case id == "replaced": // a later question took the id
 			ix := card(id)
 			ix.CreatedAt = at.Add(time.Minute)
 			return ix, true
@@ -148,11 +161,63 @@ func TestPublishAddedLeavesOutACardThatEndedSinceItWasAdded(t *testing.T) {
 	step := func(name string) func(proto.Interaction) {
 		return func(ix proto.Interaction) { got = append(got, name+" "+ix.ID) }
 	}
-	PublishAdded([]proto.Interaction{open, ended, quiet, replaced, terminal}, map[string]bool{"quiet": true}, pending,
-		step("record"), step("tell"), step("show"), step("ask"), step("announce"))
-	want := "record open,announce open,record quiet,show quiet,ask quiet,record terminal,tell terminal"
+	record := func(ix proto.Interaction) {
+		got = append(got, "record "+ix.ID)
+		for i, other := range added {
+			if other.ID != ix.ID || saving[i] == nil {
+				continue
+			}
+			if release, free := SessionOver().Hold(saving[i]); free {
+				release()
+				t.Errorf("%s: its session could end the card while its first save was being written", ix.ID)
+			}
+		}
+	}
+	rested := func() {
+		got = append(got, "look again")
+		for i, slot := range saving {
+			release, free := SessionOver().Hold(slot)
+			if !free {
+				t.Errorf("%s: its slot is still held after the saves", added[i].ID)
+			}
+			release()
+		}
+		ended["over"] = true // the look ends the card whose session is over
+	}
+	PublishAdded(added, saving, map[string]bool{"quiet": true}, pending, record, rested, step("tell"), step("show"), step("ask"), step("announce"))
+	want := "record open,record over,record quiet,record terminal,record approval,look again," +
+		"announce open,show quiet,ask quiet,tell terminal,announce approval"
 	if s := strings.Join(got, ","); s != want {
-		t.Errorf("published %q, want %q", s, want)
+		t.Errorf("published\n %q, want\n %q", s, want)
+	}
+	got = nil
+	PublishAdded(nil, nil, nil, pending, record, rested, step("tell"), step("show"), step("ask"), step("announce"))
+	if len(got) != 0 {
+		t.Errorf("a listing that added nothing did %v", got)
+	}
+}
+
+// A card the store already has under the same occurrence was held by the manager before, so a listing that brings
+// it has no time of its own for it; any other card is first heard of now.
+func TestFirstHeardIsNowUnlessTheStoreHasTheOccurrence(t *testing.T) {
+	now := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	ix := sampleNativeIx(now.Add(-time.Hour))
+	same := func(a, b proto.Interaction) bool { return a.ID == b.ID && a.CreatedAt.Equal(b.CreatedAt) }
+	earlier := ix
+	earlier.CreatedAt = ix.CreatedAt.Add(-time.Hour)
+	for _, tc := range []struct {
+		name   string
+		stored *db.InteractionRecord
+		want   time.Time
+	}{
+		{"nothing stored", nil, now},
+		{"the same occurrence, pending", &db.InteractionRecord{Interaction: ix, Status: "pending"}, time.Time{}},
+		{"the same occurrence, ended", &db.InteractionRecord{Interaction: ix, Status: "cancelled"}, time.Time{}},
+		{"an earlier question under the id", &db.InteractionRecord{Interaction: earlier, Status: "resolved"}, now},
+	} {
+		if got := FirstHeard(now, tc.stored, ix, same); !got.Equal(tc.want) {
+			t.Errorf("%s: FirstHeard = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

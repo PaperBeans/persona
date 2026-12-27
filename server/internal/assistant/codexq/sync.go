@@ -204,19 +204,40 @@ func TrackAnnounced(
 }
 
 // PublishAdded persists and publishes newly added Codex interactions according to quiet/status flags, after the
-// manager map is unlocked. pending is the manager's pending card of an id: a card that ended since it was added,
-// as one whose session is over does in the same pass, is neither persisted, which would reopen its stored end, nor
-// published. record persists the card. tellApps makes a card that cannot be answered from the apps
+// manager map is unlocked.
+//
+// It saves every card first. saving holds each card's SavingSlot, taken when the card was added (nil for a card
+// that has none): while a card's first save is written its session cannot end it, and the slot is freed once the
+// save is back. rested then has the manager look again at the cards whose session is over, since a look during the
+// save found the slot held and left the card. Only after that are the cards published, and one that is no longer
+// the manager's pending card of its id (pending) is left out: it ended, by its session or otherwise, and is neither
+// shown nor announced. The same test before the save only spares a write for a card that another path already
+// settled; it is not what keeps an end and the save apart.
+//
+// record persists the card. tellApps makes a card that cannot be answered from the apps
 // the user's there, without announcing it. show puts a quiet card on the apps without a push, and askBack has the
 // channels ask it again, as after its node reconnected. announce puts a new card on the apps, pushes it and gives
 // it to the channels.
-func PublishAdded(added []proto.Interaction, quiet map[string]bool, pending func(id string) (proto.Interaction, bool),
-	record, tellApps, show, askBack, announce func(proto.Interaction)) {
+func PublishAdded(added []proto.Interaction, saving []chan struct{}, quiet map[string]bool,
+	pending func(id string) (proto.Interaction, bool), record func(proto.Interaction), rested func(),
+	tellApps, show, askBack, announce func(proto.Interaction)) {
+	current := func(ix proto.Interaction) bool {
+		cur, ok := pending(ix.ID)
+		return ok && cur.CreatedAt.Equal(ix.CreatedAt)
+	}
+	for i, ix := range added {
+		if current(ix) {
+			record(ix)
+		}
+		freeSlot(saving[i])
+	}
+	if len(added) > 0 {
+		rested()
+	}
 	for _, ix := range added {
-		if cur, ok := pending(ix.ID); !ok || !cur.CreatedAt.Equal(ix.CreatedAt) {
+		if !current(ix) {
 			continue
 		}
-		record(ix)
 		if ix.TerminalOnly || ix.QuestionSourceUnavailable || ix.AnswerState.IsUnconfirmed() {
 			tellApps(ix)
 		} else if quiet[ix.ID] {

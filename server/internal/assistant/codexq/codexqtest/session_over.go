@@ -65,6 +65,12 @@ const (
 	overDetach         = "detach"          // the node's connection ends
 	overRestart        = "restart"         // the manager restarts on the same store, and the node lists its sessions
 	overRestartOffline = "restart-offline" // the manager restarts on the same store while the computer is offline
+	// The manager restarts and its node's listing of the question reaches it before it restored its stored cards.
+	overRestartListed = "restart-listed-first"
+	// As the first step only (elsewhere nothing): another pass archives the session while the first listing is
+	// saving the new card, right before the save is written or right after it, before the card is shown.
+	overArchiveSaving = "archive-while-saving"
+	overArchiveSaved  = "archive-once-saved"
 )
 
 // The facts a run of sequences must have reached, or it explored too little to mean anything.
@@ -91,6 +97,8 @@ const (
 	reachResumeStays     = "the session runs again after the end"
 	reachReceiptWins     = "a receipt settles a card whose session is over"
 	reachAskingRestores  = "an archived session listed with a card the owner can answer is restored"
+	reachSaveEnds        = "an archive during the first save ends the card once it is saved"
+	reachListedFirstEnds = "a listing before the restore leaves an earlier archive its say"
 )
 
 var overReaches = []string{
@@ -98,6 +106,7 @@ var overReaches = []string{
 	reachLateRefusal, reachLateLoss, reachPartialKeeps, reachListedKeeps, reachOfflineKeeps, reachUnsavedKept,
 	reachUnsavedRetried, reachRelistedStays, reachRestartStays, reachRestoredEnds, reachRestoredKeeps,
 	reachUnarchiveStays, reachResumeStays, reachReceiptWins, reachAskingRestores, reachOfflineEnds,
+	reachSaveEnds, reachListedFirstEnds,
 }
 
 // overRegressions are fixed sequences: the cases the fix is for, and each shape a generated run first failed on.
@@ -127,6 +136,12 @@ var overRegressions = map[string][]string{
 	"unsaved end, then the session list":  {overArchiveUnsaved, overExit, overAnswer, overGone, overUnlist, overTick},
 	"unsaved end, then the periodic pass": {overArchiveUnsaved, overTick, overRestart, overArchiveUnsaved, overUnlistUnsaved, overAnswer, overLost, overExit, overUnlist},
 	"stored card, node connection ends":   {overUnlistUnsaved, overArchiveUnsaved, overRestartOffline, overDetach, overArchive, overAnswer, overTick},
+	// The review of the first two changes: an end between the first save's check and its write, one right after the
+	// write, and a listing that reaches a restarted manager before its stored cards do.
+	"archived while the first listing saves": {overArchiveSaving, overList, overRestart, overList, overTick},
+	"archived once the first listing saved":  {overArchiveSaved, overList, overRestart, overList, overTick},
+	"listing before the restore":             {overRestartListed, overList, overTick},
+	"listing before the restore, archived":   {overAnswer, overArchive, overTick, overRestartListed, overList},
 }
 
 // overOpenings are how a generated sequence starts, before it goes on at random. Each also runs once on its own,
@@ -143,13 +158,16 @@ var overOpenings = [][]string{
 	{overAnswer, overArchive, overReceipt},
 	{overAnswer, overArchive, overRestart},
 	{overVanish, overArchiveUnsaved, overRestartOffline, overTick},
+	{overArchiveSaving},
+	{overArchiveSaved},
+	{overAnswer, overArchive, overTick, overRestartListed},
 }
 
 var overStepWeights = []string{
 	overAnswer, overAnswer, overAnswer, overBusy, overBusy, overDelivered, overLost, overLost, overGone, overTick, overTick,
 	overList, overList, overUnlist, overUnlist, overUnlistUnsaved, overUnreadable, overReceipt, overExit, overExit,
 	overExitUnsaved, overVanish, overResume, overArchive, overArchive, overArchiveUnsaved, overUnarchive, overDetach,
-	overRestart, overRestart, overRestartOffline,
+	overRestart, overRestart, overRestartOffline, overRestartListed,
 }
 
 // CheckSessionOver drives a manager, its node and its store through sequences of a native question's session
@@ -449,10 +467,42 @@ func runOverSequence(t *testing.T, start func(*Node) SkipFleet, steps []string, 
 		return out.Code, out.Body.String()
 	}
 	fleet.Manager.sessions(machine, rows()...)
-	list(true, true)
-	synctest.Wait()
+	if len(steps) > 0 && (steps[0] == overArchiveSaving || steps[0] == overArchiveSaved) {
+		// Another pass archives the session, and so looks at its cards, at one exact point of the listing's first
+		// save of the new card: after the check that the card is still pending and before the write, or after the
+		// write and before the card is shown. The store's hook places it there; no clock is involved.
+		var archiveErr error
+		archive := func(saved proto.Interaction) {
+			if saved.ID != ix.ID || m.archived {
+				return
+			}
+			m.archived = true
+			archiveErr = fleet.Manager.archive(t.Context(), proto.Session{MachineID: machine, SessionID: session, Agent: "codex", Status: proto.StatusOffline}, true)
+		}
+		if steps[0] == overArchiveSaving {
+			fleet.OnSave(archive, nil)
+		} else {
+			fleet.OnSave(nil, archive)
+		}
+		list(true, true)
+		synctest.Wait()
+		fleet.OnSave(nil, nil)
+		if archiveErr != nil || !m.archived {
+			return fmt.Errorf("first listing: the archive during its save: archived=%t (%v)", m.archived, archiveErr)
+		}
+		m.ends(true, reached)
+		reached[reachSaveEnds]++
+	} else {
+		list(true, true)
+		synctest.Wait()
+	}
 	if err := m.compare(t, fleet, node, ix.ID); err != nil {
 		return fmt.Errorf("first listing: %w", err)
+	}
+	for _, raw := range fleet.Manager.told(assistantwire.EventFleetInteraction) {
+		if m.card == "" && strings.Contains(string(raw), ix.ID) {
+			return fmt.Errorf("first listing: the apps were shown the question that ended during its save: %s", raw)
+		}
 	}
 	answers := 0
 	for i, step := range steps {
@@ -466,6 +516,8 @@ func runOverSequence(t *testing.T, start func(*Node) SkipFleet, steps []string, 
 			fleet.FailWrites(errors.New("could not save the end"))
 		}
 		switch step {
+		case overArchiveSaving, overArchiveSaved:
+			continue // took effect with the first listing
 		case overAnswer:
 			answers++
 			text := fmt.Sprintf("answer %d", answers)
@@ -525,9 +577,13 @@ func runOverSequence(t *testing.T, start func(*Node) SkipFleet, steps []string, 
 			}
 			m.unknown = m.unknown || m.card != ""
 			m.ends(true, reached)
-		case overRestart, overRestartOffline:
+		case overRestart, overRestartOffline, overRestartListed:
 			node = NewNode()
 			nodes = append(nodes, node)
+			archivedBefore := m.card != "" && m.archived
+			if step == overRestartListed {
+				node.ListsFirst(proto.CodexInteractions{Interactions: []proto.Interaction{ix}, NativeEvidence: true})
+			}
 			if err := boot(); err != nil {
 				return err
 			}
@@ -535,11 +591,19 @@ func runOverSequence(t *testing.T, start func(*Node) SkipFleet, steps []string, 
 			if step == overRestartOffline {
 				break // nothing reaches the new manager: the card waits for the first look at it
 			}
+			if step == overRestartListed && m.card != "" {
+				// The listing brought the card before the store did: the manager has the question and can read it.
+				// It weighs nothing yet, since it has not read the archive ledger or heard the node's sessions.
+				m.unknown, m.unlisted = false, false
+			}
 			fleet.Manager.sessions(machine, rows()...) // the node is connected: the new manager hears its sessions
 			if m.card != "" && !m.archived {
 				reached[reachRestoredKeeps]++
 			}
 			m.listedSession(true, reached)
+			if step == overRestartListed && archivedBefore && m.card == "" {
+				reached[reachListedFirstEnds]++
+			}
 		default:
 			return fmt.Errorf("step %d: unknown step %q", i, step)
 		}

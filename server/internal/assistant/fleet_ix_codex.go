@@ -75,7 +75,7 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 		gone = append(gone, m[id])
 		delete(m, id)
 	}
-	var added []proto.Interaction
+	var added, saving = []proto.Interaction(nil), []chan struct{}(nil) // saving: the slots held until the first save
 	for _, ix := range listed {
 		if codexq.ShouldSkipListed(ix, m[ix.ID] != nil, s.fleet.codexAnswered[ix.ID], func() bool { return hasOwnedNativeCall(m, ix) }) {
 			continue
@@ -94,8 +94,8 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 				screens = append(screens, old)
 			}
 		}
-		m[ix.ID], pd.nativeHeard = pd, time.Now()
-		added = append(added, pd.displayInteraction())
+		m[ix.ID], pd.nativeHeard, pd.answerSlot = pd, codexq.FirstHeard(time.Now(), recs[ix.ID], ix, sameDurableApprovalOccurrence), codexq.SavingSlot(ix)
+		added, saving = append(added, pd.displayInteraction()), append(saving, pd.answerSlot)
 	}
 	quiet, announced, ended := codexq.TrackAnnounced(time.Now(), codexAnnouncedFor, codexAskedAgain, s.fleet.codexAnnounced, s.fleet.codexEnded, s.fleet.codexAnswered, diff, added, recs, sameDurableApprovalOccurrence)
 	s.fleet.codexAnnounced, s.fleet.codexEnded = announced, ended
@@ -118,7 +118,7 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 		}
 		s.finished(old)
 	}
-	codexq.PublishAdded(added, quiet, s.pendingIx, s.record, func(ix proto.Interaction) { s.tellApps(ix) }, s.show, func(ix proto.Interaction) { go s.larkModule().AskBack(ix) }, s.announce)
+	codexq.PublishAdded(added, saving, quiet, s.pendingIx, s.record, func() { s.endDepartedCodexQuestions(machine) }, func(ix proto.Interaction) { s.tellApps(ix) }, s.show, func(ix proto.Interaction) { go s.larkModule().AskBack(ix) }, s.announce)
 }
 
 // endDepartedCodexQuestions ends machine's native Codex questions whose session is over (codexq.Departed), every machine's for "". One whose answer is at the node stays for that attempt's result, and is asked about again after it.
