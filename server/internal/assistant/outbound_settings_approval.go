@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/appointments"
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/tonecards"
 	"github.com/nwverse/persona/server/internal/assistant/tonecardstore"
@@ -92,14 +93,12 @@ func (s *Service) outboundMessageRoutes() {
 		if privacy, err := s.outboundPrivacyMode(r.Context()); err == nil {
 			result["privacy"] = privacy
 		}
-		s.fleet.mu.Lock()
 		var latest proto.Interaction
-		for _, p := range s.fleet.interactions {
-			if !p.claimed && outboundSettingsCard(p.ix) && strings.HasPrefix(p.ix.ID, outboundSettingsCardPrefix) && time.Now().Before(p.ix.ExpiresAt) && p.ix.CreatedAt.After(latest.CreatedAt) {
-				latest = p.ix
+		for _, ix := range fleetstate.UnclaimedRawCards(s.fleet.activeCardViews()) {
+			if outboundSettingsCard(ix) && strings.HasPrefix(ix.ID, outboundSettingsCardPrefix) && time.Now().Before(ix.ExpiresAt) && ix.CreatedAt.After(latest.CreatedAt) {
+				latest = ix
 			}
 		}
-		s.fleet.mu.Unlock()
 		if latest.ID != "" {
 			result["approval_id"] = latest.ID
 		}
@@ -211,18 +210,15 @@ func (s *Service) ownerSettingsCard(ctx context.Context, prefix, summary string,
 	if _, ok := s.store().(outboundSettingsStore); !ok || st == nil {
 		return ix, errors.New("outward-message approvals need persistent settings")
 	}
-	s.fleet.mu.Lock()
 	active := 0
-	for _, p := range s.fleet.interactions {
-		if outboundSettingsCard(p.ix) && strings.HasPrefix(p.ix.ID, prefix) && now.Before(p.ix.ExpiresAt) { // each kind its own budget
+	for _, v := range s.fleet.activeCardViews() {
+		if open := v.Ix(); outboundSettingsCard(open) && strings.HasPrefix(open.ID, prefix) && now.Before(open.ExpiresAt) { // each kind its own budget
 			active++
-			if !p.claimed && bytes.Equal(p.ix.ToolInput, raw) {
-				s.fleet.mu.Unlock()
-				return p.ix, nil
+			if !v.Claimed() && bytes.Equal(open.ToolInput, raw) {
+				return open, nil
 			}
 		}
 	}
-	s.fleet.mu.Unlock()
 	if active >= 64 || prefix != outboundSettingsCardPrefix && active >= 8 {
 		return ix, errOwnerCardsBusy
 	}
@@ -364,7 +360,7 @@ func (s *Service) tonecardSets() tonecards.Sets {
 // askToneOwner puts ask on the owner's phone: an outward decision when the change can reach what is written as the
 // owner. An extension has at most toneProposalsEach cards waiting at once, and all extensions 8 (ownerSettingsCard):
 // tone_busy.
-func (s *Service) askToneOwner(ctx context.Context, ask tonecards.Ask) (assistantwire.ToneApprovalID, error) {
+func (s *Service) askToneOwner(ctx context.Context, ask tonecards.Ask) (id assistantwire.ToneApprovalID, err error) {
 	class, ix := proto.DecisionOwnerKnows, proto.Interaction{}
 	if ask.Outward() {
 		class = proto.DecisionOutward
@@ -373,7 +369,9 @@ func (s *Service) askToneOwner(ctx context.Context, ask tonecards.Ask) (assistan
 		return "", &rpc.Error{Code: assistantwire.CodeToneBusy, Message: "tone card proposals from " + ask.By() + " already wait for the owner"}
 	}
 	title, known := s.toneConversationTitle(ctx, ask.Conversation())
-	ask = ask.WithConversationTitle(title, known)
+	if ask, err = ask.WithConversationTitle(title, known); err != nil {
+		return "", err
+	}
 	raw, err := json.Marshal(ask)
 	if err == nil {
 		if ix, err = s.ownerSettingsCard(ctx, toneProposalCardPrefix, ask.Summary(s.lang(ctx)), raw, class); err == nil {
@@ -386,11 +384,9 @@ func (s *Service) askToneOwner(ctx context.Context, ask tonecards.Ask) (assistan
 }
 
 func (s *Service) toneConversationTitle(ctx context.Context, ref assistantwire.ToneConversation) (string, bool) {
+	hasStoredSession := s.titleMachine(ctx, string(ref)) != ""
 	stored, _ := s.cachedConversationTitle(string(ref))
-	if title := strings.TrimSpace(stored.title); title != "" {
-		return title, true
-	}
-	return tonecards.ResolveConversationTitle(ctx, ref, stored.title, s.titleMachine(ctx, string(ref)) != "",
+	return tonecards.ResolveConversationTitle(ctx, ref, stored.title, hasStoredSession,
 		func(ctx context.Context, channel, target string) string {
 			return s.lookupOutboundChatTitle(ctx, channel, target)
 		},
