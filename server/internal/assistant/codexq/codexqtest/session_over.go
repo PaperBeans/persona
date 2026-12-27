@@ -129,8 +129,9 @@ var overRegressions = map[string][]string{
 	"stored card, node connection ends":   {overUnlistUnsaved, overArchiveUnsaved, overRestartOffline, overDetach, overArchive, overAnswer, overTick},
 }
 
-// overOpenings are how a generated sequence starts, before it goes on at random. Between them they reach every
-// fact of overReaches, so a run's coverage does not hang on the random part.
+// overOpenings are how a generated sequence starts, before it goes on at random. Each also runs once on its own,
+// and between them they reach every fact of overReaches: a missing fact means the model or an opening changed, not
+// that the generator was unlucky.
 var overOpenings = [][]string{
 	nil,
 	{overDetach, overList, overUnlist, overExitUnsaved, overTick, overList, overResume, overRestart},
@@ -175,6 +176,13 @@ func CheckSessionOver(t *testing.T, boot func(*testing.T) func(*Node) SkipFleet)
 	t.Run("sequences", func(t *testing.T) {
 		reached := map[string]int{}
 		synctest.Test(t, func(t *testing.T) {
+			// Each opening first runs once on its own. The generator does not draw them evenly, and a run that never
+			// drew one would report its facts as not reached.
+			for _, opening := range overOpenings {
+				if err := runOverSequence(t, boot(t), opening, reached); err != nil {
+					t.Fatal(err)
+				}
+			}
 			// Keep rapid from reading testing.T.Deadline inside the virtual clock.
 			type virtualTB struct{ *testing.T }
 			rapid.Check(virtualTB{t}, func(rt *rapid.T) {
@@ -187,10 +195,10 @@ func CheckSessionOver(t *testing.T, boot func(*testing.T) func(*Node) SkipFleet)
 				}
 			})
 		})
-		t.Logf("generated sequences reached: %v", reached)
+		t.Logf("the openings and the generated sequences reached: %v", reached)
 		for _, want := range overReaches {
 			if reached[want] == 0 {
-				t.Errorf("no generated sequence reached: %s", want)
+				t.Errorf("no sequence reached: %s", want)
 			}
 		}
 	})
