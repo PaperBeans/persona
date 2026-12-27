@@ -284,6 +284,7 @@ func runListedAsArchived(t *testing.T, start func(*Node) SkipFleet) error {
 	}
 	row := proto.Session{MachineID: overMachine, SessionID: overSession, Agent: "codex", Status: proto.StatusIdle, PaneID: "p1"}
 	fleet.Manager.sessions(overMachine, row)
+	synctest.Wait() // the manager's start-up reads are done: see runOverSequence
 	if err := fleet.Manager.archive(t.Context(), row, true); err != nil {
 		return err
 	}
@@ -322,6 +323,7 @@ func runAskedAfterArchive(t *testing.T, start func(*Node) SkipFleet, behind time
 	}
 	row := proto.Session{MachineID: overMachine, SessionID: overSession, Agent: "codex", Status: proto.StatusIdle, PaneID: "p1"}
 	fleet.Manager.sessions(overMachine, row)
+	synctest.Wait() // the manager's start-up reads are done: see runOverSequence
 	if err := fleet.Manager.archive(t.Context(), row, true); err != nil {
 		return err
 	}
