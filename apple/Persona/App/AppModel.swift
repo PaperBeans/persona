@@ -2130,6 +2130,13 @@ final class AppModel {
         links = []
         registry = HubRegistry()
         syncCountsPairings()
+        // The assistant roster and the picked assistant are per-hub state too: forget them with the hub so a later
+        // pairing on the default group cannot reuse the old hub's assistant offline (#42652).
+        managerRosters = [:]
+        rostersKept.removeAll()
+        managerRosterUnsupported.removeAll()
+        assistantPicks = [:]
+        ManagerRosterStore.removeAll(folder: stateFolder)
         #if os(iOS)
         HealthBackgroundEligibility.shared.forgetAll()
         HealthOfflineCacheSync.shared.forgetAll()
@@ -4016,10 +4023,21 @@ final class AppModel {
             if managerRosters != oldValue {
                 let waiting = legacyWaitingAgentsByGroup()
                 if waiting != assistantWaitingByGroup { assistantWaitingByGroup = waiting }
+                // Persist the roster at once, independent of the throttled snapshot (#42652): a process killed within
+                // seconds of the first connection still resolves the assistant offline. The comparison above skips an
+                // identical dictionary, so a repeated read or push does not rewrite the file.
+                ManagerRosterStore.save(managerRosters, folder: stateFolder)
+                #if DEBUG
+                rosterPersistWritesForTests += 1
+                #endif
             }
             refreshHealthRelays()
         }
     }
+    #if DEBUG
+    /// How many times the roster store was actually written in this model (a repeated identical roster does not count).
+    var rosterPersistWritesForTests = 0
+    #endif
     /// Each group's latest roster read: an earlier one answering after it is dropped.
     @ObservationIgnored var managerRosterReads: [String: Int] = [:]
     /// The groups whose roster in `managerRosters` is the one the last launch kept (`restoreSnapshot`), until the hub
@@ -4311,7 +4329,9 @@ final class AppModel {
         }
         guard key.group == hub?.group, changed || floor != nil else { return }
         let client = api(key.group)?.manager(feedManager(of: key.sessionID, group: key.group))
-        TasksStore.shared.resetFeedAfterClear(key.sessionID, group: key.group, at: floor, api: client)
+        TasksStore.shared.resetFeedAfterClear(
+            key.sessionID, group: key.group, at: floor, clearFloorSeq: store.clearFloorSeq, api: client
+        )
     }
 
     func applyDirectionClear(_ receipt: DirectionClearReceipt, to key: SessionKey) async {
@@ -4586,41 +4606,69 @@ final class AppModel {
     /// Applies an authoritative branch rewind to the conversation's live U7 feed timeline and reloads the pruned feed
     /// snapshot from the hub. `to_turn` is the inclusive transcript effective causal sequence boundary of the
     /// retained tail; it is never compared with a card's independent feed causal_seq.
-    private func applyU7BranchRewind(_ key: SessionKey, items: [Item], cutAt itemID: String) {
-        guard key.group == hub?.group, let target = items.first(where: { $0.id == itemID }) else { return }
-        let coordinates = items.u7CausalSequences()
-        let targetSeq = coordinates[target.id] ?? target.effectiveCausalSeq
-        guard targetSeq > 0 else { return }
-        let order = (target.seq, target.part)
-        let retainedMax = items
-            .filter { ($0.seq, $0.part) < order }
-            .map { coordinates[$0.id] ?? $0.effectiveCausalSeq }
-            .max() ?? 0
-        let toTurn = Int64(max(0, min(targetSeq - 1, retainedMax)))
+    private func applyU7BranchRewind(_ key: SessionKey, items: [Item], cutAt itemID: String) async {
+        guard hub == nil || key.group == hub?.group else { return }
         let store = chat(key)
         let api = api(key.group)?.manager(feedManager(of: key.sessionID, group: key.group))
+        let snapshot = items.contains(where: { $0.id == itemID }) ? items : store.items
+        if let target = snapshot.first(where: { $0.id == itemID })
+            ?? store.items.first(where: { $0.id == itemID }) {
+            let source = snapshot.first(where: { $0.id == itemID }) != nil ? snapshot : store.items
+            let order = (target.seq, target.part)
+            let survivors = source.filter { ($0.seq, $0.part) < order }
+            let evidence = U7.rewindEvidence(
+                previous: source.u7Items(), current: survivors.u7Items()
+            )
+            TasksStore.shared.resetFeedAfterRewind(
+                key.sessionID, group: key.group, items: survivors, toTurn: evidence.toTurn,
+                hasMore: store.hasMore, api: api, evidence: evidence
+            )
+            return
+        }
+        let timelinePrevious = ChatTimelineU7Store.shared.lastTranscriptItems(key.sessionID)
+        let previousItems: [U7.Item]
+        if timelinePrevious.contains(where: { $0.id == itemID }) {
+            previousItems = timelinePrevious
+        } else if !items.isEmpty {
+            previousItems = items.u7Items()
+        } else {
+            previousItems = timelinePrevious
+        }
+        let page = await applyAuthoritativeLatestPage(key)
+        let currentItems = page?.items ?? store.items
+        let evidence = U7.rewindEvidence(
+            previous: previousItems.isEmpty ? snapshot.u7Items() : previousItems,
+            current: currentItems.u7Items()
+        )
         TasksStore.shared.resetFeedAfterRewind(
-            key.sessionID, group: key.group, items: store.items, toTurn: toTurn,
-            hasMore: store.hasMore, api: api
+            key.sessionID, group: key.group, items: currentItems, toTurn: evidence.toTurn,
+            hasMore: page?.hasMore ?? store.hasMore, api: api, evidence: evidence
         )
     }
 
-    /// Silently refreshes authoritative `branch_group` and `tail_branches` from `GET /items` without resetting or flashing (#18238).
-    func refreshBranchOverlay(_ key: SessionKey) async {
-        guard let api = api(key.group) else { return }
+    /// Applies the authoritative latest `GET /items` page to the chat store and its branch overlay.
+    @discardableResult
+    private func applyAuthoritativeLatestPage(_ key: SessionKey) async -> APIClient.ItemsResponse? {
+        guard let api = api(key.group) else { return nil }
         let store = chat(key)
         do {
             let foldQuery = historyFoldQuery(for: key)
             let page = try await api.items(key, beforeSeq: nil, foldBackground: foldQuery.foldBackground,
                                            timelineMeta: foldQuery.timelineMeta, foldClasses: foldQuery.foldClasses)
-            guard store.acceptsClearBoundary(page.span) else { return }
+            guard store.acceptsClearBoundary(page.span) else { return nil }
             let gap = applyBatch(store, kind: .latest, items: page.items, span: page.span, backlog: true, hasMore: page.hasMore, fallback: page.fallback == true)
             store.recordTimelineEntries(page.timelineEntries)
             store.applyBranchOverlay(items: page.items, tailBranches: page.tailBranches)
             settle(key, gap)
+            return page
         } catch {
-            // Best-effort live overlay sync; the next full reload will pick up updated branch metadata.
+            return nil
         }
+    }
+
+    /// Silently refreshes authoritative `branch_group` and `tail_branches` from `GET /items` without resetting or flashing (#18238).
+    func refreshBranchOverlay(_ key: SessionKey) async {
+        _ = await applyAuthoritativeLatestPage(key)
     }
 
     /// Follows up on what a batch left to do (`ChatStore.Gap`).
@@ -7690,7 +7738,7 @@ final class AppModel {
                 toast = Toast(String(localized: "\(done)。\(Rewind.inputKept)"), style: .info)
             }
             Haptics.success()
-            applyU7BranchRewind(key, items: store.items, cutAt: itemID)
+            await applyU7BranchRewind(key, items: items, cutAt: itemID)
             if result.branchID != nil || result.branchGroupID != nil || result.history != nil {
                 Task { await refreshBranchOverlay(key) }
             }
@@ -7720,7 +7768,7 @@ final class AppModel {
         let result = (try? JSON.decoder.decode(Rewind.Result.self, from: data)) ?? Rewind.Result()
         toast = Toast(String(localized: "Chat rewound"), style: .success)
         Haptics.success()
-        applyU7BranchRewind(key, items: chat(key).items, cutAt: point.targetItemID)
+        await applyU7BranchRewind(key, items: chat(key).items, cutAt: point.targetItemID)
         Task { await refreshBranchOverlay(key) }
         return result
     }
@@ -7783,7 +7831,7 @@ final class AppModel {
             try? await clock.sleep(for: .milliseconds(1500))
             clearDraft = result.prompt ?? target.prompt
         }
-        applyU7BranchRewind(key, items: store.items, cutAt: itemID)
+        await applyU7BranchRewind(key, items: items, cutAt: itemID)
         return InPlaceEditRewindOutcome(editGroupID: result.branchGroupID, clearDraft: clearDraft, result: result)
     }
 
@@ -8296,10 +8344,17 @@ final class AppModel {
 
     private func restoreSnapshot() {
         var allMachines: [Machine] = [], allSessions: [Session] = [], allInteractions: [Interaction] = []
+        // The immediate roster store is newer than the throttled snapshot and fills a group even when that group has no
+        // snapshot yet (#42652). A legacy snapshot only supplies groups the dedicated store does not know.
+        let keptRosters = ManagerRosterStore.load(folder: stateFolder)
         #if DEBUG || PERF_SIGNPOST
         var restoredAny = false
         #endif
         for g in groupIDs {
+            if let record = keptRosters[g], managerRosters[g] == nil {
+                managerRosters[g] = ManagerRoster(managers: record.managers, defaultID: record.defaultID)
+                rostersKept.insert(g)
+            }
             guard let snap = StateCache.load(Self.snapshotName(g), as: DevSnapshot.self, in: stateFolder) else { continue }
             #if DEBUG || PERF_SIGNPOST
             restoredAny = true
