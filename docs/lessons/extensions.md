@@ -17,6 +17,12 @@
   its own endpoint and deduplicate original commits across pull requests
   before counting authors. A committer alone cannot establish authorship.
 
+- An album cursor can repeat an asset while the album size stays constant
+  (#44989). Count unique IDs, reject conflicting repeats, and separate
+  visible dates from missing timestamps and excluded assets. Test a clock
+  change where a later photo has an earlier local time and an edit on a
+  different report page. An incomplete scan cannot establish a missing day.
+
 - The GitHub comparison endpoint returns a diff from the common ancestor
   (#42487). Check that ancestor against the submitted review before using the
   files. Test a force push with a convincing patch, a renamed path reused by
@@ -60,6 +66,12 @@
 - Excel stores sheet visibility on the workbook entry (#44288). Two entries pointing at the
   same worksheet part can have different states. Test both hidden states next to a visible
   entry and a namespaced lookalike attribute. The first row can still contain private data.
+
+- Turning off Word revision tracking leaves old edit markup in the file
+  (#44956). Check the setting and the stored elements separately. Count
+  comment bodies, references and range marks by ID. Include an unreferenced
+  reply and a nonstandard internal part, then check that default output
+  includes neither document text nor the part's filename.
 
 - The same saved number can survive replacing a formula with a constant
   (#44910). Compare formula presence and text before cached values. Include

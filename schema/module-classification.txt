@@ -792,6 +792,7 @@ go server/internal/extmgr/memoryrpc core
 go server/internal/extmgr/nodecallback core
 go server/internal/extmgr/owneraction core
 go server/internal/extmgr/procdrain core
+go server/internal/extmgr/sourcesubs core
 go server/internal/extmgr/storage core
 go server/internal/extmgr/xcall core
 go server/internal/extsignal core
@@ -1167,6 +1168,7 @@ go server/internal/startdir/settle core
 go server/internal/stoploss core
 go server/internal/streams core
 go server/internal/subscriptions core
+go server/internal/subscriptions/shaping core
 go server/internal/subscriptionsui core
 go server/internal/supervise core
 go server/internal/supervise/liveness core

@@ -386,9 +386,9 @@ New files need the named text tokens, not hard-coded pixel sizes with a zero fon
 
 A source import walk is not enough: Rollup can retain a different set of exports. Check the built cold application
 chunks (not the generated catalog chunks) with the same key-literal scan as `startupGaps`, and keep every dynamic prefix
-they name. Startup entries are prefixes, so `sidepanel.back` also keeps `background`, and `lib-workflows.agent` keeps
-`agents_progress` and `agent_failed`. Pin the exact eager set in a test, then let the production build prove no cold
-chunk needs a deferred key.
+they name. Startup entries are prefixes, so `sidepanel.back` also keeps `background`; leaving out `lib-workflows.agent`
+also left out `agents_progress` and `agent_failed` (#44953). Pin the exact eager set in a test, then let the production
+build prove no cold chunk needs a deferred key.
 
 ## Compact path data can read as an IP address to the privacy scan (#31830)
 
@@ -2720,3 +2720,20 @@ history from IndexedDB, or a reader without the hub has nothing to scroll throug
 - An undo's "before" is the layout the edit was made on: with every edit already sent, even if it is not reread yet, and
   without the edit's own preview. Public edits take it from `editBase`, never from `displaySnapshot`, which also shows an
   indent still being adjusted. Private edits have no preview, so theirs comes from the save queue (`unread`).
+
+## Layout templates: whose defaults, and what an untouched area draws (#44011)
+
+- The released defaults in `ui-placements-released.gen.ts` are the Standard template. An older hub releases others and says
+  so in `resolved`. Read its answer before this build's constants, also in the layout workbench and while an edit is still
+  unanswered, when `resolved` is dropped and `released` stands in for it.
+- A projector that returns fixed values while nobody has accepted anything (`if (!resolved.live) return fallback`) must draw
+  what the hub declares. Otherwise the first change in that area, or a template that changes one entry, moves its neighbours
+  too. `ui-placements-untouched.test.ts` compares both answers for every area the templates touch.
+- A setting kept in this browser only counts while the layout is read-only. Do not let its default mask what the hub shows.
+- While Web shows a built-in template, nothing counts as the person's change. A custom arrangement counts from Standard.
+- Recommendation updates (`/plan`) are off while Web is edited on a hub with templates: they would offer to hide entries the
+  templates keep, or to turn Compact back into Standard. Native layouts and older hubs still get them.
+- The settings page keeps a `transform`, so a `position: fixed` dialog rendered inside it is centred on the whole page, off
+  screen, although every DOM assertion passes. Mount it through the portal host in `InterfaceLayoutPage.tsx` and look at it.
+- Tests of a feature that starts hidden place it themselves with `web/src/test/placed-entries.ts`, so a later change of the
+  defaults does not break them.

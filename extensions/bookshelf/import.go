@@ -25,6 +25,14 @@ var importAccept = []string{".epub", ".txt"}
 // importMost is how many files one press takes, as the manifest declares.
 const importMost = 10
 
+// linkFile is os.Link, indirected so tests can deterministically force the
+// cross-file-system copy fallback without an EXDEV mount.
+var linkFile = os.Link
+
+// maxBookSize is the largest book a copy reads; tests lower it to exercise the
+// bounded stream without a 200 MB file.
+var maxBookSize int64 = maxBookBytes
+
 // importSection is the shelf's import button (the page's and the side panel's).
 func importSection(t *texts) wire.Section {
 	return wire.Section{Items: []wire.Component{
@@ -42,6 +50,7 @@ func (a *App) withImport(secs []wire.Section) []wire.Section {
 var (
 	errNotBook      = errors.New("only .epub and .txt can be imported")
 	errTooManyNames = errors.New("too many books with the same name")
+	errUnsafeSource = errors.New("import source must be a regular file")
 )
 
 // tooLargeError is a file over the largest book there is room for, of mb megabytes.
@@ -57,12 +66,18 @@ func (l *Library) Import(name, src string) (string, error) {
 	if formatOf(name) == "" || name == "" {
 		return "", errNotBook
 	}
-	info, err := os.Stat(src)
+	// Validate the source with Lstat before any destination is created: a
+	// symlink or other non-regular entry must be rejected rather than linked
+	// into the library or followed to a file outside the upload.
+	info, err := os.Lstat(src)
 	if err != nil {
 		return "", err
 	}
-	if info.Size() > maxBookBytes {
-		return "", &tooLargeError{mb: maxBookBytes >> 20}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return "", errUnsafeSource
+	}
+	if info.Size() > maxBookSize {
+		return "", &tooLargeError{mb: maxBookSize >> 20}
 	}
 	if err := os.MkdirAll(l.Dir, 0o755); err != nil {
 		return "", err
@@ -81,8 +96,9 @@ func (l *Library) Import(name, src string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		// a hard link never replaces a file that is there; across file systems the copy is made the same way
-		err = os.Link(src, dst)
+		// a hard link never replaces a file that is there; across file systems the copy is made the same way. The
+		// source was validated as a regular file above, so the link cannot be a symlink entry.
+		err = linkFile(src, dst)
 		if err == nil {
 			_ = os.Remove(src)
 			return got, nil
@@ -103,31 +119,60 @@ func (l *Library) Import(name, src string) (string, error) {
 	return "", errTooManyNames
 }
 
-// copyNew copies src to dst, which must not exist yet; a failed copy leaves nothing at dst.
+// copyNew copies src to dst. It first claims dst exclusively (O_CREATE|O_EXCL,
+// 0600) so a name collision fails before any bytes are read, then streams the
+// source through a bounded reader: memory stays constant even for a 200 MB
+// book. The source is validated with Lstat and a SameFile check against the
+// opened descriptor, so a symlink swapped in after validation cannot redirect
+// the read. A failed or over-limit copy removes the target it created.
 func copyNew(src, dst string) error {
+	sinfo, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if sinfo.Mode()&os.ModeSymlink != 0 || !sinfo.Mode().IsRegular() {
+		return errUnsafeSource
+	}
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	finfo, err := in.Stat()
 	if err != nil {
 		return err
 	}
-	n, err := io.Copy(out, io.LimitReader(in, maxBookBytes+1))
-	if err == nil && n > maxBookBytes {
-		err = &tooLargeError{mb: maxBookBytes >> 20}
+	if !finfo.Mode().IsRegular() || !os.SameFile(sinfo, finfo) {
+		return errUnsafeSource
 	}
-	if err == nil {
-		err = out.Sync()
-	}
-	if cerr := out.Close(); err == nil {
-		err = cerr
-	}
+
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		_ = os.Remove(dst)
+		return err // fs.ErrExist lets the caller try the next free name
 	}
-	return err
+	removeTarget := true
+	defer func() {
+		_ = out.Close()
+		if removeTarget {
+			_ = os.Remove(dst)
+		}
+	}()
+
+	n, err := io.Copy(out, io.LimitReader(in, maxBookSize+1))
+	if err != nil {
+		return err
+	}
+	if n > maxBookSize {
+		return &tooLargeError{mb: maxBookSize >> 20}
+	}
+	if err := out.Sync(); err != nil {
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	removeTarget = false
+	return nil
 }
 
 // importBooks answers Import books: each file into the folder, then the shelf with a word on what came in and what did not.

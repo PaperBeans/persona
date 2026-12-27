@@ -154,7 +154,6 @@ function captureItems(props: {
   leader?: boolean;
   builtIn?: boolean;
   canDelete?: boolean;
-  canMoveToDirection?: boolean;
   groups?: readonly ConversationGroup[];
   group?: string;
   order?: readonly Session[];
@@ -175,7 +174,6 @@ function captureItems(props: {
         onGroup={props.groups ? vi.fn() : undefined}
         deps={{
           canDelete: props.canDelete ?? true,
-          canMoveToDirection: props.canMoveToDirection ?? false,
           mainCapabilities: props.main
             ? { canCompact: true, canClearMain: true, canNewMain: true, clearingMain: false }
             : undefined,
@@ -203,7 +201,6 @@ describe("core/navigation.sidebar-conversation-menu projection", () => {
       s,
       main: false,
       canDelete: true,
-      canMoveToDirection: true,
       groups,
       group: "Work",
       order: [s, other],
@@ -231,7 +228,7 @@ describe("core/navigation.sidebar-conversation-menu projection", () => {
     placementState.value = makeSnapshot({ adopted: false });
     expect(resolveSidebarConversationMenuPlacements(placementState.value, "regular").live).toBe(false);
     expect(
-      captureItems({ s, main: false, canDelete: true, canMoveToDirection: true, groups, group: "Work", order: [s, other] }),
+      captureItems({ s, main: false, canDelete: true, groups, group: "Work", order: [s, other] }),
     ).toEqual(legacyOrdinary);
     expect(captureItems({ s, main: true })).toEqual(legacyMain);
 
@@ -241,7 +238,7 @@ describe("core/navigation.sidebar-conversation-menu projection", () => {
     expect(resolved.live).toBe(true);
     expect(resolved.isDefault).toBe(true);
     expect(
-      captureItems({ s, main: false, canDelete: true, canMoveToDirection: true, groups, group: "Work", order: [s, other] }),
+      captureItems({ s, main: false, canDelete: true, groups, group: "Work", order: [s, other] }),
     ).toEqual(legacyOrdinary);
     expect(captureItems({ s, main: true })).toEqual(legacyMain);
   });
@@ -269,7 +266,6 @@ describe("core/navigation.sidebar-conversation-menu projection", () => {
       s,
       main: false,
       canDelete: true,
-      canMoveToDirection: true,
       groups,
       group: "Work",
       order: [s, other],
@@ -348,7 +344,7 @@ describe("core/navigation.sidebar-conversation-menu projection", () => {
     // Compact (`web:compact`): rename hidden while regular's pinned/order overrides stay isolated
     placementState.narrow = true;
     const compact = captureItems({ s, main: false, canDelete: true });
-    expect(compact.map((i) => i.key)).toEqual(["open-tab", "archive", "copy", "delete"]);
+    expect(compact.map((i) => i.key)).toEqual(["open-tab", "copy", "archive", "delete"]);
   });
 
   it("closes cleanly without rendering an empty popup when all menu actions are hidden", () => {
@@ -588,9 +584,9 @@ describe("core/navigation.sidebar-conversation-menu projection", () => {
         { key: "rename", divider: false },
         { key: "open-tab", divider: true },
         { key: "archive", divider: false },
-        { key: "group-new", divider: false },
-        { key: "leader", divider: true },
         { key: "mark-read", divider: true },
+        { key: "leader", divider: false },
+        { key: "group-new", divider: false },
         { key: "delete", divider: true },
       ]);
     },

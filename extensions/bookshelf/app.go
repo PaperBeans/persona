@@ -71,11 +71,26 @@ type App struct {
 	t *texts
 }
 
-// in is the app answering a request in locale's words.
+// in is the app answering a request in locale's words. It takes the config
+// read lock so a re-initialization cannot race with the field copy.
 func (a *App) in(locale string) *App {
+	configMu.RLock()
+	defer configMu.RUnlock()
 	p := *a
 	p.t = textsFor(locale)
 	return &p
+}
+
+// ready reports whether initialization installed the library and store.
+func (a *App) ready() bool {
+	return a.Lib != nil && a.Store != nil
+}
+
+// notConfigured is a safe page shown before initialization (or after a failed
+// re-initialization) instead of dereferencing a nil library or store.
+func (a *App) notConfigured() *wire.View {
+	t := a.tx()
+	return a.problem(t.unreadable, t.noBooks)
 }
 
 // tx is the words to use: the request's, else zh-Hans.
@@ -84,6 +99,16 @@ func (a *App) tx() *texts {
 		return zhHans
 	}
 	return a.t
+}
+
+// displayTitle fills an empty, locale-neutral title with the reader's
+// localized placeholder at the view boundary. The library never caches a
+// localized title, so the same book renders correctly in every locale.
+func (a *App) displayTitle(title string) string {
+	if title == "" {
+		return a.tx().untitled
+	}
+	return title
 }
 
 // panel is the app drawing the side panel's pages: narrower lines and shorter words, the same books and progress.
@@ -96,7 +121,11 @@ func (a *App) panel() *App {
 // PanelRender draws the side panel: a book opens where it was left now (it may have been read on another page since),
 // with nothing chosen yet the book read last; no book read yet, the shelf.
 func (a *App) PanelRender(_ context.Context, r *ext.UIRequest) (*wire.View, error) {
-	pa := a.in(r.Locale).panel()
+	pa := a.in(r.Locale)
+	if !pa.ready() {
+		return pa.notConfigured(), nil
+	}
+	pa = pa.panel()
 	st := decodeState(r.State)
 	switch {
 	case st.View == "toc" && st.Book != "":
@@ -104,7 +133,9 @@ func (a *App) PanelRender(_ context.Context, r *ext.UIRequest) (*wire.View, erro
 	case st.View == "read" && st.Book != "":
 		return pa.read(pa.resume(st.Book), r.UIVersion), nil
 	case st.View == "":
-		if id := a.lastRead(); id != "" {
+		// Read through the locked snapshot pa, not the root App, so a
+		// concurrent re-initialization cannot race with this call.
+		if id := pa.lastRead(); id != "" {
 			return pa.read(pa.resume(id), r.UIVersion), nil
 		}
 	}
@@ -113,7 +144,11 @@ func (a *App) PanelRender(_ context.Context, r *ext.UIRequest) (*wire.View, erro
 
 // PanelAction answers the side panel's buttons as the shelf page's, laid out for the panel.
 func (a *App) PanelAction(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
-	return a.in(r.Locale).panel().Action(ctx, r)
+	pa := a.in(r.Locale)
+	if !pa.ready() {
+		return &wire.ActionResult{View: pa.notConfigured()}, nil
+	}
+	return pa.panel().Action(ctx, r)
 }
 
 // lastRead is the book read last that is still in the folder; "" when none.
@@ -148,6 +183,9 @@ func (a *App) Render(_ context.Context, r *ext.UIRequest) (*wire.View, error) {
 	if a.t == nil {
 		a = a.in(r.Locale)
 	}
+	if !a.ready() {
+		return a.notConfigured(), nil
+	}
 	st := decodeState(r.State)
 	switch st.View {
 	case "read":
@@ -162,6 +200,9 @@ func (a *App) Render(_ context.Context, r *ext.UIRequest) (*wire.View, error) {
 func (a *App) Action(_ context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
 	if a.t == nil {
 		a = a.in(r.Locale)
+	}
+	if !a.ready() {
+		return &wire.ActionResult{View: a.notConfigured()}, nil
 	}
 	t := a.tx()
 	st := decodeState(r.State)
@@ -330,11 +371,15 @@ func (a *App) dirNote() string {
 	return fmt.Sprintf(a.tx().dirNote, a.Lib.Dir)
 }
 
+// problemTextMost keeps an error detail inside the wire text limit (2000
+// runes) even when the underlying error quotes a long archive path or message.
+const problemTextMost = 1800
+
 // problem is a page that says what went wrong and offers the way back.
 func (a *App) problem(title, detail string) *wire.View {
 	t := a.tx()
-	return &wire.View{Title: t.shelf, Sections: []wire.Section{{Title: title, Items: []wire.Component{
-		{Type: "text", Text: detail, Style: "secondary"},
+	return &wire.View{Title: t.shelf, Sections: []wire.Section{{Title: clip(title, problemTextMost), Items: []wire.Component{
+		{Type: "text", Text: clip(detail, problemTextMost), Style: "secondary"},
 		{Type: "button", Title: t.backToShelf, Action: &wire.Action{ID: "shelf"}},
 	}}}}
 }
@@ -387,14 +432,14 @@ func (a *App) shelf() *wire.View {
 		if p.ChapterTitle != "" {
 			sub = join(" · ", e.Author, p.ChapterTitle)
 		}
-		reading = append(reading, wire.Component{Type: "row", Key: "b-" + id, Title: e.Title, Subtitle: sub,
+		reading = append(reading, wire.Component{Type: "row", Key: "b-" + id, Title: a.displayTitle(e.Title), Subtitle: sub,
 			Value: percent(p.Percent), Action: &wire.Action{ID: "open:" + id}})
 	}
 	for _, e := range list {
 		if seen[e.ID] {
 			continue
 		}
-		rest = append(rest, wire.Component{Type: "row", Key: "b-" + e.ID, Title: e.Title,
+		rest = append(rest, wire.Component{Type: "row", Key: "b-" + e.ID, Title: a.displayTitle(e.Title),
 			Subtitle: join(" · ", e.Author, strings.ToUpper(e.Format)), Value: t.unread, Action: &wire.Action{ID: "open:" + e.ID}})
 	}
 	v := &wire.View{Title: t.shelf, State: State{}.encode()}
@@ -449,9 +494,9 @@ func (a *App) read(st State, uiVersion int) *wire.View {
 		return a.problem(t.bookGone, t.bookGoneDetail)
 	case err != nil:
 		log.Printf("open %s: %v", e.Rel, err)
-		return a.problem(fmt.Sprintf(t.cannotOpenBook, t.title(e.Title)), err.Error())
+		return a.problem(fmt.Sprintf(t.cannotOpenBook, t.title(a.displayTitle(e.Title))), err.Error())
 	case len(b.Chapters) == 0:
-		return a.problem(fmt.Sprintf(t.noText, t.title(e.Title)), "")
+		return a.problem(fmt.Sprintf(t.noText, t.title(a.displayTitle(e.Title))), "")
 	}
 	st, pages, pi := a.clamp(b, st)
 	st.View = "read"
@@ -467,7 +512,7 @@ func (a *App) read(st State, uiVersion int) *wire.View {
 		log.Printf("save progress: %v", err)
 	}
 
-	return &wire.View{Title: b.Title, State: st.encode(), Sections: []wire.Section{
+	return &wire.View{Title: a.displayTitle(b.Title), State: st.encode(), Sections: []wire.Section{
 		{Items: a.readNav(uiVersion)},
 		a.pageSection(b, st, pages, pi, pct, uiVersion),
 	}}
@@ -582,7 +627,7 @@ func (a *App) toc(st State) *wire.View {
 		{Type: "button", Title: t.chNext, Action: &wire.Action{ID: "chnext"}},
 		{Type: "button", Title: shelfTitle, Action: &wire.Action{ID: "shelf"}},
 	}
-	return &wire.View{Title: b.Title, State: st.encode(), Sections: []wire.Section{{Items: nav}, a.lengthSection(), sec}}
+	return &wire.View{Title: a.displayTitle(b.Title), State: st.encode(), Sections: []wire.Section{{Items: nav}, a.lengthSection(), sec}}
 }
 
 // lengthSection is how long a page is, with Less text / More text (and Default once changed): the hub does not say how tall the
@@ -616,6 +661,10 @@ func clip(s string, n int) string {
 
 // Card is the overview card: the book read last, how far, and (UI v3) a row that opens it where it was left.
 func (a *App) Card(_ context.Context, r *ext.UIRequest) (*wire.View, error) {
+	a = a.in(r.Locale)
+	if !a.ready() {
+		return a.notConfigured(), nil
+	}
 	t := textsFor(r.Locale)
 	list, err := a.Lib.List()
 	if err != nil {
@@ -632,9 +681,9 @@ func (a *App) Card(_ context.Context, r *ext.UIRequest) (*wire.View, error) {
 			continue
 		}
 		p, _ := a.Store.Get(id)
-		row := wire.Component{Type: "row", Title: t.title(clip(e.Title, 30)), Subtitle: clip(p.ChapterTitle, 40), Value: percent(p.Percent)}
+		row := wire.Component{Type: "row", Title: t.title(clip(a.displayTitle(e.Title), 30)), Subtitle: clip(p.ChapterTitle, 40), Value: percent(p.Percent)}
 		if r.UIVersion >= 3 {
-			row.Action = &wire.Action{ID: "continue", Push: &wire.Push{UI: pageShelf, State: a.resume(id).encode(), Title: e.Title}}
+			row.Action = &wire.Action{ID: "continue", Push: &wire.Push{UI: pageShelf, State: a.resume(id).encode(), Title: a.displayTitle(e.Title)}}
 		}
 		return &wire.View{Sections: []wire.Section{{Footer: fmt.Sprintf(t.cardBooks, len(list)), Items: []wire.Component{
 			row,
