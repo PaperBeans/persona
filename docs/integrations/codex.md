@@ -813,10 +813,11 @@ Codex has no terminal hook that can answer on its behalf ("Research" below), so 
   whose clock runs behind cannot make a later question look older than the archive. A card the store already holds is compared by
   the time the node stamped on the question: one restored after a manager restart, and one whose listing reaches the restarted
   manager before its stored cards do.
-  The first save of a new card and this end exclude each other: the card holds its answer slot from the moment it is pending until
-  the save is written, and the end yields to a held slot, as it does to an answer at the node. Saving a card reopens a stored row
-  that was cancelled with no answer (the rule for a card its node lists again after a restart), so an end between the two would be
-  undone in the store. Once the saves are back the manager looks again, and a card that ended is not shown.
+  The first save of a new card and this end take turns (`fleetstate.Turn`): a listing saves the cards it brought in its turn, and
+  a pass that ends cards waits for its own and only then reads the ledger and the node's list, since a session can be restored
+  while it waits. Saving a card reopens a stored row that was cancelled with no answer (the rule for a card its node lists again
+  after a restart), so an end between the save's check that the card is still pending and its write would be undone in the
+  store. A pass that waited through the saves is done before the cards are shown, and a card it ended is not shown.
   An answer whose delivery attempt is at the node is left to that attempt: a confirmed answer settles the card by its receipt, any other
   result ends the card once the attempt is back. A queued answer that was not sent is dropped. When the end cannot be saved the card
   stays, and the manager tries again on the next listing, session list, archive change, delivery attempt or periodic pass (30 s); while

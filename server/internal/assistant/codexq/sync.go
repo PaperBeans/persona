@@ -206,34 +206,32 @@ func TrackAnnounced(
 // PublishAdded persists and publishes newly added Codex interactions according to quiet/status flags, after the
 // manager map is unlocked.
 //
-// It saves every card first. saving holds each card's SavingSlot, taken when the card was added (nil for a card
-// that has none): while a card's first save is written its session cannot end it, and the slot is freed once the
-// save is back. rested then has the manager look again at the cards whose session is over, since a look during the
-// save found the slot held and left the card. Only after that are the cards published, and one that is no longer
-// the manager's pending card of its id (pending) is left out: it ended, by its session or otherwise, and is neither
-// shown nor announced. The same test before the save only spares a write for a card that another path already
-// settled; it is not what keeps an end and the save apart.
+// It saves the cards in its turn at their stored rows (turn is fleetstate.Turn.Take): no pass ends a card as over with its
+// session between the check that the card is still the manager's pending card of its id (pending) and the write,
+// and a card such a pass ended before is not saved, which would reopen its end. It then takes the turn once more
+// and gives it back, so that a pass that waited through the saves is done before anything is shown. Only then are
+// the cards published, and one that is no longer pending is left out: it is neither shown nor announced.
 //
-// record persists the card. tellApps makes a card that cannot be answered from the apps
-// the user's there, without announcing it. show puts a quiet card on the apps without a push, and askBack has the
-// channels ask it again, as after its node reconnected. announce puts a new card on the apps, pushes it and gives
-// it to the channels.
-func PublishAdded(added []proto.Interaction, saving []chan struct{}, quiet map[string]bool,
-	pending func(id string) (proto.Interaction, bool), record func(proto.Interaction), rested func(),
-	tellApps, show, askBack, announce func(proto.Interaction)) {
+// record persists the card. tellApps makes a card that cannot be answered from the apps the user's there, without
+// announcing it. show puts a quiet card on the apps without a push, and askBack has the channels ask it again, as
+// after its node reconnected. announce puts a new card on the apps, pushes it and gives it to the channels.
+func PublishAdded(added []proto.Interaction, quiet map[string]bool, turn func() (release func()),
+	pending func(id string) (proto.Interaction, bool), record, tellApps, show, askBack, announce func(proto.Interaction)) {
+	if len(added) == 0 {
+		return
+	}
 	current := func(ix proto.Interaction) bool {
 		cur, ok := pending(ix.ID)
 		return ok && cur.CreatedAt.Equal(ix.CreatedAt)
 	}
-	for i, ix := range added {
+	release := turn()
+	for _, ix := range added {
 		if current(ix) {
 			record(ix)
 		}
-		freeSlot(saving[i])
 	}
-	if len(added) > 0 {
-		rested()
-	}
+	release()
+	turn()()
 	for _, ix := range added {
 		if !current(ix) {
 			continue

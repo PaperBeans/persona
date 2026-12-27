@@ -97,7 +97,7 @@ const (
 	reachResumeStays     = "the session runs again after the end"
 	reachReceiptWins     = "a receipt settles a card whose session is over"
 	reachAskingRestores  = "an archived session listed with a card the owner can answer is restored"
-	reachSaveEnds        = "an archive during the first save ends the card once it is saved"
+	reachSaveEnds        = "an archive during the first save ends the card once the save is written"
 	reachListedFirstEnds = "a listing before the restore leaves an earlier archive its say"
 )
 
@@ -467,17 +467,27 @@ func runOverSequence(t *testing.T, start func(*Node) SkipFleet, steps []string, 
 		return out.Code, out.Body.String()
 	}
 	fleet.Manager.sessions(machine, rows()...)
+	// The manager's start-up reads are done before the first listing. One of them publishes the session list when it
+	// is back, and a published list restores an archived session that has a card the owner can answer: left running,
+	// it could restore the archive of the steps below between the archive and the pass that follows it.
+	synctest.Wait()
 	if len(steps) > 0 && (steps[0] == overArchiveSaving || steps[0] == overArchiveSaved) {
-		// Another pass archives the session, and so looks at its cards, at one exact point of the listing's first
-		// save of the new card: after the check that the card is still pending and before the write, or after the
-		// write and before the card is shown. The store's hook places it there; no clock is involved.
+		// The session is archived, and so a pass looks at its cards, at one exact point of the listing's first save
+		// of the new card: after the check that the card is still pending and before the write, or after the write
+		// and before the card is shown. The store's hook starts the archive there and goes on only once nothing
+		// else moves: the pass has ended the card, or it waits for its turn. No clock is involved.
 		var archiveErr error
+		archived := make(chan struct{})
 		archive := func(saved proto.Interaction) {
 			if saved.ID != ix.ID || m.archived {
 				return
 			}
 			m.archived = true
-			archiveErr = fleet.Manager.archive(t.Context(), proto.Session{MachineID: machine, SessionID: session, Agent: "codex", Status: proto.StatusOffline}, true)
+			go func() {
+				defer close(archived)
+				archiveErr = fleet.Manager.archive(t.Context(), proto.Session{MachineID: machine, SessionID: session, Agent: "codex", Status: proto.StatusOffline}, true)
+			}()
+			synctest.Wait()
 		}
 		if steps[0] == overArchiveSaving {
 			fleet.OnSave(archive, nil)
@@ -487,6 +497,11 @@ func runOverSequence(t *testing.T, start func(*Node) SkipFleet, steps []string, 
 		list(true, true)
 		synctest.Wait()
 		fleet.OnSave(nil, nil)
+		select {
+		case <-archived:
+		default:
+			return errors.New("first listing: the archive during its save did not finish")
+		}
 		if archiveErr != nil || !m.archived {
 			return fmt.Errorf("first listing: the archive during its save: archived=%t (%v)", m.archived, archiveErr)
 		}

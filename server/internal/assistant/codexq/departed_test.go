@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
@@ -122,79 +123,71 @@ func TestWeighAsksTheLedgerAndTheNodeAboutNativeQuestions(t *testing.T) {
 	}
 }
 
-// The first save of a new native question holds its slot, so an end by its session cannot come between the card
-// being added and that save; the slot is free once the save is back, and only then is the manager asked to look
-// again. A card that is no longer the pending one after that look is neither shown nor announced, and one that
-// was settled before its save is not saved either.
-func TestPublishAddedSavesUnderTheSlotAndLooksAgainBeforeShowing(t *testing.T) {
-	at := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
-	card := func(id string) proto.Interaction {
-		ix := sampleNativeIx(at)
-		ix.ID = id
-		return ix
-	}
-	open, over, quiet, settled, replaced, terminal := card("open"), card("over"), card("quiet"), card("settled"), card("replaced"), card("terminal")
-	terminal.TerminalOnly = true
-	approval := card("approval")
-	approval.ToolName, approval.NativeQuestionIndices = "request_user_input", nil
-	added := []proto.Interaction{open, over, quiet, settled, replaced, terminal, approval}
-	var saving []chan struct{}
-	for _, ix := range added {
-		saving = append(saving, SavingSlot(ix))
-	}
-	if saving[6] != nil {
-		t.Fatal("a card that is not a native question took a saving slot")
-	}
-	ended := map[string]bool{"settled": true} // settled before its save by another path
-	pending := func(id string) (proto.Interaction, bool) {
-		switch {
-		case ended[id]:
-			return proto.Interaction{}, false
-		case id == "replaced": // a later question took the id
-			ix := card(id)
-			ix.CreatedAt = at.Add(time.Minute)
-			return ix, true
+// The first saves of a listing's new cards are written in the listing's turn at the stored rows, so a pass that
+// ends cards with their session waits through them; a card that ended before is not saved. The pass that waited
+// is done before anything is shown, and a card it ended is neither shown nor announced.
+func TestPublishAddedSavesInItsTurnAndLetsAWaitingPassEndFirst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		at := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
+		card := func(id string) proto.Interaction {
+			ix := sampleNativeIx(at)
+			ix.ID = id
+			return ix
 		}
-		return card(id), true
-	}
-	var got []string
-	step := func(name string) func(proto.Interaction) {
-		return func(ix proto.Interaction) { got = append(got, name+" "+ix.ID) }
-	}
-	record := func(ix proto.Interaction) {
-		got = append(got, "record "+ix.ID)
-		for i, other := range added {
-			if other.ID != ix.ID || saving[i] == nil {
-				continue
+		open, over, quiet, settled, replaced, terminal := card("open"), card("over"), card("quiet"), card("settled"), card("replaced"), card("terminal")
+		terminal.TerminalOnly = true
+		approval := card("approval")
+		approval.ToolName, approval.NativeQuestionIndices = "request_user_input", nil
+		added := []proto.Interaction{open, over, quiet, settled, replaced, terminal, approval}
+		ended := map[string]bool{"settled": true} // ended before its save
+		pending := func(id string) (proto.Interaction, bool) {
+			switch {
+			case ended[id]:
+				return proto.Interaction{}, false
+			case id == "replaced": // a later question took the id
+				ix := card(id)
+				ix.CreatedAt = at.Add(time.Minute)
+				return ix, true
 			}
-			if release, free := SessionOver().Hold(saving[i]); free {
-				release()
-				t.Errorf("%s: its session could end the card while its first save was being written", ix.ID)
+			return card(id), true
+		}
+		held := make(chan struct{}, 1)
+		turn := func() func() {
+			held <- struct{}{}
+			return func() { <-held }
+		}
+		var got []string
+		step := func(name string) func(proto.Interaction) {
+			return func(ix proto.Interaction) { got = append(got, name+" "+ix.ID) }
+		}
+		record := func(ix proto.Interaction) {
+			got = append(got, "record "+ix.ID)
+			if ix.ID != "open" {
+				return
+			}
+			go func() { // a pass finds the session of "over" over while the first card is being saved
+				defer turn()()
+				got = append(got, "pass")
+				ended["over"] = true
+			}()
+			synctest.Wait()
+			if ended["over"] {
+				t.Error("a pass ended a card while the listing's saves were being written")
 			}
 		}
-	}
-	rested := func() {
-		got = append(got, "look again")
-		for i, slot := range saving {
-			release, free := SessionOver().Hold(slot)
-			if !free {
-				t.Errorf("%s: its slot is still held after the saves", added[i].ID)
-			}
-			release()
+		PublishAdded(added, map[string]bool{"quiet": true}, turn, pending, record, step("tell"), step("show"), step("ask"), step("announce"))
+		want := "record open,record over,record quiet,record terminal,record approval,pass," +
+			"announce open,show quiet,ask quiet,tell terminal,announce approval"
+		if s := strings.Join(got, ","); s != want {
+			t.Errorf("published\n %q, want\n %q", s, want)
 		}
-		ended["over"] = true // the look ends the card whose session is over
-	}
-	PublishAdded(added, saving, map[string]bool{"quiet": true}, pending, record, rested, step("tell"), step("show"), step("ask"), step("announce"))
-	want := "record open,record over,record quiet,record terminal,record approval,look again," +
-		"announce open,show quiet,ask quiet,tell terminal,announce approval"
-	if s := strings.Join(got, ","); s != want {
-		t.Errorf("published\n %q, want\n %q", s, want)
-	}
-	got = nil
-	PublishAdded(nil, nil, nil, pending, record, rested, step("tell"), step("show"), step("ask"), step("announce"))
-	if len(got) != 0 {
-		t.Errorf("a listing that added nothing did %v", got)
-	}
+		got = nil
+		idle := func() func() { t.Error("a listing that added nothing took the turn"); return func() {} }
+		PublishAdded(nil, nil, idle, pending, record, step("tell"), step("show"), step("ask"), step("announce"))
+		if len(got) != 0 {
+			t.Errorf("a listing that added nothing did %v", got)
+		}
+	})
 }
 
 // A card the store already has under the same occurrence was held by the manager before, so a listing that brings

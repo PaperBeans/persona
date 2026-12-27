@@ -37,21 +37,6 @@ type SkipOutcomeStore interface {
 // an answer that is at the node, and the worker it kept waiting finds the card gone and sends nothing.
 func NewAttemptSlot() chan struct{} { return make(chan struct{}, 1) }
 
-// SavingSlot is the attempt slot of a native question a listing just brought, already taken: the manager holds it
-// from the moment the card is pending until its first save is written (PublishAdded frees it). Nothing ends the
-// card as over with its session meanwhile (SessionOver yields to a held slot), so that end, which is saved as
-// cancelled with no answer, cannot come between the card being added and its first save; the save would reopen the
-// ended row, as it must for a card its node lists again after a restart. Other cards take none: only a native
-// question ends with its session.
-func SavingSlot(ix proto.Interaction) chan struct{} {
-	if !ix.IsNativeCodexQuestion() {
-		return nil
-	}
-	slot := NewAttemptSlot()
-	slot <- struct{}{}
-	return slot
-}
-
 // takeSlot waits for the worker's turn at slot. A nil slot has no skip to wait for. It reports false when ctx ends
 // first.
 func takeSlot(ctx context.Context, slot chan struct{}) bool {
