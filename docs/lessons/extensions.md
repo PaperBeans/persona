@@ -113,10 +113,21 @@
   nested field replayed under an existing request ID. Existing work of
   unknown duration cannot imply free time for a new chore.
 
+- A Mealie ingredient's display text can already contain a rounded
+  quantity (#45190). Use the saved quantity and serving count, keep
+  different unit IDs separate and leave linked or unmeasured lines for
+  review. Include repeated names with different IDs in the test table.
+
 - Protect the stock actually allocated to future meals, including meals
   that already have a shortage (#44840). A meal using no stock after
   expiry has nothing to reserve. Test a scarce ingredient, daily use,
   two meals sharing stock and one occupied slot before saving the menu.
+
+- Compare a physical count to today's estimate before recording it
+  (#45195). A missing quantity and a counted zero are different. A matching
+  estimate from an older count can still need a fresh date. Test the
+  external decimal receipt separately from internal thousandths and reject
+  ambiguous amounts before reading an earlier request receipt.
 
 - A household preview copied through JSON loses the typed relation slices
   until `Base.Check` restores them (#42513). Check the copy before simulating
