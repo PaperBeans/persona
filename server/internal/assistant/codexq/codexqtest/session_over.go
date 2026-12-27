@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -28,16 +29,19 @@ type Manager struct {
 	snapshot func(context.Context) []proto.Interaction
 	told     func(event string) []json.RawMessage
 	sweep    func(context.Context)
+	run      func(context.Context)
 }
 
 // NewManager is a manager's Manager: sessions has a machine's node list its sessions, archive writes a session's
 // archive record or its restore, detach ends a machine's node connection, snapshot is the reconnect snapshot the
 // hub gets, told the params of one kind of event the hub was told, and sweep the manager's periodic pass, which
-// runs until its context ends.
+// runs until its context ends. run gives the manager the context it runs under, before it does anything: what a
+// manager scheduled for later, such as a debounced publish of its session list, does not run once that context
+// ended, so a manager a check replaced does not go on acting on the store they share (SkipFleet.Stop).
 func NewManager(sessions func(machine string, rows ...proto.Session), archive func(context.Context, proto.Session, bool) error,
 	detach func(machine string), snapshot func(context.Context) []proto.Interaction, told func(event string) []json.RawMessage,
-	sweep func(context.Context)) Manager {
-	return Manager{sessions: sessions, archive: archive, detach: detach, snapshot: snapshot, told: told, sweep: sweep}
+	sweep, run func(context.Context)) Manager {
+	return Manager{sessions: sessions, archive: archive, detach: detach, snapshot: snapshot, told: told, sweep: sweep, run: run}
 }
 
 // The steps of a session-over sequence. A step that does not apply to the card's state is still sent where the
@@ -175,6 +179,11 @@ var overStepWeights = []string{
 // restarts, and compares every step with the model below. boot is as in CheckQueuedSkip; its managers carry a
 // Manager.
 func CheckSessionOver(t *testing.T, boot func(*testing.T) func(*Node) SkipFleet) {
+	// The manager handles each session list as it arrives. With the coalescing of repeated lists on (the default,
+	// fleetinventory.SessionPublishGate), a list equal to the last one published within its window is handled by a
+	// trailing timer instead, and the pass that follows it comes that much later: the sequences here say what holds
+	// right after a step and keep the clock for the retry delay and the periodic pass.
+	t.Setenv(fleetinventory.EnvDirectionTreeBGThrottle, "0")
 	for name, steps := range overRegressions {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -427,6 +436,9 @@ func runOverSequence(t *testing.T, start func(*Node) SkipFleet, steps []string, 
 	var fleet SkipFleet
 	boot := func() (err error) {
 		stopSweep()
+		if fleet.Stop != nil {
+			fleet.Stop() // the manager before the restart is gone, with what it had scheduled
+		}
 		fleet = start(node)
 		stopSweep, err = fleet.Manager.sweeping(t)
 		return err
