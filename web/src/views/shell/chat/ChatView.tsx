@@ -4199,8 +4199,17 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     (!feedbackOwnedByLive && (waitingPending || prePromoteHandoff)) ||
     (sendFeedback !== undefined ? Boolean(sendFeedbackShown) : (!feedbackOwnedByLive && (postingPending || acceptedPending || outbox.some((e) => e.state === "sending") || (starting && outgoing > 0)))),
   );
-  const itemsLoadError = !tr.items.length ? (tr.pageError || tr.error) : tr.anchored === false ? (tr.pageError ?? "") : "";
-  const showItemsLoadError = Boolean(itemsLoadError && !detached && !notFound);
+  const itemsLoadError = !tr.items.length ? (tr.pageError || tr.error) : (tr.anchored === false || tr.pageErrorKind === "edge_auth") ? (tr.pageError ?? "") : "";
+  const feedPending = Boolean((tr.loading || live.cacheRefreshing || tr.reloading || tr.retrying) && !itemsLoadError && !detached && !notFound && !viewingHistory);
+  const [slowFeedLoad, setSlowFeedLoad] = useState(false);
+  const [slowFeedAttempt, setSlowFeedAttempt] = useState(0);
+  useEffect(() => {
+    setSlowFeedLoad(false);
+    if (!feedPending) return;
+    const timer = window.setTimeout(() => setSlowFeedLoad(true), 5000);
+    return () => window.clearTimeout(timer);
+  }, [mid, sid, feedPending, slowFeedAttempt]);
+  const showItemsLoadError = Boolean((itemsLoadError || slowFeedLoad) && !detached && !notFound);
   // The hub refused the first page because the chat's computer is being updated (node_updating, #35788).
   const itemsUpdating = tr.pageErrorKind === "updating";
   // Keep empty-transcript "Loading chat" and inline "Processing…" mutually exclusive so at most one loader shows.
@@ -5421,6 +5430,13 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const stateSince = session?.state_since;
   const itemsRetrying = Boolean(tr.reloading || tr.retrying || tr.loading);
   const retryItems = () => {
+    if (slowFeedLoad && !itemsLoadError) {
+      setSlowFeedLoad(false);
+      setSlowFeedAttempt((n) => n + 1);
+      tr.reload();
+      onRefresh?.();
+      return;
+    }
     if (tr.reloading || tr.retrying || tr.loading) return;
     tr.reload();
     onRefresh?.();
@@ -6213,11 +6229,13 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       {showItemsLoadError && (
         <ItemsLoadErrorNotice
           error={itemsLoadError}
+          slow={!itemsLoadError && slowFeedLoad}
+          hasCachedContent={tr.items.length > 0}
           kind={tr.pageErrorKind}
-          retrying={itemsRetrying}
-          autoRetryPending={Boolean(tr.autoRetryPending)}
+          retrying={Boolean(itemsLoadError) && itemsRetrying}
+          autoRetryPending={Boolean(itemsLoadError && tr.autoRetryPending)}
           onRetry={retryItems}
-          updating={itemsUpdating && (
+          updating={Boolean(itemsLoadError) && itemsUpdating && (
             <Suspense fallback={null}>
               <ItemsUpdatingNotice mid={mid} retrying={itemsRetrying} onRetry={retryItems} />
             </Suspense>
@@ -6308,9 +6326,12 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
             {showItemsLoadError && !tr.items.length && !loadingChat && !embedded && !viewingHistory && !displayItems.some((it) => !it.withdrawn) && shownPending.length === 0 && outbox.length === 0 && (
               <ItemsLoadErrorHint
                 canCompose={canCompose}
-                retrying={itemsRetrying}
+                error={itemsLoadError}
+                kind={tr.pageErrorKind}
+                slow={!itemsLoadError && slowFeedLoad}
+                retrying={Boolean(itemsLoadError) && itemsRetrying}
                 onRetry={retryItems}
-                updating={itemsUpdating && (
+                updating={Boolean(itemsLoadError) && itemsUpdating && (
                   <Suspense fallback={null}>
                     <ItemsUpdatingNotice mid={mid} hint retrying={itemsRetrying} onRetry={retryItems} />
                   </Suspense>
@@ -7168,11 +7189,24 @@ export const Header = memo(function Header({
   const layout = useLayout();
   const narrow = useMedia(NARROW);
   const phone = useMedia(PHONE);
+  const headerRef = useRef<HTMLElement>(null);
+  const [logicalWidth, setLogicalWidth] = useState(0);
+  useLayoutEffect(() => {
+    const header = headerRef.current;
+    if (!header) return;
+    const measure = () => setLogicalWidth(header.offsetWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(header, { box: "border-box" });
+    return () => observer.disconnect();
+  }, []);
   const publicPlacements = usePublicUIPlacements();
   const projectedPlacements = useMemo(() => publicPlacements &&
     projectConversationHeaderPlacements(publicPlacements.layout, publicPlacements.recommendation, publicPlacements.effective, resolvedRegionsOf(publicPlacements)), [publicPlacements]);
   // A rail and a phone drawer have no assistant head beside the page. Older hubs have a product head instead.
   const headBesidePage = !narrow && sidebarShown(layout) && !sidebarRail(layout) && identity !== null;
+  const compactHeaderWidth = logicalWidth > 0 && logicalWidth < 640;
   const headerForm = phone ? "compact" : "regular";
   const projected = projectedPlacements?.[headerForm];
   const fixed = projected?.fixed ?? bundledFixedHeader;
@@ -7742,7 +7776,7 @@ export const Header = memo(function Header({
       onSelect: () => setDirectionHandoffOpen(true),
     });
   }
-  const widthControl = chatWidthControl.useModule(!phone && Boolean(projectedPlacements?.regular.entries.some(
+  const widthControl = chatWidthControl.useModule(!phone && !compactHeaderWidth && Boolean(projectedPlacements?.regular.entries.some(
     (entry) => entry.id === CONVERSATION_CHAT_WIDTH && entry.visibility !== "hidden",
   )));
   const chatWidth = useSyncExternalStore(subscribeLook, () => widthControl?.chatWidth(), () => undefined);
@@ -7753,9 +7787,10 @@ export const Header = memo(function Header({
     offeredHeaderActions = offeredHeaderActions.filter((a) => a.id !== CONVERSATION_SHARE && a.id !== CONVERSATION_PIN && a.id !== CONVERSATION_MUTE);
   }
   const { toolbar, overflow, overflowIds } = resolveConversationHeaderPlacements(
-    headerForm,
+    logicalWidth,
     offeredHeaderActions,
     projectedPlacements,
+    headerForm,
   );
   for (const a of toolbar) {
     if (a.key !== CONVERSATION_GROUP) a.onSelect = withUse(a.key, a.onSelect, false, headerForm);
@@ -7985,7 +8020,7 @@ export const Header = memo(function Header({
           <FormerMainMenuLoader manager={session?.manager} currentMainId={session?.session_id} scope={formerScope} onChange={setFormerMainMenu} />
         </Suspense>
       )}
-      <header data-chat-header className={cx(
+      <header ref={headerRef} data-chat-header className={cx(
         "@container relative z-20 flex h-14 shrink-0 items-center gap-2 border-b border-line bg-page/85 px-3 backdrop-blur-md sm:px-4",
         Boolean(topCenter) && "max-sm:h-auto max-sm:flex-wrap max-sm:gap-y-3 max-sm:py-3",
       )}>

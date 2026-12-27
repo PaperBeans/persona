@@ -50,6 +50,12 @@
   An unchanged total can hide a replaced record. Compare both lists,
   including modification times, before publishing empty periods.
 
+- Open-Meteo reports hourly gust maxima and precipitation probabilities
+  at the end of each interval (#45132). Include the right boundary even
+  for a partial hour. Test different values on either side of the start,
+  a missing interior hour and a repeated local hour with two offsets.
+  Recheck elapsed time on a cache hit.
+
 - An album cursor can repeat an asset while the album size stays constant
   (#44989). Count unique IDs, reject conflicting repeats, and separate
   visible dates from missing timestamps and excluded assets. Test a clock
@@ -80,6 +86,11 @@
   Keep distinct coverage separate from attempts and outstanding reviews.
   Compare each day of the ordinary schedule against the existing forecast
   and test a review due exactly at the start of the exam date.
+
+- A quoted Study answer can span lines (#45116). Keep record numbers separate
+  from source lines. If a later answer disagrees with the first one, block every
+  copy of that question. Recheck the selection under the save lock and validate
+  duplicate argument keys before looking up an earlier action receipt.
 
 - A new flashcard answered exactly at midnight consumes the next day's
   allowance (#42613). Stop forecast sessions before that grade. Compare
@@ -137,6 +148,10 @@
   Put an unrelated cell inside an XML extension between a real error and the next implicit address.
   Verify that both error locations survive and that a text lookalike adds no warning.
 
+- Subtracting one month from March 31 can land in March again (#45147). Find the last
+  date of the previous month using day zero in the reporting time zone. Test both sides
+  of local midnight and count a date with records from two computers only once.
+
 - An omitted model selects the global budget (#42229). Check tool arguments against the advertised
   field names before decoding into a struct. A typo or a null value can otherwise look like omission.
   Test the saved limits after a rejected call and a corrected retry in the same session.
@@ -144,6 +159,11 @@
 - A rolling ranking can name the wrong leader this month (#43020). Put a large usage record just
   before the first day in the reporting time zone and a different model on the first day.
   Check both rankings and keep the requested dates separate from what actually synced.
+
+- A trip plan just outside a search date can still consume transfer time (#45124).
+  Apply the connection allowance on the timeline before clipping to local hours.
+  Merge nested bookings before measuring gaps and preserve both offsets when a
+  one-hour activity starts and ends at the same clock reading.
 
 - A saved trip can make an old preview's proposed date equal to the current departure
   (#42281). Show the stale-preview message before treating it as a new request for
@@ -164,6 +184,11 @@
   makes the next update ambiguous. Keep the duplicate as an independent plan,
   then test that an import still finds only the original booking. Validate the
   reverse label in every field language. It has a shorter limit than a field name.
+
+- Homebox entity summaries omit warranty fields (#45149). Request details
+  only for the chosen IDs. A missing lifetime flag cannot establish that a
+  dated record is eligible. Verify the same selection on export and test a
+  connection replacement during a read, a leap day and a multiline label.
 
 - Keep hub calls outside the usage store lock (#42218). A pending notification or quota lookup
   can otherwise block a local card. In tests, have the fake hub wait for a local read before replying.

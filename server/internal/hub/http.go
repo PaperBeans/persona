@@ -37,6 +37,7 @@ import (
 	"github.com/nwverse/persona/server/internal/hub/extterminal"
 	"github.com/nwverse/persona/server/internal/hub/extterminal/extsocket"
 	"github.com/nwverse/persona/server/internal/hub/extterminal/socketflow"
+	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/hub/files/servemime"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/hub/lookupload"
@@ -82,8 +83,8 @@ func (h *Hub) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/ready", h.ready)
 	mux.HandleFunc("GET /api/v1/health/deep", h.healthDeep)
 	mux.HandleFunc("GET /healthz", h.healthz)
-	passwordAPI := h.passwordLoginHandler()
-	browserAPI := h.browserLoginHandler()
+	passwordAPI, browserAPI := h.passwordLoginHandler(), h.browserLoginHandler()
+	mux.Handle("POST /api/v1/web-boot-errors", httpauth.NewWebBootErrorHandler(authSourceKey, maskedSource, h.logf))
 	h.registerPasswordLoginRoutes(mux, passwordAPI)
 	h.registerBrowserLoginRoutes(mux, browserAPI)
 	h.extensionLoopbackAuthRoutes(mux)
@@ -223,7 +224,7 @@ func (h *Hub) authFailed(r *http.Request, extension bool) int {
 func (h *Hub) authFailure(w http.ResponseWriter, r *http.Request, extension, presented bool) (failures int, refused bool) {
 	if _, forwarded := forwardedOf(r); forwarded {
 		if presented {
-			notePeerAuthRefused(r.Context())
+			federation.NotePeerAuthRefused(r.Context())
 		}
 		return 0, false
 	}
@@ -407,7 +408,7 @@ func (h *Hub) auth(next http.Handler) http.Handler {
 		if p.registeredDevice && !signedAuth {
 			h.touchDeviceToken(p.ID)
 		}
-		notePeerAuth(r.Context(), p)
+		federation.NotePeerAuth(r.Context(), peerIdentityOf(p))
 		if p.PairHash != "" && r.URL.Path == "/api/v1/ws" {
 			ctx, cancel := h.pairContext(r.Context(), p)
 			defer cancel()
