@@ -22,6 +22,12 @@
   the write transaction, then store the edit timestamp in UTC. Test a
   dependency cycle with a downstream task and a separate runnable task.
 
+- Two goals can each fit by Friday while their combined work does not
+  (#45243). Give an early deadline to a task with a prerequisite in a
+  second goal. Charge the shared prerequisite once at the first deadline
+  and check that the last available minute changes the result. An unknown
+  capacity beyond the calendar window must not appear as a zero shortfall.
+
 - A monthly renewal on the 31st can skip February if advanced with an
   unrestricted month addition (#44831). Derive every date from the saved
   day and the target month's first day. Test the March rebound, a yearly
@@ -43,6 +49,12 @@
   changes during the second. Withhold differences on partial scans and
   test two assets with identical filenames and times but different IDs.
   Ship the named time-zone fallback for hosts without system zoneinfo.
+
+- A WebDAV search can skip one failed response, but doing the same in
+  a folder comparison invents a missing path (#45261). Require both
+  directory identities and direct children under the configured web
+  root. Keep absent checksums distinct from a positive match. A shared
+  file identity can survive a path change.
 
 - Count recurring documents by the stored date, preserving the written
   calendar day of older offset timestamps (#45084). Rebuild every page
