@@ -20,16 +20,7 @@ var (
 )
 
 func (s *Service) persistNativeIntent(ctx context.Context, ix proto.Interaction, intent *db.CodexQuestionIntent) error {
-	st, ok := s.store().(codexq.IntentStore)
-	if !ok {
-		return errNoTable
-	}
-	return codexq.PersistIntent(ctx, historyTimeout, st, ix, intent)
-}
-
-type nativeQuestionOutcome struct {
-	p *pending
-	codexq.Outcome
+	return codexq.PersistIntent(ctx, historyTimeout, s.store(), errNoTable, ix, intent)
 }
 
 func (p *pending) interruptAuthorized() bool {
@@ -55,11 +46,10 @@ func (s *Service) deliverCodexAnswer(ctx context.Context, p *pending, r proto.Re
 	codexq.Deliver(ctx, ix, r, by, codexAnswerTimeout, p.answerInterrupt, p.answerRecheck, p.answerSlot, codexCard{s, p, ix, ix.MachineID})
 }
 
-func (c codexCard) IsCurrent() bool {
-	return c.s.fleet.isCurrentCard(c.p)
-}
+func (c codexCard) IsCurrent() bool { return c.s.fleet.isCurrentCard(c.p) }
 
-func (c codexCard) Show() { c.s.showCodexAnswer(c.p) }
+func (c codexCard) Show()   { c.s.showCodexAnswer(c.p) }
+func (c codexCard) Rested() { c.s.endDepartedCodexQuestions(c.machine) } // a session that ended during the attempt
 
 func (c codexCard) CallNode(ctx context.Context, params map[string]any) error {
 	return c.s.nodeCall(ctx, c.machine, "codex.answer", params, nil)
@@ -135,7 +125,7 @@ func (s *Service) finishCodexAnswer(p *pending, r proto.Resolution, by, failure 
 	ix := p.ix
 	if ix.IsNativeCodexQuestion() && failure == "" {
 		told := redacted(ix, r)
-		s.settleNativeQuestion(nativeQuestionOutcome{p: p, Outcome: codexq.Settled(endStatus(r), by, &told)})
+		s.settleNativeQuestion(p, codexq.Settled(endStatus(r), by, &told))
 		return
 	}
 	var status string
@@ -163,12 +153,14 @@ func (s *Service) finishCodexAnswer(p *pending, r proto.Resolution, by, failure 
 	s.notifyCodexSettled(p, ix, status, by, kept)
 }
 
-func (s *Service) settleNativeQuestion(out nativeQuestionOutcome) {
-	p, ix := out.p, out.p.ix
+func (s *Service) settleNativeQuestion(p *pending, out codexq.Outcome) {
+	ix := p.ix
 	var settled bool
 	var err error
 	s.fleet.withLock(func() {
-		if !s.fleet.isCurrentCardLocked(p) || out.TurnAborted() && p.interruptAuthorized() {
+		release, free := out.Hold(p.answerSlot)
+		defer release()
+		if !free || !s.fleet.isCurrentCardLocked(p) || out.TurnAborted() && p.interruptAuthorized() {
 			return
 		}
 		if err = s.recordEndOccurrenceStrictBy(ix, out.Status(), out.By(), out.Resolution()); err != nil {
@@ -176,7 +168,7 @@ func (s *Service) settleNativeQuestion(out nativeQuestionOutcome) {
 		}
 		s.fleet.removeCardLocked(p)
 		s.fleet.recordCodexEndLocked(ix, time.Now())
-		p.answerDelivery = p.answerDelivery.AfterAttempt("")
+		out.Close(&p.answerIntent, &p.answerDelivery, &p.answerWaitReason, p.answerRecheck)
 		if res := out.Resolution(); res != nil {
 			p.answeredBy, p.answeredReason, p.answeredWith = res.AnsweredBy, res.Reason, res.Answers
 		}
