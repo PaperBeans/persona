@@ -39,6 +39,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/inputbox"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/focusbox"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
@@ -154,6 +155,10 @@ type Node struct {
 	// input box, in place of claudeStartWait and claudeReadyWait (tests; claudeready.go). readyPoll replaces only
 	// the Claude/Codex polling interval for scripted hosts; the normal interval remains 500 ms.
 	claudeStart, claudeReady, readyPoll time.Duration
+	// claudeTiming is how long a send to a Claude Code pane waits, and how often it looks (sendsafe_submit.go).
+	claudeTiming claude.PaneTiming
+	// codexPaste is how a send pastes into a Codex pane (codex_windows_send.go). The zero value leaves it to the host.
+	codexPaste codexstart.PasteTiming
 	// idleCompactWait shortens only the unattended delivery wait in tests, not the running compaction.
 	idleCompactWait time.Duration
 	// shellSettle, shellQuiet, shellAsk: when set, how long a start waits at most for a new tab's shell to settle, how
@@ -302,18 +307,11 @@ type Node struct {
 	pumping bool
 	// waiting: watches of sessions with no transcript yet (watchFor), so session.unwatch finds them (#5389).
 	waiting   map[string]*watch
-	agents    map[string]host.Agent // session id -> live agent
-	traexLive map[string]bool       // traex session ids live on the previous sessionList pass (stopped-thread history refresh)
-	// onAgentsList: the parked sessions whose pane is on Claude's agents list, listed in it read-only (claudebg.go).
-	onAgentsList map[string]bool
-	// lastPanes: the pane each session was last seen live in (it is no longer live when its agent exits or is
-	// suspended), to tell the two apart when a send finds it gone on a host that cannot resume it.
-	lastPanes map[string]string
+	traexLive map[string]bool         // traex session ids live on the previous sessionList pass (stopped-thread history refresh)
 	launches  map[string]claudeLaunch // herdr pane -> how Persona started its Claude, for herdr's restore (herdrresume.go)
 	resumes   resumeLocks             // one resume report at a time per herdr pane (herdrresume.go reportResume)
 	panes     panes.PaneBook          // which session runs in which pane; written only through its operations
 	hostBook  panes.HostBook          // host observations, layouts and the snapshot/engine/merge generations
-	idAlias   map[string]paneAlias    // fallback row id -> the session the pane turned out to run (pifamily.go)
 	processes assistant.Processes[*assistantProc]
 	// assistantState is the single handle for assistant-Chat fields that no root
 	// white-box test pins by a bare Node selector; see assistantState.
@@ -721,7 +719,6 @@ func New(version string, args ...any) (*Node, error) {
 		files:   map[string]*transcript.File{},
 		paths:   map[string]string{},
 		watches: map[string]*watch{},
-		agents:  map[string]host.Agent{},
 
 		metas:    map[string]quickMeta{},
 		bgScans:  map[string]*bgScan{},
@@ -733,6 +730,8 @@ func New(version string, args ...any) (*Node, error) {
 		// isolated Codex fixture lives under the short /tmp root for socket length.
 		// Production keeps the temporary-home protection (#34815).
 		allowTempCodexHomes: os.Getenv("PERSONA_NODE_E2E_ALLOW_TEMP_CODEX_HOMES") == "1",
+		claudeTiming:        claude.DefaultPaneTiming(),
+		codexPaste:          codexstart.DefaultPasteTiming(),
 		cdirs:               newClaudeDirs(),
 		hooks:               newHookTurns(),
 		codices:             newCodexRegistry(),

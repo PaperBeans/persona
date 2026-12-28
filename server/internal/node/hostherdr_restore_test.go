@@ -257,9 +257,9 @@ func TestHerdrPaneEvictionPreservesMigratedBinding(t *testing.T) {
 	build := &herdrSession{Layout: previous}
 	named := &herdrSessions{Sessions: map[string]*herdrSession{"build": build}}
 	n.hosts = host.NewRegistry(newTestHerdrHostNamed(nil, named))
-	n.agents[sidA] = moved
-	n.hostBook.BeginMerge()
 	n.panes = boundPanes(map[string]string{old.PaneID: sidA, moved.PaneID: sidA})
+	seedLiveAgentLocked(n, sidA, moved)
+	n.hostBook.BeginMerge()
 	n.hostBook.AcceptAnswer(host.Herdr, 1, previous.Agents, nil)
 	n.hostBook.AcceptLayout(host.Herdr, 0, panes.NewLayout(nil, nil, previous.Panes, previous.PaneIndex, time.Time{}))
 
@@ -289,8 +289,8 @@ func TestHerdrSendConfirmsPromptEchoWhenPaneDisappears(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, f, home := herdrNode(t)
-			withSubmitGrace(t, 0)
-			withSubmitWindow(t, time.Second, 20*time.Millisecond)
+			n.claudeTiming.Grace = 0
+			n.claudeTiming.Window, n.claudeTiming.Poll = time.Second, 20*time.Millisecond
 			writeHerdrRestoreTranscript(t, home)
 			seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", home, ""))
 			const text = "continue"

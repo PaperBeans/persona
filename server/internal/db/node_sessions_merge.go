@@ -55,6 +55,10 @@ func MergeNodeSession(newer *NodeSession, older NodeSession) {
 	mergedStartUnknown := olderStartUnknown && newer.StartedAt.IsZero()
 	newer.startUnknownOverride = &mergedStartUnknown
 
+	// Match the SQL conflict update.
+	newer.RetiredAtEpoch = max(newer.RetiredAtEpoch, older.RetiredAtEpoch)
+	newer.MinSegmentEpoch = max(newer.MinSegmentEpoch, older.MinSegmentEpoch)
+
 	newer.RemoteAgent = newer.RemoteAgent || older.RemoteAgent
 	newer.RuntimeAssistant = newer.RuntimeAssistant || older.RuntimeAssistant
 	newer.IsSubagent = newer.IsSubagent || older.IsSubagent

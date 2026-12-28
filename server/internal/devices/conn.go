@@ -41,23 +41,26 @@ func (m *Machine) slog() *slog.Logger {
 	return causaltrace.NewLogfAdapter(m.d.logf, "devices")
 }
 
+type stateLoadConnKey struct{}
+
 type nodeConn struct {
-	routeMu       sync.RWMutex
-	path          *nodePath
-	via, trigger  string
-	routeRev      uint64
-	routeStarted  time.Time
-	switching     bool
-	pipeNow       atomic.Pointer[nodePipe]
-	ctx           context.Context
-	peer          *rpc.Peer
-	info          proto.NodeInfo
-	served        chan error
-	cancel        context.CancelFunc
-	connEpoch     uint64
-	restarting    atomic.Bool
-	revoked       atomic.Bool
-	resumeExpired atomic.Bool
+	routeMu        sync.RWMutex
+	path           *nodePath
+	via, trigger   string
+	routeRev       uint64
+	routeStarted   time.Time
+	switching      bool
+	pipeNow        atomic.Pointer[nodePipe]
+	ctx            context.Context
+	peer           *rpc.Peer
+	info           proto.NodeInfo
+	negotiatedInfo atomic.Pointer[proto.NodeInfo]
+	served         chan error
+	cancel         context.CancelFunc
+	connEpoch      uint64
+	restarting     atomic.Bool
+	revoked        atomic.Bool
+	resumeExpired  atomic.Bool
 }
 
 func (c *nodeConn) pipe() *nodePipe            { return c.pipeNow.Load() }
@@ -144,6 +147,18 @@ func (m *Machine) noPath() {
 		}
 	}
 }
+
+// A prepared route may already be using the same address-keyed tunnel.
+func (m *Machine) retireTailcat(next *nodeConn) {
+	if next != nil {
+		p, via := next.route()
+		if via == "tailcat" && p.src != nil && p.src.cfg.TailcatAddr == m.cfg.TailcatAddr {
+			return
+		}
+	}
+	m.tailcatReset()
+}
+
 func (m *Machine) run(ctx context.Context) {
 	var conn *nodeConn
 	var dropAt time.Time
@@ -212,6 +227,10 @@ func (m *Machine) run(ctx context.Context) {
 		)
 		if errors.Is(err, rpc.ErrFrame) {
 			m.noteFrameFailure(err)
+		}
+		// A replacement server needs a fresh peer registration even on a planned restart.
+		if connVia == "tailcat" {
+			connPath.src.retireTailcat(next)
 		}
 		// Peer.Close preserves the first cause: a later reconnect cannot hide a real failure.
 		m.d.pathEndedWithResume(connPath, true, err, routeLasted, planned || conn.restarting.Load() || conn.revoked.Load() || errors.Is(conn.peer.Err(), errReconnect), conn.resumeExpired.Load())
@@ -324,6 +343,7 @@ func (m *Machine) establishViaOnce(ctx context.Context, p *nodePath, via string,
 				}
 				return m.residentRestartBarrier(ctx, peer, *b.RestartBarrier)
 			}
+			ctx = context.WithValue(ctx, stateLoadConnKey{}, c)
 		}
 		return m.onRequest(ctx, method, params)
 	}
@@ -364,7 +384,7 @@ func (m *Machine) establishViaOnce(ctx context.Context, p *nodePath, via string,
 			}
 		}
 		replay := m.d.takeReplay(ictx, m.cfg.ID)
-		features := []string{nodeproto.SourcePermissions, nodeproto.ToolVisibility, nodeproto.NetTunnel, nodeproto.SessionRouteLeases, nodeproto.SessionRouteFencing, nodeproto.SessionListPatch, nodeproto.StopLossSync, nodeproto.NotifyFirstTry, assistantwire.NodeGoalWait, assistantwire.ManagerFeatureGoalSync}
+		features := []string{nodeproto.SourcePermissions, nodeproto.ToolVisibility, nodeproto.NetTunnel, nodeproto.SessionRouteLeases, nodeproto.SessionRouteFencing, nodeproto.SessionListPatch, nodeproto.StopLossSync, nodeproto.StopLossFallbackSeq, nodeproto.NotifyFirstTry, assistantwire.NodeGoalWait, assistantwire.ManagerFeatureGoalSync}
 		m.mu.Lock()
 		warmLocal := via == "local" && m.warmLocked(time.Now())
 		m.mu.Unlock()
@@ -389,6 +409,9 @@ func (m *Machine) establishViaOnce(ctx context.Context, p *nodePath, via string,
 				go m.d.reportRevokedAlias(wireids.MachineID(m.cfg.ID), devicewire.NodeUID(c.info.MachineUID))
 			}
 			err = errMachineRevoked
+		} else {
+			infoCopy := c.info
+			c.negotiatedInfo.Store(&infoCopy)
 		}
 	}
 	m.mu.Lock()

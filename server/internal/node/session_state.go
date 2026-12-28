@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
@@ -93,7 +94,7 @@ type sessionState struct {
 	ModelEffort       string `json:"model_effort,omitempty"`
 	CodexStartTier    string `json:"codex_start_tier,omitempty"`
 	ModelFromRecovery bool   `json:"model_from_recovery,omitempty"` // Model came from automatic recovery, not an explicit pick (#15622)
-	TaskExecution     bool   `json:"task_execution,omitempty"`      // the last Assistant input used strict scheduled execution
+	TaskExecution     bool   `json:"task_execution"`                // the last Assistant input used strict scheduled execution
 	RuntimeAssistant  bool   `json:"runtime_assistant,omitempty"`   // the node started or addressed it as an assistant conversation
 	Origin            string `json:"origin,omitempty"`              // manager-recorded conversation source, for model-call authorization
 	OriginKnown       bool   `json:"origin_known,omitempty"`        // manager explicitly decided origin; false on pre-upgrade records
@@ -107,7 +108,7 @@ type sessionState struct {
 	WorkspaceID    string                `json:"workspace_id,omitempty"`
 	WorkspaceHost  string                `json:"workspace_host,omitempty"`
 	WorkspaceLabel string                `json:"workspace_label,omitempty"`
-	IsMain         bool                  `json:"is_main,omitempty"`
+	IsMain         bool                  `json:"is_main"`
 	// IsLeader attests the conversation is a current direction lead (assistant.leaders) as the
 	// manager decides, symmetric with IsMain. It gates the manager's idle/turn-end compaction
 	// state on the node; a request that merely carries an idle_compaction policy cannot set it.
@@ -150,8 +151,8 @@ type sessionState struct {
 	// as a stopped Agent (#23004); cleared once it has run.
 	FreshFork bool `json:"fresh_fork,omitempty"`
 	// MainCompactWindow: the window the main conversation or a leader conversation last ran with
-	// (modelExecution.MainCompactWindow), kept like IsMain (the hub's copy keeps neither, so until the node restarts) for
-	// a start that carries no execution: a manual compaction with no process running (assistant_compact.go).
+	// (modelExecution.MainCompactWindow). The node keeps it in memory for a start that carries no execution,
+	// such as a manual compaction with no process running (assistant_compact.go).
 	MainCompactWindow int `json:"main_compact_window,omitempty"`
 	// AppMode / AppEffort: the permission mode and effort set on an assistant conversation (modes.go). AppMode
 	// also retains a terminal Codex start constraint and an agy start's permission mode for later resumes and restarts.
@@ -160,7 +161,7 @@ type sessionState struct {
 	// an explicit one outranks the manager's current default, while other agents always retain their legacy AppMode
 	// precedence.
 	// PlanThen: the mode this session, started in plan mode, goes on in once its plan is approved (planthen.go).
-	PlanThen                 string `json:"plan_then,omitempty"`
+	PlanThen                 string `json:"plan_then"`
 	PlanSelfEntered          bool   `json:"plan_self_entered,omitempty"`
 	DispatchReadonly         bool   `json:"dispatch_readonly,omitempty"` // hub-resolved readonly capability; survives resume/switch
 	EnforceReadonlyRuntime   string `json:"enforce_readonly_runtime,omitempty"`
@@ -171,7 +172,7 @@ type sessionState struct {
 	AutoDegraded             bool   `json:"auto_degraded,omitempty"`
 	AppEffort                string `json:"app_effort,omitempty"`
 	// DesktopImportPlan requires a plan-mode transcript before a pending Claude Desktop import.
-	DesktopImportPlan bool `json:"desktop_import_plan,omitempty"`
+	DesktopImportPlan bool `json:"desktop_import_plan"`
 	// DesktopPendingModel / DesktopPendingEffort: requested initial Codex App settings still awaiting the owning
 	// window's readback. They survive partial creation/restarts and must be confirmed before its first message.
 	DesktopPendingModel  string `json:"desktop_pending_model,omitempty"`
@@ -219,7 +220,7 @@ type sessionState struct {
 	// by setUltracode only, which never makes a record for a session that has none.
 	Ultracode *ultracodeRecord `json:"ultracode_process,omitempty"`
 	// PendingSwitch: a switch to another launcher waiting for the next message (launcher_switch.go), kept with the
-	// record so a node restart neither loses it nor carries it out without the message. Written by setPendingSwitch,
+	// record so a node restart neither loses it nor carries it out without the message. Written by queueSwitch,
 	// which never makes a record; cleared by the start that carries it out (which writes a new record).
 	PendingSwitch *proto.PendingSwitch    `json:"pending_switch,omitempty"`
 	PendingModel  *recordwire.QueuedModel `json:"pending_model,omitempty"`
@@ -413,6 +414,8 @@ func (v *sessionState) keepLaunchMetadata(previous sessionState) {
 	if !v.CompactProfile.Known() {
 		v.CompactProfile, v.CompactInstructions = previous.CompactProfile, previous.CompactInstructions
 	}
+	v.RetiredAtEpoch = max(v.RetiredAtEpoch, previous.RetiredAtEpoch)
+	v.MinSegmentEpoch = max(v.MinSegmentEpoch, previous.MinSegmentEpoch)
 	v.Cwd = cmp.Or(v.Cwd, previous.Cwd)
 	v.Launcher = cmp.Or(v.Launcher, previous.Launcher)
 	v.Visitor, v.VisitorProcess = v.Visitor || previous.Visitor, cmp.Or(v.VisitorProcess, previous.VisitorProcess)
@@ -581,35 +584,56 @@ func (s *stateFile) setUltracode(id string, rec ultracodeRecord) bool {
 	return true
 }
 
-// setPendingSwitch changes the pending launcher switch of a session Persona started (nil: none) and nothing else of its
-// record, under the lock, as setUltracode does; false when the session has no record (not Persona's, or not loaded
-// yet): nothing is written for it.
-func (s *stateFile) setPendingSwitch(id string, ps *proto.PendingSwitch) bool {
+// queueSwitch records a launcher switch pick (nil cancels it) in the same write; the mutex rule is record.QueueLauncherSwitch.
+func (s *stateFile) queueSwitch(id string, ps *proto.PendingSwitch) bool {
 	return s.update(id, func(v *sessionState) bool {
-		if v.PendingSwitch == nil && ps == nil {
-			return false
-		}
-		if ps != nil {
-			c := *ps
-			ps = &c
-			v.PendingModel = nil
-		}
-		v.PendingSwitch = ps
+		sw, model, changed := record.QueueLauncherSwitch(v.PendingSwitch, v.PendingModel, ps)
+		v.PendingSwitch, v.PendingModel = sw, model
+		return changed
+	})
+}
+
+// queueModel records a model queue pick (nil cancels it) in the same write; the mutex rule is record.QueueModel.
+func (s *stateFile) queueModel(id string, model *recordwire.QueuedModel) bool {
+	return s.update(id, func(v *sessionState) bool {
+		sw, queued, changed := record.QueueModel(v.PendingSwitch, v.PendingModel, model)
+		v.PendingSwitch, v.PendingModel = sw, queued
+		return changed
+	})
+}
+
+// confirmModelEffort writes a terminal-confirmed effort, syncing AppEffort only when it was set.
+func (s *stateFile) confirmModelEffort(id, effort string) {
+	s.update(id, func(st *sessionState) bool {
+		modelEffort, appEffort, changed := record.ConfirmModelEffort(st.ModelEffort, st.AppEffort, effort)
+		st.ModelEffort, st.AppEffort = modelEffort, appEffort
+		return changed
+	})
+}
+
+// retargetStoppedLauncher always persists the stopped-session launcher/model retarget, clearing its fingerprint and pending switch.
+func (s *stateFile) retargetStoppedLauncher(id, launcher, model string) {
+	s.update(id, func(v *sessionState) bool {
+		v.Launcher, v.Model, v.ModelFingerprint, v.PendingSwitch = launcher, model, "", nil
 		return true
 	})
 }
 
-// setQueuedModel writes the queue and clears a launcher pick in the same record update.
-func (s *stateFile) setQueuedModel(id string, model *recordwire.QueuedModel) bool {
+// claimTerminalModel stores the running terminal's confirmed model and clears its fingerprint.
+func (s *stateFile) claimTerminalModel(id, model string) bool {
 	return s.update(id, func(v *sessionState) bool {
-		if v.PendingModel == model {
-			return false
-		}
-		v.PendingModel = model
-		if model != nil && model.Error == "" {
-			v.PendingSwitch = nil
-		}
-		return true
+		nextModel, fingerprint, changed := record.ClaimTerminalModel(v.Model, v.ModelFingerprint, model)
+		v.Model, v.ModelFingerprint = nextModel, fingerprint
+		return changed
+	})
+}
+
+// recordCursorModelEffort applies a Cursor runtime model/effort readback: model-only clears effort, effort-only keeps model.
+func (s *stateFile) recordCursorModelEffort(id, model, effort string) bool {
+	return s.update(id, func(st *sessionState) bool {
+		nextModel, nextEffort, changed := runtimeextras.CursorModelEffortPatch(st.Model, st.ModelEffort, model, effort)
+		st.Model, st.ModelEffort = nextModel, nextEffort
+		return changed
 	})
 }
 
@@ -1372,8 +1396,6 @@ func (v *sessionState) mergeExisting(old sessionState) {
 	v.ExternalResume = old.ExternalResume
 	v.LaunchTranscript = cmp.Or(old.LaunchTranscript, v.LaunchTranscript)
 	v.SegmentRetired = old.SegmentRetired
-	v.RetiredAtEpoch = max(v.RetiredAtEpoch, old.RetiredAtEpoch)
-	v.MinSegmentEpoch = max(v.MinSegmentEpoch, old.MinSegmentEpoch)
 	v.SegmentOperation = cmp.Or(old.SegmentOperation, v.SegmentOperation)
 	if len(old.SegmentInputs) > 0 {
 		v.SegmentInputs = old.SegmentInputs

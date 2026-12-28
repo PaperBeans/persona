@@ -564,7 +564,7 @@
       "adapter": "swiftui",
       "binding": {
         "apple/Persona/Features/TasksKernel/CoreTaskDetailView.swift": {"containers": ["quickActionsBar", "toolbar"], "bindings": ["toolbarContent"]},
-        "apple/Persona/Features/TasksKernel/CoreTasksListView.swift": {"containers": ["pageToolbar", "toolbar"]},
+        "apple/Persona/Features/TasksKernel/CoreTasksListView.swift": {"containers": ["pageToolbar", "toolbar"], "bindings": ["taskList"]},
         "apple/Persona/Views/Todos/TodoDetailView.swift": {"containers": ["pageToolbar", "toolbar"], "bindings": ["bottomButtons"]}
       }
     },
@@ -610,6 +610,7 @@
       "adapter": "swiftui",
       "binding": {
         "apple/Persona/Views/Chats/AgentActionMenu.swift": {"containers": ["AgentActionMenu"], "builders": ["items"]},
+        "apple/Persona/Views/Assistant/MainConversationActionsView.swift": {"bindings": ["CompactContextMenuItem", "MainConversationMenu"]},
         "apple/Persona/Views/Assistant/AssistantSidebar.swift": {"builders": ["ConversationRoleMenuItems"], "bindings": ["SidebarRowMenu"]}
       }
     },
@@ -770,7 +771,9 @@
         "android/feature/agents/src/main/kotlin/persona/feature/agents/AgentsDirectoryBar.kt": {"builders": ["agentsDirectoryBarItem"], "bindings": ["AgentsDirectoryBar"]},
         "android/feature/agents/src/main/kotlin/persona/feature/agents/AgentsBots.kt": {"builders": ["agentsBotsItems"], "bindings": ["BotRow"]},
         "android/feature/agents/src/main/kotlin/persona/feature/agents/OrcaWorktreeUi.kt": {"builders": ["menuActions"], "bindings": ["WorktreeMenuSheet", "OrcaWorktreeDialogs"]},
-        "android/feature/agents/src/main/kotlin/persona/feature/agents/AgentsScreen.kt": {"builders": ["AgentsListSettingsMenu"]}
+        "android/feature/agents/src/main/kotlin/persona/feature/agents/AgentsScreen.kt": {"builders": ["AgentsListSettingsMenu"]},
+        "android/feature/agents/src/main/kotlin/persona/feature/agents/AgentHighlights.kt": {"builders": ["groupingChoices"], "bindings": ["HighlightHeading"]},
+        "android/feature/assistant/src/main/kotlin/persona/feature/assistant/overview/OverviewTiles.kt": {"bindings": ["OverviewTiles", "AgendaRow"]}
       }
     },
     {
@@ -1011,7 +1014,7 @@
         },
         "harmony/entry/src/main/ets/components/PhoneSessionHeading.ets": {"containers": ["build"], "bindings": ["compactTitle"]},
         "harmony/entry/src/main/ets/components/RemovalActions.ets": {"builders": ["buildWave40ChatActions"]},
-        "harmony/entry/src/main/ets/components/SessionReviewMenu.ets": {"bindings": ["TitleSessionActionsMenu"]},
+        "harmony/entry/src/main/ets/components/SessionReviewMenu.ets": {"bindings": ["TitleSessionActionsMenu", "SessionActionsMenu", "SessionActionsChooserList"]},
         "harmony/entry/src/main/ets/core/ConversationPlacements.ts": {"bindings": ["headerPlacements"]}
       }
     },

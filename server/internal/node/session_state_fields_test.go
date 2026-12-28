@@ -48,7 +48,8 @@ var recordFieldRules = []struct{ load, put, adopt, restore, fields string }{
 	{"in+own", "own|in", "own+in", "own", "SegmentInputs"},
 	{"own|in", "own|in", "own", "own", "SegmentOperation LaunchTranscript TodoCreationID RuntimeAssistant"},
 	{"own", "own|in", "own", "own", "CreationID IsSubagent OrcaBackendWorkspace"},
-	{"own", "max", "own", "own", "RetiredAtEpoch MinSegmentEpoch StopCauseAt"},
+	{"max", "max", "own", "own", "RetiredAtEpoch MinSegmentEpoch"},
+	{"own", "max", "own", "own", "StopCauseAt"},
 	{"own", "in|own", "own", "own", "RanAt OrcaTerminal"},
 	{"own|in", "own", "own", "own", "CodexGoalPause"},
 	{"in|own", "own", "own", "own", "DiscussionLedger"}, // two readable ledgers: compaction/discussion
@@ -253,11 +254,11 @@ func TestStateFieldsWithOneRecord(t *testing.T) {
 	// A pending switch and a queued model take each other's place; a queue that failed leaves the switch.
 	s := newState()
 	s.Sessions[recordFieldID] = sessionState{PendingModel: &recordwire.QueuedModel{}}
-	s.setPendingSwitch(recordFieldID, &proto.PendingSwitch{Launcher: "x"})
+	s.queueSwitch(recordFieldID, &proto.PendingSwitch{Launcher: "x"})
 	requireRecord(t, s.Sessions[recordFieldID], sessionState{PendingSwitch: &proto.PendingSwitch{Launcher: "x"}})
-	s.setQueuedModel(recordFieldID, &recordwire.QueuedModel{Error: "failed"})
+	s.queueModel(recordFieldID, &recordwire.QueuedModel{Error: "failed"})
 	requireRecord(t, s.Sessions[recordFieldID], sessionState{PendingSwitch: &proto.PendingSwitch{Launcher: "x"}, PendingModel: &recordwire.QueuedModel{Error: "failed"}})
-	s.setQueuedModel(recordFieldID, &recordwire.QueuedModel{})
+	s.queueModel(recordFieldID, &recordwire.QueuedModel{})
 	requireRecord(t, s.Sessions[recordFieldID], sessionState{PendingModel: &recordwire.QueuedModel{}})
 }
 
