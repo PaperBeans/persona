@@ -158,7 +158,7 @@ var transientNodeStateKeys = map[string]bool{
 	"style_instructions": true, "supervision_instructions": true, "supervision_role": true,
 	"task_instructions": true, "task_instruction_file": true, "task_instruction_channel": true,
 	"task_id": true, "workspace_id": true, "workspace_host": true, "workspace_label": true,
-	"persona_tab": true, "plan_then": true, "dispatch_readonly": true, "auto_degraded": true,
+	"persona_tab": true, "plan_then": true, "auto_degraded": true,
 	"compaction": true, "round_fork_of": true, "start_title": true,
 	"retired_at_epoch": true, "min_segment_epoch": true,
 	"model_from_recovery": true, "task_execution": true,
