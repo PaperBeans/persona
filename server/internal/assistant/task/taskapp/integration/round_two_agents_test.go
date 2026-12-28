@@ -61,12 +61,10 @@ const (
 // interruption is told once, the first time it is an open round's last word (the end that came last, with every
 // agent at rest), and the number of messages must be exactly the number of agents that happened to (told).
 //
-// Two known gaps are written out as rules of their own in looked, each with what the manager does today and what it
-// should do: the count stays exact, so the day one is fixed this test fails and its rule is to be deleted. Both need
-// the second agent's interruption to be one nobody heard (its runtime ended: only the sweep sees it) while the first
-// agent rests on an interruption of its own from the same round; the sweep then settles on the first agent's turn.
+// The model does not say how many messages there are once a sequence is in the shape of one of two known gaps (gap):
+// from there on that one number is not compared, and everything else still is. The exact numbers of those shapes are
+// fixed cases of their own (TestWhatIsToldOfAnInterruptionInTheKnownGaps).
 type roundModel struct {
-	apart   bool    // the two agents are on two computers
 	open    bool    // a round is open: an agent started since the last judgment
 	pending bool    // the last round was judged, and its review is not answered
 	working [2]bool // the agent is in a turn
@@ -76,9 +74,11 @@ type roundModel struct {
 	judged  int     // rounds judged since round 1
 	last    int     // the agent whose turn ended last
 	unheard bool    // that end was an interruption nobody heard: the runtime ended, only the sweep sees the agent at rest
-	taken   [2]bool // the agent's interruption in the open round has its receipt
-	crossed bool    // known gap #48429: a message was sent for the first agent's receipt that names the second agent
-	said    [2]bool // its interruption was an open round's last word: the supervisor must have been told of it, once
+	// gap: the open round's last word was an interruption nobody heard while the other agent rested on an interruption
+	// of its own from the same round. The sweep then settles on the other agent's turn: nothing is told of this one
+	// (#48428), or a message for the other agent's receipt names this agent (#48429).
+	gap  bool
+	said [2]bool // its interruption was an open round's last word: the supervisor must have been told of it, once
 	// unseen: the open round's interruption is that of an agent left alone (the other one was halted, and is no
 	// agent of the task's rounds any more) whose runtime ended with nobody hearing it. No older agent's turn stands
 	// beside it, so nothing here says who is told: the round is held open, as it was before #42817.
@@ -106,7 +106,7 @@ func (m *roundModel) can(op rune) bool {
 }
 
 func (m *roundModel) starts(i int) {
-	m.open, m.pending, m.working[i], m.clean[i], m.cut[i], m.taken[i], m.unseen = true, false, true, false, false, false, false
+	m.open, m.pending, m.working[i], m.clean[i], m.cut[i], m.unseen = true, false, true, false, false, false
 }
 
 func (m *roundModel) ends(i int, clean, unheard bool) {
@@ -115,7 +115,7 @@ func (m *roundModel) ends(i int, clean, unheard bool) {
 
 // told is how many interruptions the supervisor must have been told of by now.
 func (m *roundModel) told() (n int) {
-	for _, said := range [...]bool{m.said[0], m.said[1], m.crossed} {
+	for _, said := range m.said {
 		if said {
 			n++
 		}
@@ -130,23 +130,12 @@ func (m *roundModel) looked() {
 	case m.clean[0] || m.clean[1]:
 		m.judged++
 		m.halted[0], m.halted[1] = m.halted[0] || m.cut[0], m.halted[1] || m.cut[1]
-		m.open, m.pending, m.clean, m.cut, m.taken = false, true, [2]bool{}, [2]bool{}, [2]bool{}
+		m.open, m.pending, m.clean, m.cut = false, true, [2]bool{}, [2]bool{}
 	case !m.cut[m.last] || m.unseen:
-	case m.unheard && m.cut[1-m.last] && m.taken[1-m.last]:
-		// Known gap #48428: the other agent's interruption has its receipt, the sweep settles on that turn again and
-		// nothing is told of this one. It should be: m.said[m.last] = true.
 	case m.unheard && m.cut[1-m.last]:
-		// Known gap #48429: the sweep writes the receipt of the other agent's interruption, which was not the last
-		// word, and the message names this agent, whose row changed last. On one computer that is what telling this
-		// agent's interruption looks like. On two, the message is kept under the other agent's computer, so this
-		// agent's next interruption is told again in the same words. It should be: m.said[m.last] = true, nothing else.
-		if m.taken[1-m.last] = true; m.apart {
-			m.crossed = true
-		} else {
-			m.said[m.last] = true
-		}
+		m.gap = true
 	default:
-		m.said[m.last], m.taken[m.last] = true, true
+		m.said[m.last] = true
 	}
 }
 
@@ -449,12 +438,13 @@ func (w *roundWorld) toldInterrupted() (n int) {
 // onDatabase keeps the manager's state in a database, which a restart needs (the test is skipped without one).
 func playRounds(t *testing.T, judge *roundJudge, ops, machine string, skew time.Duration, onDatabase bool) error {
 	t.Helper()
-	_, err := playRoundsTold(t, judge, ops, machine, skew, onDatabase)
+	_, _, err := playRoundsTold(t, judge, ops, machine, skew, onDatabase)
 	return err
 }
 
-// playRoundsTold is playRounds, and how many interruptions the supervisor was told of in the end.
-func playRoundsTold(t *testing.T, judge *roundJudge, ops, machine string, skew time.Duration, onDatabase bool) (told int, err error) {
+// playRoundsTold is playRounds, with how many interruptions the supervisor was told of in the end and whether that
+// number was compared with the model's after every step (it is not once the sequence is in a known gap).
+func playRoundsTold(t *testing.T, judge *roundJudge, ops, machine string, skew time.Duration, onDatabase bool) (told int, counted bool, err error) {
 	t.Helper()
 	if onDatabase && os.Getenv(dbtest.Env) == "" {
 		t.Skip(dbtest.Env + " not set") // skipped in fake time, the test would count as passed
@@ -468,8 +458,8 @@ func playRoundsTold(t *testing.T, judge *roundJudge, ops, machine string, skew t
 		}
 		w := newRoundWorld(t, judge, store, machine, skew)
 		defer func() { w.end() }()
-		m, base := &roundModel{apart: machine != "box"}, judge.calls.Load()
-		defer func() { told = w.toldInterrupted() }()
+		m, base := &roundModel{}, judge.calls.Load()
+		defer func() { told, counted = w.toldInterrupted(), !m.gap }()
 		check := func(i int, op rune) error {
 			cur := readStaleTodo(t, w.s, w.todoID)
 			judged, told := int(judge.calls.Load()-base), w.toldInterrupted()
@@ -480,7 +470,7 @@ func playRoundsTold(t *testing.T, judge *roundJudge, ops, machine string, skew t
 				return fmt.Errorf("%q on %s, step %d (%c): the round is open: %v, want %v (%+v)", ops, machine, i, op, !m.open, m.open, *m)
 			case m.pending && cur.Supervision.State != "pending_review":
 				return fmt.Errorf("%q on %s, step %d (%c): the judged round is %q, want it to wait for its review", ops, machine, i, op, cur.Supervision.State)
-			case told != m.told():
+			case !m.gap && told != m.told():
 				return fmt.Errorf("%q on %s, step %d (%c): the supervisor was told of %d interruption(s), want %d (%+v)", ops, machine, i, op, told, m.told(), *m)
 			}
 			return nil
@@ -534,7 +524,7 @@ func playRoundsTold(t *testing.T, judge *roundJudge, ops, machine string, skew t
 			err = fmt.Errorf("%q on %s: the refused acceptance closed the task or its round", ops, machine)
 		}
 	})
-	return told, err
+	return told, counted, err
 }
 
 // roundTimings shortens what the manager waits before it tells its supervisor, for the length of the test, and keeps
@@ -603,8 +593,8 @@ func TestARoundIsJudgedOnlyByWorkFromThatRoundKnownSequences(t *testing.T) {
 }
 
 // TestWhatIsToldOfAnInterruptionInTheKnownGaps pins, as plain numbers, how many interruptions the supervisor is told
-// of today where the model has a rule for a known gap (roundModel.looked): the model says the same, and a number here
-// does not move with it. Each row has the count on one computer and on two.
+// of today in the shapes where the model does not say (roundModel.gap), so that a fix of either gap fails here and
+// the number and the model are then to be put right. Each row has the count on one computer and on two.
 func TestWhatIsToldOfAnInterruptionInTheKnownGaps(t *testing.T) {
 	roundTimings(t)
 	judge := newRoundJudge(t)
@@ -617,14 +607,18 @@ func TestWhatIsToldOfAnInterruptionInTheKnownGaps(t *testing.T) {
 		{"abjibk", [2]int{1, 1}, "#48428: should be 2, likewise after both were interrupted and the first was told"},
 		{"aibkbj", [2]int{2, 2}, "the second agent is told once the manager hears an interruption of it"},
 		{"abik", [2]int{1, 1}, "one message, for the first agent's receipt and naming the second agent"},
+		{"baijbk", [2]int{1, 1}, "#48428's shape with nothing owed: the second agent was told when it was heard, its unheard interruption adds no receipt and no message"},
 		{"abikbj", [2]int{1, 2}, "#48429: should be 1 on two computers too, the second agent is told twice"},
 		{"abikaibj", [2]int{2, 3}, "#48429: should be 2 on two computers too"},
 	} {
 		for i, machine := range []string{"box", "box2"} {
 			t.Run(tc.ops+"/"+machine, func(t *testing.T) {
-				told, err := playRoundsTold(t, judge, tc.ops, machine, 0, false)
+				told, counted, err := playRoundsTold(t, judge, tc.ops, machine, 0, false)
 				if err != nil {
 					t.Fatalf("%s: %v", tc.what, err)
+				}
+				if counted {
+					t.Fatalf("%q on %s is no known gap for the model: its count belongs with the known sequences", tc.ops, machine)
 				}
 				if told != tc.told[i] {
 					t.Fatalf("%q on %s: the supervisor was told of %d interruption(s), want %d (%s)", tc.ops, machine, told, tc.told[i], tc.what)
@@ -661,11 +655,22 @@ func TestARoundIsJudgedOnlyByWorkFromThatRound(t *testing.T) {
 	if onDatabase {
 		alphabet += string(roundOpRestart) // a restart needs the manager's state in a database
 	}
+	var worlds, counted int
 	rapid.Check(t, func(rt *rapid.T) {
 		ops := rapid.StringOfN(rapid.RuneFrom([]rune(alphabet)), 1, 10, -1).Draw(rt, "ops")
 		machine := rapid.SampledFrom([]string{"box", "box2"}).Draw(rt, "machine")
-		if err := playRounds(t, judge, ops, machine, 0, onDatabase); err != nil {
+		_, whole, err := playRoundsTold(t, judge, ops, machine, 0, onDatabase)
+		if err != nil {
 			rt.Fatal(err)
 		}
+		if worlds++; whole {
+			counted++
+		}
 	})
+	// A sequence in a known gap is not compared on that one number (roundModel.gap): were that most of them, the
+	// property would say little of what the supervisor is told.
+	t.Logf("what the supervisor was told was counted to the end in %d of %d worlds", counted, worlds)
+	if 2*counted < worlds {
+		t.Errorf("what the supervisor was told was counted in %d of %d worlds only: the known gaps' shape is too wide", counted, worlds)
+	}
 }
