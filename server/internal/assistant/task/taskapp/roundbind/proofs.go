@@ -29,6 +29,7 @@ type RoundProofs struct {
 	aborted                             map[[2]string]string   // such children; a sub-agent's label, for the receipt
 	interruptedLive                     map[[2]string]bool     // non-stopped sessions proven interrupted on their latest turn
 	rank                                map[[2]string]int
+	asked                               map[[2]string]bool // open sessions whose last turn EarlierEndYields read
 }
 
 // rowProof is what was proven of a session's last turn on its computer's current connection: that it closed cleanly,
@@ -242,6 +243,48 @@ func (p RoundProofs) EarlierEndYieldsTo(listed []proto.Session, target proto.Ses
 		return proto.Session{}, false
 	}
 	return p.InterruptedInRound(listed, target)
+}
+
+// EarlierEndYields is RoundProofs.EarlierEndYieldsTo once the open sessions beside target were asked. The session
+// that stands for a task is the one whose row was updated last (SelectRankedSession), by its own computer's clock:
+// a session interrupted within the round on a computer whose clock is behind is then never the one that is read,
+// and nothing is proven of it. So when target's turn is from before the round, the last turn of each session of
+// listed that rests with its runtime open and has nothing proven of it is read, once for these proofs, and one that
+// ended with an interruption within the round is noted as such (#42817). A session readItems does not read (its
+// computer does not answer, or its next read is not due) is left as it is: nothing is known of it.
+func EarlierEndYields(
+	listed []proto.Session,
+	proofs *RoundProofs,
+	target proto.Session,
+	end string,
+	earlier bool,
+	proofEpoch func(string) (uint64, time.Time),
+	noteProof func(proto.Session, time.Time, uint64, bool, string),
+	readItems func(proto.Session) ([]proto.Item, bool),
+) (proto.Session, bool) {
+	if proofs.link == nil || !earlier && !proofs.EarlierFor(target, end) {
+		return proto.Session{}, false
+	}
+	for _, c := range listed {
+		key := [2]string{c.MachineID, c.SessionID}
+		if proof := proofs.proofs[key]; key == [2]string{target.MachineID, target.SessionID} || taskapp.ProvenStoppedRow(c) || proof.clean || proof.interrupted || proofs.asked[key] {
+			continue
+		}
+		if proofs.asked == nil {
+			proofs.asked = map[[2]string]bool{}
+		}
+		proofs.asked[key] = true
+		gen, conn := proofEpoch(c.MachineID)
+		items, read := readItems(c)
+		if !read || !taskapp.TurnEndInterrupted(items) {
+			continue
+		}
+		if _, round := proofs.link(c, RoundEnd(items)); round.Counts() {
+			noteProof(c, conn, gen, true, RoundEnd(items))
+			proofs.Saw(c, true, RoundEnd(items))
+		}
+	}
+	return proofs.EarlierEndYieldsTo(listed, target, end, earlier)
 }
 
 // IsSubagent reports whether c is a sub-agent of the task according to p's link metadata.

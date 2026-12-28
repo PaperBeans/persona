@@ -799,7 +799,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 		}
 		// A turn from before the round yields to an interruption within it (#42817), before any look at the end.
 		if last, items, read, held = roundbind.EarlierTurnYields(agents, &proofs, last, items, read, inboxRecipient.SessionID != "", s.machineProofEpoch, s.noteProofRowAt,
-			func(c proto.Session) ([]proto.Item, bool) { return s.lastTurnItems(ctx, c.MachineID, c.SessionID) }); held {
+			s.roundPeerItems(ctx, t.ID)); held {
 			return settleLater
 		}
 		if _, closed := turnEndForSession(last, items); !closed {
@@ -893,7 +893,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 		}
 	}
 	if last, items, read, held = roundbind.SelectRoundTurn(agents, &proofs, last, items, read, inboxRecipient.SessionID != "", provenStopped, s.machineProofEpoch, s.noteProofRowAt,
-		func(c proto.Session) ([]proto.Item, bool) { return s.lastTurnItems(cctx, c.MachineID, c.SessionID) },
+		s.roundPeerItems(cctx, t.ID),
 		func(c proto.Session, its []proto.Item) string { e, _ := turnEndForSession(c, its); return e.Key }); held {
 		s.releaseReceipt(ctx, t.ID, machine, sid, reserved)
 		return settleLater

@@ -175,7 +175,7 @@ func SelectUninterruptedTurn(
 }
 
 // EarlierTurnYields has a representative whose last turn closed an earlier round yield to a session that was
-// interrupted within the round (RoundProofs.EarlierEndYieldsTo, #42817): that session and its turn are returned, for
+// interrupted within the round (EarlierEndYields, #42817): that session and its turn are returned, for
 // the settlement to take the interruption up and tell it, and last's turn is not taken for the round's end. last's
 // clean end is noted first, as any proof read here. held: the interrupted session's transcript could not be read, or
 // no longer ends with the interruption that was proven: nothing is made of either turn now, and the end is looked at
@@ -195,7 +195,7 @@ func EarlierTurnYields(
 		return last, items, read, false
 	}
 	end := RoundEnd(items)
-	peer, yields := proofs.EarlierEndYieldsTo(agents, last, end, false)
+	peer, yields := EarlierEndYields(agents, proofs, last, end, false, proofEpoch, noteProof, readItems)
 	if !yields {
 		return last, items, read, false
 	}
