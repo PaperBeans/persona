@@ -1495,7 +1495,12 @@ func (s *Service) proveStoppedRound(ctx context.Context, t Todo, listed []proto.
 			defer b.mu.Unlock()
 			return b.proofs.OpenCached(c, conn, gen, now)
 		},
-		func(c proto.Session) ([]proto.Item, bool) { return s.lastTurnItems(ctx, c.MachineID, c.SessionID) },
+		func(c proto.Session) ([]proto.Item, bool) {
+			if !taskapp.ProvenStoppedRow(c) && s.turnReadWaits(t.ID, c) {
+				return nil, false // an idle peer the sweep could not read: left alone until its next read is due (#42817)
+			}
+			return s.lastTurnItems(ctx, c.MachineID, c.SessionID)
+		},
 		func(c proto.Session, items []proto.Item) bool {
 			_, closed := turnEndForSession(c, items)
 			return closed
@@ -1711,6 +1716,17 @@ func (s *Service) roundStarted(ctx context.Context, t Todo) {
 	}
 }
 
+// turnReadWaits reports whether the sweep put off its next read of task todo's agent c (recordTurnRetryLocked) and
+// that read is not due yet, as the sweep itself asks before it reads c again (candidateSkipLocked).
+func (s *Service) turnReadWaits(todo string, c proto.Session) bool {
+	b := &s.tasks.turns
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_, conn := s.machineProofEpochLocked(c.MachineID)
+	r := b.retry[turnRecoveryKey{Todo: todo, Machine: c.MachineID, Session: c.SessionID}]
+	return r.look == lookOf(c) && r.conn.Equal(conn) && time.Now().Before(r.at)
+}
+
 func (s *Service) recordTurnRetryLocked(key turnRecoveryKey, look turnLook, conn time.Time) {
 	b := &s.tasks.turns
 	r := b.retry[key]
@@ -1791,6 +1807,16 @@ func (s *Service) recoverUnjudgedResumed(ctx context.Context, t Todo, curRaw []p
 	}
 	resumeOrSeen := func(todo Todo, turn taskTurn) {
 		roundbind.ResumeOrSupersede(roundbind.TurnPredatesRound(end.At, roundOpens(todo, turn.Work)...), func() bool { return s.turnSeen(ctx, todo.ID, target, end, &turn) }, markLooked, func() { s.resumeTurn(ctx, todo, turn) })
+	}
+	if peer, yields := proofs.EarlierEndYieldsTo(agents, target, roundbind.RoundEnd(items), matches && e.At.Before(resumedAt)); closed && yields {
+		// A turn from before the round does not end it beside an agent interrupted within it (#42817): the settlement
+		// takes that interruption up and tells it, once, and the round stays open.
+		if known && e.State == turnInterrupted && e.Machine == peer.MachineID && proto.SessionNamesID(peer, e.Session) || s.settleTurn(ctx, target.MachineID, settleSID, cur.ID) != settleLater {
+			markLooked()
+		} else {
+			roundbind.RunLocked(&b.mu, func() { s.recordTurnRetryLocked(key, look, conn) })
+		}
+		return
 	}
 	roundbind.DispatchRecoveredTurn(forAccept, closed, taskTurnAwaitingAnswer(items), closed && taskapp.TurnEndInterrupted(items), taskapp.ProvenStoppedRow(target),
 		matches, matches && e.State == turnInterrupted, matches && e.Silent == "" && !e.Receipt && e.Signal == nil, checkCovered, items,

@@ -210,6 +210,40 @@ func (p RoundProofs) EarlierFor(c proto.Session, end string) bool {
 	return round.Earlier()
 }
 
+// InterruptedInRound is the session of listed, other than target, that was proven interrupted on a last turn that
+// counts for the round (RoundStart.Counts): it worked in the round and did not finish it. Which round an end belongs
+// to is told from the ends the hub read alone, so no computer's clock is compared with another's. The most recently
+// updated such session when there are several; false: none.
+func (p RoundProofs) InterruptedInRound(listed []proto.Session, target proto.Session) (proto.Session, bool) {
+	if p.link == nil {
+		return proto.Session{}, false
+	}
+	var found []proto.Session
+	for _, c := range listed {
+		key := [2]string{c.MachineID, c.SessionID}
+		proof := p.proofs[key]
+		if key == [2]string{target.MachineID, target.SessionID} || !proof.interrupted {
+			continue
+		}
+		if _, round := p.link(c, proof.end); round.Counts() {
+			found = append(found, c)
+		}
+	}
+	return taskapp.SelectRepresentativeSession(found, nil)
+}
+
+// EarlierEndYieldsTo is the session target's last turn, closed with end, yields the round to (#42817): target's turn
+// closed an earlier round (RoundStart.Earlier, or earlier: the turn ledger took it up before the round began), and
+// another session of listed was interrupted within the round (InterruptedInRound). A turn from before a round says
+// nothing about it: that interruption is the round's last word. False: target's turn stands as before, also when
+// nothing tells which round it closed in and when target ended a turn of its own within the round.
+func (p RoundProofs) EarlierEndYieldsTo(listed []proto.Session, target proto.Session, end string, earlier bool) (proto.Session, bool) {
+	if !earlier && !p.EarlierFor(target, end) {
+		return proto.Session{}, false
+	}
+	return p.InterruptedInRound(listed, target)
+}
+
 // IsSubagent reports whether c is a sub-agent of the task according to p's link metadata.
 func (p RoundProofs) IsSubagent(c proto.Session) bool {
 	if p.link == nil {
