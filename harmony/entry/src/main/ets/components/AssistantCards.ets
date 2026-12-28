@@ -1,5 +1,7 @@
 import {
   askHasExecutionOffer,
+  BlockedOfferGuidanceItem,
+  collectBlockedOfferGuidance,
   ExecutionPermissionChoice,
   parseExecutionPermission,
   permissionModeKey,
@@ -813,7 +815,7 @@ export struct AssistantCards {
     if (!this.active || !this.trayOpen || this.trayBucket!=='needs' ||
       this.trayOwner!==this.trayScope() || !this.expandedEntry.startsWith('plan:')) return undefined;
     return this.trayRows.find((row: TaskTrayRow) => row.kind==='plan' && row.bucket==='needs' &&
-      row.key()===this.expandedEntry && this.feed.planState(row.id)==='open');
+      row.key()===this.expandedEntry && this.feed.planIsPendingStart(row.id));
   }
   private alignOpenedTrayPlan(entry:TaskTrayRow, area:Area): void {
     if (!this.planScrollKey || this.planScrollKey!==entry.key() || this.pinnedTrayPlan?.id!==entry.id) return;
@@ -1445,6 +1447,19 @@ export struct AssistantCards {
         })
         .id('tray.decision.option.' + String(idx) + '.' + entry.id)
     }, (opt: Record<string, Object>, idx: number) => String(idx) + ':' + Wire.text(opt, 'label'))
+
+    ForEach(collectBlockedOfferGuidance(todoDecisionOptions(todo), (machine: string): string => this.machineLabel(machine), tr), (note: BlockedOfferGuidanceItem) => {
+      Column({ space: Tokens.spaceXxs }) {
+        Text(note.why)
+          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab)).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontColor(note.unverified ? Colors.working : Colors.danger).wordBreak(WordBreak.BREAK_WORD).width('100%')
+        if (note.next) {
+          Text(note.next)
+            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab)).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
+            .fontColor(Colors.secondary).wordBreak(WordBreak.BREAK_WORD).width('100%')
+        }
+      }.width('100%').alignItems(HorizontalAlign.Start)
+    }, (note: BlockedOfferGuidanceItem) => note.key)
 
     if (this.decisionActionsFor(todo, true).writeOther &&
       !this.feed.isDecisionReplyOpen(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {

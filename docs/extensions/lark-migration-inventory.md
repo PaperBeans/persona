@@ -109,7 +109,7 @@ Many of these files also serve other channels. The step covers only their Lark p
 
 | Step | State domain | Files | Responsibility and handoff |
 | --- | --- | --- | --- |
-| B-L06 | Bot transport | extmgr/bots.go, extmgr/bots_chat.go, extmgr/bots_configure.go, extmgr/bots_register.go, extmgr/bots_audit.go, extmgr/bot_identities.go | Own the saved app, the one connection, pairing, sender checks and the audit trail. Keep the credentials sealed in the host when the connection moves. |
+| B-L06 | Bot transport | extmgr/bots.go, extmgr/bots_chat.go, extmgr/bots_configure.go, extmgr/bots_register.go, extmgr/bots_audit.go, extmgr/bot_identities.go, extmgr/botlink/link.go | Own the saved app, the one connection, pairing, sender checks and the audit trail. Keep the credentials sealed in the host when the connection moves. |
 | B-L06 | Bot transport | extmgr/channels.go, extmgr/channels_bus.go | Show the bot among the channels and answer the assistant's feishu.* calls through the current client. |
 | A-L04 | Identity and login | extmgr/bots_tokens.go, extmgr/token_providers.go | Choose the app secret or an extension's token provider for each app. Never fall back from one to the other silently. |
 | B-L01 | Inbox visibility | extmgr/inbox_lark_default.go, extmgr/inbox_replay.go | Read the default account from the running gateway extension and replay named messages through the active connector. |
@@ -461,6 +461,7 @@ the node's confirmation path for suspected outbound writes.
 | B-L07 | layer.go | Layer.Message, Layer.Action, Layer.CardsWaiting | Handle one admitted message or card response. |
 | B-L12a | layer.go | Layer.Menu, Layer.Owner, Layer.Recalled, Layer.View, Layer.StatusKept, Layer.ForgetStatus, Layer.Unpaired, Layer.LegacyRuns, Layer.Book | Dispatch commands and preserve pairing, recall, status and chat state. |
 | B-L10 | layer.go | Layer.Route, Layer.SetTarget, Layer.RememberThread, Layer.RememberTopicSession, Layer.Send, Layer.TopicAnchor | Resolve targets, topic anchors and remembered sessions before sending. |
+| B-L12a | commands.go | botMessage.Target, botMessage.Route, botMessage.InThread, botMessage.Reply, botMessage.Once, botMessage.Waiting, botMessage.TurnPending, botMessage.Stop, botMessage.Draw | Say where a message goes, stop its turn and draw the bot's cards for the shared commands (`botcard.RunCommand`), which own the rules. |
 | B-L11 | layer.go | Layer.CardNudged, Layer.NudgeTick | Schedule nudges against existing card progress. |
 | B-L07 | layer.go | Layer.AskAnnounced, Layer.AskPost, Layer.AskWanted, Layer.AskEnded, Layer.AskDetached, Layer.AskBack, Layer.AsksCatchUp, Layer.AskSessionVerified, Layer.AskCard, Layer.AnsweredCard | Reconcile pending questions by interaction ID, including delayed and detached cards. |
 | B-L12b | core.go | workerGroup.Add, workerGroup.Done, runLive.Abort, runLive.NextTurn | Drain in-flight work and retire the previous live cursor. |
