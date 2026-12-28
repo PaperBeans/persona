@@ -163,6 +163,18 @@ Back closes the drawer or overlay first, pops drill-downs, returns from a Person
 and returns from a directly opened Agent to the Agents list. Deep links, shortcuts, widgets and notifications use the
 existing route and session identities and their return paths. Assistant and Agents remain the two logical home destinations.
 
+### Sidebar compatibility on upgrade (#48458)
+
+For people using the Android drawer while a server upgrade is pending, a server that advertises only
+`navigation_sidebar_visibility_v1` still uses the original omission-based layout. Overview, Inbox, Tasks and
+Personal To-dos stay in the main list when available. The other existing destinations start under More.
+Explicit placement, groups, omissions and local visibility choices still apply. Published pages retain their opt-in.
+The drawer and organizer share the same display inputs. Inferred defaults never enter a page order or a write.
+
+A read-only connection uses the same display rules as a writable one. Disconnecting keeps the last confirmed
+mode for that session. On a v2 server the enabled list remains authoritative, including an empty list.
+Without a confirmed v1-only handshake, no legacy entries are added.
+
 ### Morning Overview and Agents Highlights (#47544)
 
 Overview serves people checking their day. Computers uses the live machine roster for online status and fresh samples
@@ -1293,6 +1305,15 @@ transcript, or idle) keeps only its newest 500 items (`HubChatRepository` `unobs
 and it waits while an older page or a fold's range is on its way. The continuity reducer reuses its sorted item list until the
 transcript changes; duration metadata and realtime display rows also reuse unchanged inputs instead of rebuilding per
 session-list event. Item aliases and live overlays invalidate the display projection whenever they change.
+
+Assistant conversation feeds (`TasksStore`): an open conversation keeps every card it loaded. When its page closes, the feed is
+cut to its newest 2,000 cards and 4,000,000 characters at once, not with its next card, which may never come. Feeds nobody
+reads share those 4,000,000 characters and number at most 24; the least recently used are forgotten first. The main chat
+widget (what it reads of the main conversation also serves the Overview) and the assist overlay read a feed with no page open:
+they collect `feedsFor`, and the feed is cut like a closed one's but not forgotten until they stop. A cut or forgotten feed is
+read whole again when its conversation is opened; until the hub answers, or offline, a forgotten one shows no cards. A
+reconnect reads the feeds still held, except those that were cut and that nobody reads. Tests: `FeedRetentionTest`,
+`StoreMainChatTrayTest`.
 
 An inbox with a hub connection refreshes on inbox invalidations and reconnect, plus explicit page reads. Snapshot subscribers
 include the shell and capsule, so their count only starts a slow five-minute poll that backs up missed events. Transports
@@ -2773,7 +2794,7 @@ A reply can show HTML pages: from Codex's visualize plugin ([codex.md](../integr
 
 Ported from old main-line App chat code (d2d484ef, 4588285d) on 2026-11-02, redrawn with the new design system; behavior aligned with iOS. Image viewing/markup is above; files below in "Files and Git in chat".
 
-- Sent photos: paths in `<attached_images>` (and older trailing "相关图片：…", "Related images: …", or "（我从手机发来了图片，请用 Read 查看：…）", "I sent images from my phone; use Read: …") render as square thumbnails inside bubbles (one large, multiple small, wrapping). These annotations and Claude Code `[Image #N]` are stripped from visible text; photo-only bubbles contain only photos. `AttachedPhotos` reads from the session computer (`GET /api/v1/machines/{mid}/file`, 40 encoded images and 40 thumbnails cached in memory), spinner while loading, Load failed on missing/non-image/>2 MB truncation, tap retry; viewer pages through this message's photos. Previously `cleanText` replaced whole tags with "[图片]" ("[image]"), so history lost photos; now only one-line previews (`cleanText`) still do. Persona chats also show them (`ChatAppBindings.files`); no session directory uses `~` because paths are absolute.
+- Sent photos: paths in `<attached_images>` (and older trailing "相关图片：…", "Related images: …", or "（我从手机发来了图片，请用 Read 查看：…）", "I sent images from my phone; use Read: …") render as square thumbnails inside bubbles (one large, multiple small, wrapping). These annotations and Claude Code `[Image #N]` are stripped from visible text; photo-only bubbles contain only photos. `AttachedPhotos` reads from the session computer (`GET /api/v1/machines/{mid}/file`, up to 8 MiB of encoded images and 16 MiB of thumbnails cached in memory), spinner while loading, Load failed on missing/non-image/>2 MB truncation, tap retry; viewer pages through this message's photos. Previously `cleanText` replaced whole tags with "[图片]" ("[image]"), so history lost photos; now only one-line previews (`cleanText`) still do. Persona chats also show them (`ChatAppBindings.files`); no session directory uses `~` because paths are absolute.
 - Sent video / audio / files (#2981, #8527, iOS `AttachedFileCards`, web `FileCards`): `<persona-file kind path name size duration/>` parsed by `parseAttachedFiles` in `core/domain`, stripped from bubble text, shown above as design-system `FileAttachmentCard` (play / waveform / file icon, name, size · duration). Tap opens file page (video/audio playback there), long-press copies path (TalkBack Copy path); no empty bubble for file-only message. Duration rounds to seconds like iOS. An outgoing list of five or more starts with three cards and a one-line **N more files** row (localized plurals), which opens all in place and then says **Show less**; answer-derived cards stay unfolded. Copy, Share and Quote use the tag-free plain words. Edit/resend restores ordinary files and videos as uploaded attachments (and keeps other kinds' tags), retaining paths, names, sizes and video durations.
 - Documents mentioned in answers (#2981, iOS `DocumentCards` #1543): Word / Excel / PowerPoint / iWork / RTF / PDF that really exist (`PathPresence`), max 6, horizontal cards below answer: hub `file/thumb` first-page thumbnail (`DocumentCardThumbnail`) left, name/type (Word document…) right; tap file page, long-press copy path; other files remain chips. Screenshots `ChatFileCardsShotsTest`, three styles × light / dark, `build/file-card-shots/`.
 - Code blocks, inline code and quotes in replies (#2984, as Telegram draws them; `feature/chat/ReplyBlocks.kt`, iOS and web the same): a fence is one block whose title bar (the language, none when the fence names none, and Copy) is inside its box in every style (`JCodeBlock`'s `header`); Copy copies the whole block and says "Copied" with the success haptic (tool output's Copy says so too now). Inline code uses the system monospaced face at 0.94 em without a well, with quieter ink on ordinary text and a thin space only on a side that meets a CJK letter. A tap copies the code (`copyingCode`, a `LinkAnnotation.Clickable` through the renderer's annotator); inside a link (a path that opens) it stays the link's. A quote is the accent bar on an `accentSoft` card with a quote mark at its top end (`ReplyQuote`; the renderer's own bar is off); one longer than about four lines folds with its end faded, a tap opens it and its chevron folds it again, and a reply still being written (`LocalReplyStreaming`) never folds. Shots: `ReplyBlocksShotsTest` (`build/reply-block-shots/`).
