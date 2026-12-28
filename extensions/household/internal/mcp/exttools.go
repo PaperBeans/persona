@@ -158,7 +158,7 @@ func (h *ExtHandler) handleDo(raw json.RawMessage) (any, error) {
 			return nil, h.toolError(err)
 		}
 	}
-	argsHash, err := canonicalArgsHash(json.RawMessage(params.Args))
+	argsHash, argsHashV2, err := receiptStoredHashes(json.RawMessage(params.Args))
 	if err != nil {
 		return nil, classifyError(err)
 	}
@@ -169,7 +169,7 @@ func (h *ExtHandler) handleDo(raw json.RawMessage) (any, error) {
 	if rec, found, err := h.receipts.lookup(reqID); err != nil {
 		return nil, &ext.Error{Code: "failed", Message: safefile.Sanitize(err, h.dir).Error()}
 	} else if found {
-		if rec.Contribution != tool.Name || !receiptArgsMatch(rec, json.RawMessage(params.Args), argsHash) {
+		if rec.Contribution != tool.Name || !receiptArgsMatch(rec, json.RawMessage(params.Args), argsHashV2) {
 			return nil, &ext.Error{Code: "conflict", Message: "同一个 request_id 已用于不同的操作或参数，请勿复用"}
 		}
 		if rec.Pending {
@@ -182,7 +182,7 @@ func (h *ExtHandler) handleDo(raw json.RawMessage) (any, error) {
 		RequestID:    reqID,
 		Contribution: tool.Name,
 		ArgsHash:     argsHash,
-		HashVersion:  receiptHashVersion,
+		ArgsHashV2:   argsHashV2,
 		At:           time.Now().UTC(),
 	}); err != nil {
 		log.Printf("家庭管家：持久化执行前占位回执失败（写操作未执行）：%v", err)
@@ -203,7 +203,7 @@ func (h *ExtHandler) handleDo(raw json.RawMessage) (any, error) {
 		RequestID:    reqID,
 		Contribution: tool.Name,
 		ArgsHash:     argsHash,
-		HashVersion:  receiptHashVersion,
+		ArgsHashV2:   argsHashV2,
 		ResultText:   resultText,
 		At:           time.Now().UTC(),
 	}); err != nil {

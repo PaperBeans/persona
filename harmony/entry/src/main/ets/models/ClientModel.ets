@@ -920,7 +920,7 @@ export class ClientModel {
   private projectedMessages?: WeakMap<TranscriptDisplayRow, ChatMessage>;
   private publishedRunning: boolean = false;
   private publishedCollaborationRoles: boolean = false;
-  private revisionItemsVersion: number = 0;
+  @Trace revisionItemsVersion: number = 0;
   get transcriptVersion(): number { return this.revisionItemsVersion; }
   private expandedAttachments: BoundedLruMap<string, ExpandedAttachmentList> = new BoundedLruMap<string, ExpandedAttachmentList>(EXPANDED_ATTACHMENTS_CACHE_LIMIT);
   private planReplay: ConversationPlanReplay | undefined;
@@ -1305,7 +1305,9 @@ export class ClientModel {
     }
     this.expandedAttachments.trimToCapacity(plan.expandedAttachmentsMaxEntries);
     if (plan.clearImagePreviews && this.context && (this.profile.hubId || this.profile.id)) {
-      try { clearImagePreviews(this.context, this.profile.hubId || this.profile.id); } catch (_) {}
+      try {
+        void Promise.resolve(clearImagePreviews(this.context, this.profile.hubId || this.profile.id)).catch((): void => {});
+      } catch (_) {}
     }
     for (const view of this.views.values()) view.trimMemory(level);
   }
