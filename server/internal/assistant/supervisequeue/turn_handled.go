@@ -9,7 +9,17 @@ import (
 
 // TurnHandledMark is what the turn ledger keeps, by task, of the turn-scoped report and stop that were delivered or
 // retracted last, so that a late sibling signal for the same turn cannot wake the supervisor again.
+// The zero mark keeps nothing. It is stored as the ledger always stored it (turnHandledStored).
 type TurnHandledMark struct {
+	reportKey string
+	reportAt  time.Time
+	idleKey   string
+	idleAt    time.Time
+	handledAt time.Time
+}
+
+// turnHandledStored is a TurnHandledMark as the turn ledger's stored document spells it.
+type turnHandledStored struct {
 	ReportKey string    `json:"report_key,omitempty"`
 	ReportAt  time.Time `json:"report_at,omitzero"`
 	IdleKey   string    `json:"idle_key,omitempty"`
@@ -17,16 +27,38 @@ type TurnHandledMark struct {
 	HandledAt time.Time `json:"handled_at,omitzero"`
 }
 
-// TurnScoped is a supervision signal as the handled marks read it: its task and key, whether it is a turn-scoped
-// report or a turn-scoped stop (neither: the marks leave it alone), the time of the turn it speaks of (TurnAt,
-// SignalTurnTime) and its own time.
-type TurnScoped struct {
-	Todo, Key    string
-	Report, Idle bool
-	TurnAt, At   time.Time
+// MarshalJSON writes the mark as the ledger stores it.
+func (m TurnHandledMark) MarshalJSON() ([]byte, error) {
+	return json.Marshal(turnHandledStored{m.reportKey, m.reportAt, m.idleKey, m.idleAt, m.handledAt})
 }
 
-func (g TurnScoped) scoped() bool { return g.Todo != "" && (g.Report || g.Idle) }
+// UnmarshalJSON reads a mark the ledger stored.
+func (m *TurnHandledMark) UnmarshalJSON(data []byte) error {
+	var w turnHandledStored
+	if err := json.Unmarshal(data, &w); err != nil {
+		return err
+	}
+	*m = TurnHandledMark{w.ReportKey, w.ReportAt, w.IdleKey, w.IdleAt, w.HandledAt}
+	return nil
+}
+
+// TurnScoped is a supervision signal as the handled marks read it: its task and key, whether it is a turn-scoped
+// report or a turn-scoped stop (neither: the marks leave it alone), the time of the turn it speaks of (turnAt,
+// SignalTurnTime) and its own time.
+type TurnScoped struct {
+	todo, key    string
+	report, idle bool
+	turnAt, at   time.Time
+}
+
+// NewTurnScoped is the signal of task todo with key, a turn-scoped report or a turn-scoped stop (idle) or neither,
+// that speaks of the turn at turnAt and is itself of at.
+func NewTurnScoped(todo, key string, report, idle bool, turnAt, at time.Time) TurnScoped {
+	return TurnScoped{todo: todo, key: key, report: report, idle: idle, turnAt: turnAt, at: at}
+}
+
+// Scoped reports whether g is a turn-scoped report or stop of a task: only those do the handled marks read.
+func (g TurnScoped) Scoped() bool { return g.todo != "" && (g.report || g.idle) }
 
 // laterOf is the later of a and b: b when neither is.
 func laterOf(a, b time.Time) time.Time {
@@ -78,16 +110,16 @@ func RecordTurnHandled[G any](handled *map[string]TurnHandledMark, list []G, sco
 	signals := make([]TurnScoped, 0, len(list))
 	for _, raw := range list {
 		g := scoped(raw)
-		if !g.scoped() {
+		if !g.Scoped() {
 			continue
 		}
-		k := inBatch[g.Todo]
-		if g.Report {
+		k := inBatch[g.todo]
+		if g.report {
 			k.report = true
 		} else {
 			k.idle = true
 		}
-		inBatch[g.Todo] = k
+		inBatch[g.todo] = k
 		signals = append(signals, g)
 	}
 	if len(inBatch) == 0 {
@@ -100,33 +132,33 @@ func RecordTurnHandled[G any](handled *map[string]TurnHandledMark, list []G, sco
 		if *handled == nil {
 			*handled = map[string]TurnHandledMark{}
 		}
-		cur, ok := (*handled)[g.Todo]
-		if _, saved := prev[g.Todo]; !saved {
-			prev[g.Todo] = cur
-			had[g.Todo] = ok
+		cur, ok := (*handled)[g.todo]
+		if _, saved := prev[g.todo]; !saved {
+			prev[g.todo] = cur
+			had[g.todo] = ok
 		}
 		next := cur
-		if g.Report {
-			repAt := g.TurnAt
+		if g.report {
+			repAt := g.turnAt
 			if repAt.IsZero() {
 				repAt = now
 			}
-			if !inBatch[g.Todo].idle && next.IdleKey != "" && repAt.After(next.HandledAt) {
-				next.IdleKey, next.IdleAt = "", time.Time{}
+			if !inBatch[g.todo].idle && next.idleKey != "" && repAt.After(next.handledAt) {
+				next.idleKey, next.idleAt = "", time.Time{}
 			}
-			next.ReportKey = g.Key
-			next.ReportAt = laterOf(next.ReportAt, repAt)
-			next.HandledAt = laterOf(next.HandledAt, now)
+			next.reportKey = g.key
+			next.reportAt = laterOf(next.reportAt, repAt)
+			next.handledAt = laterOf(next.handledAt, now)
 		} else {
-			if !inBatch[g.Todo].report && next.ReportKey != "" && g.TurnAt.After(next.ReportAt) {
-				next.ReportKey, next.ReportAt = "", time.Time{}
+			if !inBatch[g.todo].report && next.reportKey != "" && g.turnAt.After(next.reportAt) {
+				next.reportKey, next.reportAt = "", time.Time{}
 			}
-			next.IdleKey = g.Key
-			next.IdleAt = laterOf(next.IdleAt, g.TurnAt)
-			next.HandledAt = laterOf(next.HandledAt, laterOf(g.At, now))
+			next.idleKey = g.key
+			next.idleAt = laterOf(next.idleAt, g.turnAt)
+			next.handledAt = laterOf(next.handledAt, laterOf(g.at, now))
 		}
 		if next != cur {
-			(*handled)[g.Todo] = next
+			(*handled)[g.todo] = next
 			changed = true
 		}
 	}
@@ -149,21 +181,21 @@ func RestoreTurnHandled(handled map[string]TurnHandledMark, prev map[string]Turn
 func ForgetTurnHandled[G any](handled map[string]TurnHandledMark, list []G, scoped func(G) TurnScoped) (changed bool) {
 	for _, raw := range list {
 		g := scoped(raw)
-		mark, ok := handled[g.Todo]
-		if g.Todo == "" || !ok {
+		mark, ok := handled[g.todo]
+		if g.todo == "" || !ok {
 			continue
 		}
 		updated := false
-		if g.Report && mark.ReportKey == g.Key {
-			mark.ReportKey, mark.ReportAt, updated = "", time.Time{}, true
-		} else if g.Idle && mark.IdleKey == g.Key {
-			mark.IdleKey, mark.IdleAt, updated = "", time.Time{}, true
+		if g.report && mark.reportKey == g.key {
+			mark.reportKey, mark.reportAt, updated = "", time.Time{}, true
+		} else if g.idle && mark.idleKey == g.key {
+			mark.idleKey, mark.idleAt, updated = "", time.Time{}, true
 		}
 		if updated {
-			if mark.ReportKey == "" && mark.IdleKey == "" {
-				delete(handled, g.Todo)
+			if mark.reportKey == "" && mark.idleKey == "" {
+				delete(handled, g.todo)
 			} else {
-				handled[g.Todo] = mark
+				handled[g.todo] = mark
 			}
 			changed = true
 		}
@@ -174,28 +206,28 @@ func ForgetTurnHandled[G any](handled map[string]TurnHandledMark, list []G, scop
 // Suppresses reports whether the mark makes g a late sibling of what was handled already: a stop of a turn whose
 // report was handled no earlier, or a report of a turn whose stop was. A signal with no turn time is never one.
 func (m TurnHandledMark) Suppresses(g TurnScoped) bool {
-	if g.TurnAt.IsZero() {
+	if g.turnAt.IsZero() {
 		return false
 	}
-	if g.Idle {
-		return m.ReportKey != "" && m.IdleKey != g.Key && !g.TurnAt.After(m.ReportAt)
+	if g.idle {
+		return m.reportKey != "" && m.idleKey != g.key && !g.turnAt.After(m.reportAt)
 	}
-	return g.Report && m.IdleKey != "" && m.ReportKey != g.Key && !g.TurnAt.After(m.HandledAt)
+	return g.report && m.idleKey != "" && m.reportKey != g.key && !g.turnAt.After(m.handledAt)
 }
 
 // SiblingSaid reports whether g, a turn-scoped report or stop of kind, is the late sibling of what the deduplication
 // history last accepted for its task's turn (prevKind at prevAt; "": nothing): the other kind, for a turn no later.
 func (g TurnScoped) SiblingSaid(kind, prevKind string, prevAt time.Time) bool {
-	return g.scoped() && prevKind != "" && prevKind != kind && !g.TurnAt.IsZero() && !g.TurnAt.After(prevAt)
+	return g.Scoped() && prevKind != "" && prevKind != kind && !g.turnAt.IsZero() && !g.turnAt.After(prevAt)
 }
 
 // BatchMark is the kind and the time the deduplication history keeps of a task's turn once g, of kind, is accepted
 // at now: g's turn time (a stop's own time when that is later; now when it has none), and, when the same batch
 // accepted a signal of the turn before (inBatch: prevKind at prevAt), "both" for the other kind and the later time.
 func (g TurnScoped) BatchMark(kind string, now time.Time, prevKind string, prevAt time.Time, inBatch bool) (string, time.Time) {
-	at := g.TurnAt
-	if g.Idle && g.At.After(at) {
-		at = g.At
+	at := g.turnAt
+	if g.idle && g.at.After(at) {
+		at = g.at
 	}
 	if at.IsZero() {
 		at = now.UTC()
@@ -235,9 +267,15 @@ func RetractedStop(fromDirective, waits, ledgerTakenBack bool) (told, back bool)
 }
 
 // WithdrawnStop is the parts of an agent's stop that name its slot in the deduplication history: the signal's own
-// parts of the fingerprint's key, and the stretch it reserved (Key).
+// parts of the fingerprint's key, and the stretch it reserved (key).
 type WithdrawnStop struct {
-	Todo, Machine, Session, Kind, Report, To, Key string
+	todo, machine, session, kind, report, to, key string
+}
+
+// NewWithdrawnStop is the stop of kind that session on machine made for task todo, with its report words, the
+// supervisor it was for (to) and the stretch it reserved (key).
+func NewWithdrawnStop(todo, machine, session, kind, report, to, key string) WithdrawnStop {
+	return WithdrawnStop{todo: todo, machine: machine, session: session, kind: kind, report: report, to: to, key: key}
 }
 
 // ForgetWithdrawnStops is history without the slots of stops: the words last accepted for those agents' stops of
@@ -249,14 +287,14 @@ func ForgetWithdrawnStops[F any](history map[string]F, stops []WithdrawnStop, st
 	for _, g := range stops {
 		maps.DeleteFunc(next, func(key string, seen F) bool {
 			var parts []string
-			if json.Unmarshal([]byte(key), &parts) != nil || len(parts) < 7 || len(parts) > 8 || stretch(seen) != "" && stretch(seen) != g.Key {
+			if json.Unmarshal([]byte(key), &parts) != nil || len(parts) < 7 || len(parts) > 8 || stretch(seen) != "" && stretch(seen) != g.key {
 				return false
 			}
 			to := ""
 			if len(parts) == 8 {
 				to = parts[7]
 			}
-			return parts[0] == g.Todo && parts[1] == g.Machine && parts[3] == g.Session && parts[5] == g.Kind && parts[6] == g.Report && to == g.To
+			return parts[0] == g.todo && parts[1] == g.machine && parts[3] == g.session && parts[5] == g.kind && parts[6] == g.report && to == g.to
 		})
 	}
 	return next

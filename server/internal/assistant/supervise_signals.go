@@ -973,7 +973,7 @@ func signalTurnTime(g superviseSignal) time.Time {
 // turnScoped is g as the turn ledger's handled marks read it.
 func turnScoped(g superviseSignal) supervisequeue.TurnScoped {
 	report := isTurnScopedReport(g)
-	return supervisequeue.TurnScoped{Todo: g.Todo, Key: g.Key, Report: report, Idle: !report && isTurnScopedIdle(g), TurnAt: signalTurnTime(g), At: g.At}
+	return supervisequeue.NewTurnScoped(g.Todo, g.Key, report, !report && isTurnScopedIdle(g), signalTurnTime(g), g.At)
 }
 
 // retractSupervisedIdle retires every idle stretch and prior-turn report that exists when an agent resumes. The

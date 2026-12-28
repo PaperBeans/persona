@@ -351,7 +351,7 @@ func (s *Service) reserveSupervisionDelivery(ctx context.Context, entries []prom
 			fingerprint.Todo = g.Todo
 		}
 		next[key] = fingerprint
-		if g, scoped := signals[i], turnScoped(signals[i]); g.Todo != "" && (scoped.Report || scoped.Idle) {
+		if g, scoped := signals[i], turnScoped(signals[i]); scoped.Scoped() {
 			turnKey := turnReportIdleDedupKey(g.Todo)
 			prevInBatch, exists := batchTurn[turnKey]
 			turnKind, turnAt := scoped.BatchMark(g.Kind, now, prevInBatch.Hash, prevInBatch.At, exists)
@@ -532,7 +532,7 @@ func (s *Service) forgetWithdrawnStops(ctx context.Context, stops []superviseSig
 	var slots []supervisequeue.WithdrawnStop
 	for _, g := range stops {
 		if g.Kind == sigIdle && !g.Handoff && !g.supervisorFollowUp() && g.BgJob == nil && g.TaskResultID == "" { // else its fingerprint is not the agent's slot
-			slots = append(slots, supervisequeue.WithdrawnStop{Todo: g.Todo, Machine: g.Machine, Session: g.Session, Kind: g.Kind, Report: g.Report, To: g.To, Key: g.Key})
+			slots = append(slots, supervisequeue.NewWithdrawnStop(g.Todo, g.Machine, g.Session, g.Kind, g.Report, g.To, g.Key))
 		}
 	}
 	next := supervisequeue.ForgetWithdrawnStops(history, slots, func(seen superviseFingerprint) string { return seen.Key })

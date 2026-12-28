@@ -71,7 +71,7 @@ func TestForgetWithdrawnStops(t *testing.T) {
 		return string(raw)
 	}
 	type seen struct{ stretch string }
-	stop := WithdrawnStop{Todo: "todo_1", Machine: "box", Session: "s1", Kind: "idle", Report: "", To: "", Key: "stretch-2"}
+	stop := WithdrawnStop{todo: "todo_1", machine: "box", session: "s1", kind: "idle", report: "", to: "", key: "stretch-2"}
 	own := slot("todo_1", "box", "", "s1", "", "idle", "")
 	history := map[string]seen{
 		own: {stretch: "stretch-2"},
@@ -101,7 +101,7 @@ func TestForgetWithdrawnStops(t *testing.T) {
 		t.Fatal("a slot kept without its stretch was not released")
 	}
 	to := stop
-	to.To = "leader"
+	to.to = "leader"
 	if got := ForgetWithdrawnStops(history, []WithdrawnStop{to}, func(f seen) string { return f.stretch }); len(got) != len(history)-1 || len(got) == 0 {
 		t.Fatalf("a stop told to a recipient released %d slots, want its own only", len(history)-len(got))
 	} else if _, kept := got[own]; !kept {
@@ -112,15 +112,15 @@ func TestForgetWithdrawnStops(t *testing.T) {
 func TestRecordTurnHandled(t *testing.T) {
 	t0 := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
 	now := t0.Add(time.Minute)
-	report := TurnScoped{Todo: "todo_1", Key: "report-1", Report: true, TurnAt: t0, At: t0}
-	idle := TurnScoped{Todo: "todo_1", Key: "idle-1", Idle: true, TurnAt: t0, At: t0.Add(time.Second)}
+	report := TurnScoped{todo: "todo_1", key: "report-1", report: true, turnAt: t0, at: t0}
+	idle := TurnScoped{todo: "todo_1", key: "idle-1", idle: true, turnAt: t0, at: t0.Add(time.Second)}
 
 	var handled map[string]TurnHandledMark
-	if prev, had, changed := RecordTurnHandled(&handled, []TurnScoped{{Todo: "todo_1", Key: "other"}, {Key: "no task", Report: true}}, scopedSelf, now); changed || prev != nil || had != nil || handled != nil {
+	if prev, had, changed := RecordTurnHandled(&handled, []TurnScoped{{todo: "todo_1", key: "other"}, {key: "no task", report: true}}, scopedSelf, now); changed || prev != nil || had != nil || handled != nil {
 		t.Fatal("signals that are not turn-scoped left a mark")
 	}
 	prev, had, changed := RecordTurnHandled(&handled, []TurnScoped{report, idle}, scopedSelf, now)
-	want := TurnHandledMark{ReportKey: "report-1", ReportAt: t0, IdleKey: "idle-1", IdleAt: t0, HandledAt: now}
+	want := TurnHandledMark{reportKey: "report-1", reportAt: t0, idleKey: "idle-1", idleAt: t0, handledAt: now}
 	if !changed || handled["todo_1"] != want || had["todo_1"] || prev["todo_1"] != (TurnHandledMark{}) {
 		t.Fatalf("a report and a stop in one batch = %+v (changed %v, had %v), want %+v", handled["todo_1"], changed, had, want)
 	}
@@ -130,25 +130,25 @@ func TestRecordTurnHandled(t *testing.T) {
 
 	// A later turn's report alone retires the stop that was handled before it; a later stop alone, the report.
 	later := now.Add(time.Hour)
-	next := TurnScoped{Todo: "todo_1", Key: "report-2", Report: true, TurnAt: later, At: later}
+	next := TurnScoped{todo: "todo_1", key: "report-2", report: true, turnAt: later, at: later}
 	prev, had, changed = RecordTurnHandled(&handled, []TurnScoped{next}, scopedSelf, later)
-	if got := handled["todo_1"]; !changed || got.IdleKey != "" || !got.IdleAt.IsZero() || got.ReportKey != "report-2" || !had["todo_1"] || prev["todo_1"] != want {
+	if got := handled["todo_1"]; !changed || got.idleKey != "" || !got.idleAt.IsZero() || got.reportKey != "report-2" || !had["todo_1"] || prev["todo_1"] != want {
 		t.Fatalf("a later report left %+v (had %v, before %+v)", got, had, prev)
 	}
 	RestoreTurnHandled(handled, prev, had)
 	if handled["todo_1"] != want {
 		t.Fatalf("restored %+v, want %+v", handled["todo_1"], want)
 	}
-	stopLater := TurnScoped{Todo: "todo_1", Key: "idle-2", Idle: true, TurnAt: later, At: later}
+	stopLater := TurnScoped{todo: "todo_1", key: "idle-2", idle: true, turnAt: later, at: later}
 	RecordTurnHandled(&handled, []TurnScoped{stopLater}, scopedSelf, later)
-	if got := handled["todo_1"]; got.ReportKey != "" || !got.ReportAt.IsZero() || got.IdleKey != "idle-2" || !got.HandledAt.Equal(later) {
+	if got := handled["todo_1"]; got.reportKey != "" || !got.reportAt.IsZero() || got.idleKey != "idle-2" || !got.handledAt.Equal(later) {
 		t.Fatalf("a later stop left %+v", got)
 	}
 
 	// A task with no mark before gets none back.
 	fresh := map[string]TurnHandledMark{}
-	prev, had, _ = RecordTurnHandled(&fresh, []TurnScoped{{Todo: "todo_2", Key: "idle", Idle: true}}, scopedSelf, now)
-	if got := fresh["todo_2"]; got.IdleKey != "idle" || !got.IdleAt.IsZero() || !got.HandledAt.Equal(now) {
+	prev, had, _ = RecordTurnHandled(&fresh, []TurnScoped{{todo: "todo_2", key: "idle", idle: true}}, scopedSelf, now)
+	if got := fresh["todo_2"]; got.idleKey != "idle" || !got.idleAt.IsZero() || !got.handledAt.Equal(now) {
 		t.Fatalf("a stop with no times left %+v", got)
 	}
 	RestoreTurnHandled(fresh, prev, had)
@@ -159,41 +159,41 @@ func TestRecordTurnHandled(t *testing.T) {
 
 func TestForgetTurnHandled(t *testing.T) {
 	t0 := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
-	mark := TurnHandledMark{ReportKey: "report-1", ReportAt: t0, IdleKey: "idle-1", IdleAt: t0, HandledAt: t0}
+	mark := TurnHandledMark{reportKey: "report-1", reportAt: t0, idleKey: "idle-1", idleAt: t0, handledAt: t0}
 	handled := map[string]TurnHandledMark{"todo_1": mark}
-	if ForgetTurnHandled(handled, []TurnScoped{{Todo: "todo_1", Key: "report-0", Report: true}, {Todo: "todo_2", Key: "idle-1", Idle: true}, {Key: "idle-1", Idle: true}}, scopedSelf) || handled["todo_1"] != mark {
+	if ForgetTurnHandled(handled, []TurnScoped{{todo: "todo_1", key: "report-0", report: true}, {todo: "todo_2", key: "idle-1", idle: true}, {key: "idle-1", idle: true}}, scopedSelf) || handled["todo_1"] != mark {
 		t.Fatal("another key, another task or no task forgot a mark")
 	}
-	if !ForgetTurnHandled(handled, []TurnScoped{{Todo: "todo_1", Key: "report-1", Report: true}}, scopedSelf) || handled["todo_1"].ReportKey != "" || handled["todo_1"].IdleKey != "idle-1" {
+	if !ForgetTurnHandled(handled, []TurnScoped{{todo: "todo_1", key: "report-1", report: true}}, scopedSelf) || handled["todo_1"].reportKey != "" || handled["todo_1"].idleKey != "idle-1" {
 		t.Fatalf("forgetting the report left %+v", handled["todo_1"])
 	}
-	if !ForgetTurnHandled(handled, []TurnScoped{{Todo: "todo_1", Key: "idle-1", Idle: true}}, scopedSelf) || len(handled) != 0 {
+	if !ForgetTurnHandled(handled, []TurnScoped{{todo: "todo_1", key: "idle-1", idle: true}}, scopedSelf) || len(handled) != 0 {
 		t.Fatalf("a mark that keeps neither stayed: %+v", handled)
 	}
 }
 
 func TestTurnHandledMarkSuppresses(t *testing.T) {
 	t0 := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
-	mark := TurnHandledMark{ReportKey: "report-1", ReportAt: t0, IdleKey: "idle-1", IdleAt: t0, HandledAt: t0.Add(time.Minute)}
+	mark := TurnHandledMark{reportKey: "report-1", reportAt: t0, idleKey: "idle-1", idleAt: t0, handledAt: t0.Add(time.Minute)}
 	for _, tc := range []struct {
 		name string
 		g    TurnScoped
 		want bool
 	}{
-		{name: "a stop of the reported turn", g: TurnScoped{Key: "idle-9", Idle: true, TurnAt: t0}, want: true},
-		{name: "the handled stop itself", g: TurnScoped{Key: "idle-1", Idle: true, TurnAt: t0}},
-		{name: "a stop of a later turn", g: TurnScoped{Key: "idle-9", Idle: true, TurnAt: t0.Add(time.Second)}},
-		{name: "a report of the handled stop's turn", g: TurnScoped{Key: "report-9", Report: true, TurnAt: t0.Add(time.Minute)}, want: true},
-		{name: "the handled report itself", g: TurnScoped{Key: "report-1", Report: true, TurnAt: t0}},
-		{name: "a report after it was handled", g: TurnScoped{Key: "report-9", Report: true, TurnAt: t0.Add(time.Hour)}},
-		{name: "a signal with no turn time", g: TurnScoped{Key: "idle-9", Idle: true}},
-		{name: "a signal that is neither", g: TurnScoped{Key: "x", TurnAt: t0}},
+		{name: "a stop of the reported turn", g: TurnScoped{key: "idle-9", idle: true, turnAt: t0}, want: true},
+		{name: "the handled stop itself", g: TurnScoped{key: "idle-1", idle: true, turnAt: t0}},
+		{name: "a stop of a later turn", g: TurnScoped{key: "idle-9", idle: true, turnAt: t0.Add(time.Second)}},
+		{name: "a report of the handled stop's turn", g: TurnScoped{key: "report-9", report: true, turnAt: t0.Add(time.Minute)}, want: true},
+		{name: "the handled report itself", g: TurnScoped{key: "report-1", report: true, turnAt: t0}},
+		{name: "a report after it was handled", g: TurnScoped{key: "report-9", report: true, turnAt: t0.Add(time.Hour)}},
+		{name: "a signal with no turn time", g: TurnScoped{key: "idle-9", idle: true}},
+		{name: "a signal that is neither", g: TurnScoped{key: "x", turnAt: t0}},
 	} {
 		if got := mark.Suppresses(tc.g); got != tc.want {
 			t.Errorf("%s: suppressed = %v, want %v", tc.name, got, tc.want)
 		}
 	}
-	if (TurnHandledMark{IdleKey: "idle-1", HandledAt: t0}).Suppresses(TurnScoped{Key: "idle-9", Idle: true, TurnAt: t0}) {
+	if (TurnHandledMark{idleKey: "idle-1", handledAt: t0}).Suppresses(TurnScoped{key: "idle-9", idle: true, turnAt: t0}) {
 		t.Error("a stop was suppressed with no report handled")
 	}
 }
@@ -230,7 +230,7 @@ func TestSignalTurnTime(t *testing.T) {
 
 func TestTurnScopedSiblingAndBatchMark(t *testing.T) {
 	t0 := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
-	stop := TurnScoped{Todo: "todo_1", Key: "idle-1", Idle: true, TurnAt: t0, At: t0.Add(time.Second)}
+	stop := TurnScoped{todo: "todo_1", key: "idle-1", idle: true, turnAt: t0, at: t0.Add(time.Second)}
 	for _, tc := range []struct {
 		name     string
 		g        TurnScoped
@@ -242,9 +242,9 @@ func TestTurnScopedSiblingAndBatchMark(t *testing.T) {
 		{name: "the same kind", g: stop, prevKind: "idle", prevAt: t0},
 		{name: "nothing accepted before", g: stop, prevAt: t0},
 		{name: "a later turn", g: stop, prevKind: "report", prevAt: t0.Add(-time.Second)},
-		{name: "no turn time", g: TurnScoped{Todo: "todo_1", Idle: true}, prevKind: "report", prevAt: t0},
-		{name: "not turn-scoped", g: TurnScoped{Todo: "todo_1", TurnAt: t0}, prevKind: "report", prevAt: t0},
-		{name: "no task", g: TurnScoped{Idle: true, TurnAt: t0}, prevKind: "report", prevAt: t0},
+		{name: "no turn time", g: TurnScoped{todo: "todo_1", idle: true}, prevKind: "report", prevAt: t0},
+		{name: "not turn-scoped", g: TurnScoped{todo: "todo_1", turnAt: t0}, prevKind: "report", prevAt: t0},
+		{name: "no task", g: TurnScoped{idle: true, turnAt: t0}, prevKind: "report", prevAt: t0},
 	} {
 		if got := tc.g.SiblingSaid("idle", tc.prevKind, tc.prevAt); got != tc.want {
 			t.Errorf("%s: sibling said = %v, want %v", tc.name, got, tc.want)
@@ -255,11 +255,11 @@ func TestTurnScopedSiblingAndBatchMark(t *testing.T) {
 	if kind, at := stop.BatchMark("idle", now, "", time.Time{}, false); kind != "idle" || !at.Equal(t0.Add(time.Second)) {
 		t.Errorf("a stop alone = %s at %v, want idle at its own later time", kind, at)
 	}
-	report := TurnScoped{Todo: "todo_1", Key: "report-1", Report: true, TurnAt: t0, At: t0.Add(time.Second)}
+	report := TurnScoped{todo: "todo_1", key: "report-1", report: true, turnAt: t0, at: t0.Add(time.Second)}
 	if kind, at := report.BatchMark("report", now, "", time.Time{}, false); kind != "report" || !at.Equal(t0) {
 		t.Errorf("a report alone = %s at %v, want report at its turn time", kind, at)
 	}
-	if kind, at := (TurnScoped{Todo: "todo_1", Report: true}).BatchMark("report", now, "", time.Time{}, false); kind != "report" || !at.Equal(now) {
+	if kind, at := (TurnScoped{todo: "todo_1", report: true}).BatchMark("report", now, "", time.Time{}, false); kind != "report" || !at.Equal(now) {
 		t.Errorf("a report with no time = %s at %v, want report now", kind, at)
 	}
 	if kind, at := report.BatchMark("report", now, "idle", t0.Add(time.Minute), true); kind != "both" || !at.Equal(t0.Add(time.Minute)) {
@@ -270,5 +270,24 @@ func TestTurnScopedSiblingAndBatchMark(t *testing.T) {
 	}
 	if kind, _ := report.BatchMark("report", now, "idle", t0, false); kind != "report" {
 		t.Errorf("a signal of another batch made it %s", kind)
+	}
+}
+
+// TestTurnHandledMarkStoredShape: the ledger's stored document spells a mark as it did when the mark was the root
+// package's own record with these field tags, leaves out what a mark does not keep, and reads it back.
+func TestTurnHandledMarkStoredShape(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	mark := TurnHandledMark{reportKey: "report-1", reportAt: t0, idleKey: "idle-1", idleAt: t0.Add(time.Second), handledAt: t0.Add(time.Minute)}
+	raw, err := json.Marshal(map[string]TurnHandledMark{"todo_1": mark, "todo_2": {idleKey: "idle-2"}, "todo_3": {}})
+	const want = `{"todo_1":{"report_key":"report-1","report_at":"2026-12-01T10:00:00Z","idle_key":"idle-1","idle_at":"2026-12-01T10:00:01Z","handled_at":"2026-12-01T10:01:00Z"},"todo_2":{"idle_key":"idle-2"},"todo_3":{}}`
+	if err != nil || string(raw) != want {
+		t.Fatalf("stored = %s (%v), want %s", raw, err, want)
+	}
+	var back map[string]TurnHandledMark
+	if err := json.Unmarshal(raw, &back); err != nil || back["todo_1"] != mark || back["todo_2"] != (TurnHandledMark{idleKey: "idle-2"}) || back["todo_3"] != (TurnHandledMark{}) {
+		t.Fatalf("read back %+v (%v), want what was stored", back, err)
+	}
+	if err := json.Unmarshal([]byte(`{"todo_1":{"report_at":7}}`), &back); err == nil {
+		t.Fatal("a mark that is not one was read without an error")
 	}
 }
