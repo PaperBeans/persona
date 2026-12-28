@@ -1599,25 +1599,22 @@ func (s *Service) roundStarted(ctx context.Context, t Todo) {
 }
 
 // roundPeerItems reads the last turn of an agent of task todo beside the one a round's end is settled for, but not
-// of an idle one the sweep could not read: that one is left alone until its next read is due (#42817).
+// of an idle one whose next read the sweep put off (recordTurnRetryLocked) and which is not due yet, as the sweep
+// itself asks before it reads that agent again (candidateSkipLocked): it is left alone until then (#42817).
 func (s *Service) roundPeerItems(ctx context.Context, todo string) func(proto.Session) ([]proto.Item, bool) {
+	b := &s.tasks.turns
 	return func(c proto.Session) ([]proto.Item, bool) {
-		if !taskapp.ProvenStoppedRow(c) && s.turnReadWaits(todo, c) {
-			return nil, false
+		if !taskapp.ProvenStoppedRow(c) {
+			b.mu.Lock()
+			_, conn := s.machineProofEpochLocked(c.MachineID)
+			r := b.retry[turnRecoveryKey{Todo: todo, Machine: c.MachineID, Session: c.SessionID}]
+			b.mu.Unlock()
+			if r.look == lookOf(c) && r.conn.Equal(conn) && time.Now().Before(r.at) {
+				return nil, false
+			}
 		}
 		return s.lastTurnItems(ctx, c.MachineID, c.SessionID)
 	}
-}
-
-// turnReadWaits reports whether the sweep put off its next read of task todo's agent c (recordTurnRetryLocked) and
-// that read is not due yet, as the sweep itself asks before it reads c again (candidateSkipLocked).
-func (s *Service) turnReadWaits(todo string, c proto.Session) bool {
-	b := &s.tasks.turns
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	_, conn := s.machineProofEpochLocked(c.MachineID)
-	r := b.retry[turnRecoveryKey{Todo: todo, Machine: c.MachineID, Session: c.SessionID}]
-	return r.look == lookOf(c) && r.conn.Equal(conn) && time.Now().Before(r.at)
 }
 
 func (s *Service) recordTurnRetryLocked(key turnRecoveryKey, look turnLook, conn time.Time) {
