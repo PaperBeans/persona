@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
 )
@@ -143,7 +144,7 @@ func queueTestModel(t *testing.T, n *Node, model string, effort string) map[stri
 	return reply
 }
 
-func assertPendingModel(t *testing.T, n *Node, want string) *queuedModel {
+func assertPendingModel(t *testing.T, n *Node, want string) *recordwire.QueuedModel {
 	t.Helper()
 	q := n.queuedModelOf(sidA)
 	if q == nil || q.Model != want || q.Error != "" {
@@ -154,7 +155,7 @@ func assertPendingModel(t *testing.T, n *Node, want string) *queuedModel {
 
 // The testkit observes one actual queue entry, including the process binding
 // and confirmation barrier that never leave the node in session.list.
-func observedPick(q *queuedModel) *testkit.ModelPick {
+func observedPick(q *recordwire.QueuedModel) *testkit.ModelPick {
 	if q == nil {
 		return nil
 	}
@@ -214,6 +215,7 @@ func claudeQueue(t *testing.T, status string, record bool) testkit.ModelQueue {
 			mode, _ := n.modesOf(sidA)
 			return mode
 		},
+		ReadLive:          func() { n.readLive(t.Context(), modelQueueTestPane) },
 		PermissionFailed:  func() bool { return n.switches().Permission(sidA).Failed() },
 		PendingPermission: func() string { return n.switches().Permission(sidA).Mode() },
 		RestartMode:       func() string { return n.switches().restartMode(sidA) },

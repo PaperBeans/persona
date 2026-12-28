@@ -9274,7 +9274,7 @@
     },
     {
       "name": "composer_queue_arrives_next",
-      "value": "次のメッセージと一緒に届きます"
+      "value": "自動返信せず、次のメッセージに含まれます"
     },
     {
       "name": "starred_messages",
@@ -14635,6 +14635,14 @@
     {
       "name": "perm_computer_offline_next",
       "value": "再接続してからタスクを開始するか、「{edit}」をタップして別のコンピュータを選んでください。"
+    },
+    {
+      "name": "perm_launch_failed",
+      "value": "{name}でこのタスクの起動設定を確認できませんでした。"
+    },
+    {
+      "name": "perm_launch_failed_next",
+      "value": "「{edit}」をタップしてコンピューターやモデル、起動設定を見直すか、変更内容をPersonaに伝えてください。"
     },
     {
       "name": "perm_target_unresolved",

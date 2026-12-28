@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
 	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
+	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/todo/queuedplans"
 	"github.com/nwverse/persona/server/internal/db"
@@ -471,6 +472,7 @@ func (s *Service) admissionLineClear(ctx context.Context, now time.Time, pt Plan
 			return false
 		}
 		lim := s.limitsForAt(ctx, now, pt.Machine, direction, pt.Project, cfg).withLauncher(cfg, s.models().StartLauncher(ctx, launcher))
+		lim.Workload = placementrank.TaskWorkload(pt.PlacementConstraints)
 		return s.machineViolation(ctx, pt.Machine, lim) == nil
 	case "assistant-tasks.admission_direction_full":
 		if gateOff || direction == "" {
@@ -495,8 +497,8 @@ func (s *Service) admissionLineClear(ctx context.Context, now time.Time, pt Plan
 			return true
 		}
 		lim := s.limitsForAt(ctx, now, pt.Machine, direction, pt.Project, cfg)
+		lim.Workload = placementrank.TaskWorkload(pt.PlacementConstraints)
 		if pt.PlacementConstraints != nil {
-			lim.Workload = pt.PlacementConstraints.Workload
 			lim.ResourceLock = pt.PlacementConstraints.ResourceLock
 		}
 		return s.machineViolation(ctx, pt.Machine, lim) == nil && s.resourceLockViolation(ctx, pt.Machine, lim.ResourceLock) == nil
@@ -651,13 +653,6 @@ func (s *Service) failQueuedStart(ctx context.Context, p *TaskPlan, i int, pt Pl
 	s.logf("task %s: admission queue: gave up after %d attempt(s) (queue=%s): %s", pt.TodoID, q.Attempt, cmp.Or(q.Key, "admission"), q.Reason)
 }
 
-// taskQueueStore lists recently updated or durably queued plans whose task blobs may hold admission queue records.
-type taskQueueStore interface {
-	TaskPlansQueued(ctx context.Context, since time.Time) ([]db.TaskPlanRow, error)
-}
-
-var _ taskQueueStore = (*db.DB)(nil)
-
 // queueCandidatePlans returns recently updated or durably queued started plans, from the database or the in-memory
 // store, without returning unrelated historical plans. Queue writes refresh updated_at; created_at may be older.
 func (s *Service) queueCandidatePlans(ctx context.Context) []*TaskPlan {
@@ -669,31 +664,7 @@ func (s *Service) queueCandidatePlans(ctx context.Context) []*TaskPlan {
 }
 
 func (s *Service) readQueueCandidatePlans(ctx context.Context) ([]*TaskPlan, error) {
-	st := s.store()
-	if st == nil {
-		s.tasks.mu.Lock()
-		out := make([]*TaskPlan, 0, len(s.tasks.plans))
-		for _, p := range s.tasks.plans {
-			cp := *p
-			cp.Tasks = append([]PlanTask(nil), p.Tasks...)
-			out = append(out, &cp)
-		}
-		s.tasks.mu.Unlock()
-		return out, nil
-	}
-	ev, ok := st.(taskQueueStore)
-	if !ok {
-		return nil, nil
-	}
-	rows, err := ev.TaskPlansQueued(ctx, time.Now().Add(-admissionQueueLookback))
-	if err != nil {
-		return nil, err
-	}
-	plans := make([]*TaskPlan, 0, len(rows))
-	for _, row := range rows {
-		plans = append(plans, planFromRow(row))
-	}
-	return plans, nil
+	return plansFromRows(s.tasks.planBook.Queued(ctx, s.store(), time.Now().Add(-admissionQueueLookback)))
 }
 
 // queuedTodoTasks uses the execution binding, including reused to-dos whose PlanID is empty

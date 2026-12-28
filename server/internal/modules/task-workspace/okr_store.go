@@ -923,6 +923,18 @@ func (s *okrStore) prepareCycleSave(ctx context.Context, in okrwire.CycleSaveReq
 		}
 	}
 
+	// Omitted key_results preserve the stored judgments; an explicit empty list clears them.
+	keyResults := []okrwire.KeyResult{}
+	if provided := in.NormalizeKeyResults(); provided != nil {
+		keyResults = *provided
+	} else if existingRecord != nil && existing.KeyResults != nil {
+		keyResults = existing.KeyResults
+	}
+	// Kept results are checked too: this save replaces the metrics they may refer to.
+	if err := okrwire.ValidateKeyResults(keyResults, metricIDs); err != nil {
+		return okrCyclePreparation{}, okrInvalidf("%v", err)
+	}
+
 	if now.IsZero() {
 		now = s.now()
 	}
@@ -930,6 +942,7 @@ func (s *okrStore) prepareCycleSave(ctx context.Context, in okrwire.CycleSaveReq
 	cycle.Revision = expected + 1
 	snapshot := okrwire.CycleSnapshot{
 		Cycle:       cycle,
+		KeyResults:  keyResults,
 		Metrics:     metrics,
 		Series:      series,
 		Measurement: measurement,

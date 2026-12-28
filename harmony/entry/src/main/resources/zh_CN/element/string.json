@@ -9274,7 +9274,7 @@
     },
     {
       "name": "composer_queue_arrives_next",
-      "value": "随下一条消息送达"
+      "value": "未自动唤醒，你下次发消息时带上"
     },
     {
       "name": "starred_messages",
@@ -14635,6 +14635,14 @@
     {
       "name": "perm_computer_offline_next",
       "value": "等电脑重新连接后再开始任务，或轻点“{edit}”选择另一台电脑。"
+    },
+    {
+      "name": "perm_launch_failed",
+      "value": "无法在 {name} 上完成这项任务的启动前检查。"
+    },
+    {
+      "name": "perm_launch_failed_next",
+      "value": "轻点“{edit}”调整电脑、模型或启动设置，或告诉 Persona 要怎么修改。"
     },
     {
       "name": "perm_target_unresolved",

@@ -9274,7 +9274,7 @@
     },
     {
       "name": "composer_queue_arrives_next",
-      "value": "Arrives with next message"
+      "value": "Held quietly for your next message"
     },
     {
       "name": "starred_messages",
@@ -14635,6 +14635,14 @@
     {
       "name": "perm_computer_offline_next",
       "value": "Start the task when the computer reconnects, or tap “{edit}” to choose another one."
+    },
+    {
+      "name": "perm_launch_failed",
+      "value": "Couldn’t verify this task’s launch settings on {name}."
+    },
+    {
+      "name": "perm_launch_failed_next",
+      "value": "Tap “{edit}” to adjust the computer, model, or launch settings, or tell Persona what to change."
     },
     {
       "name": "perm_target_unresolved",
