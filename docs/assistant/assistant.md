@@ -47,16 +47,19 @@ Changing the default sender cannot broaden a grant bound to another identity.
 A pending send card is also bound to its displayed sender, recipient, and text.
 Changing the default before that card's send begins refuses the old approval.
 
-With `assistant.orchestration_policy` on `autonomous`, a message that a gated
-command sends as the owner still waits for the owner's card.
-`assistant.outbound_user_confirm` is that rule, and it is on by default. With it
-off, a command that is exactly one send or reply and whose whole text the card
-could show goes through the same autonomous checks as other command cards and is
-listed in the autonomous audit. Everything else still asks: scripts, several
-calls in one command, text past the preview limit, mentions of everyone,
-comments, mail, reactions, other outward writes, and `message_send` as the
-owner. So does every message while `assistant.approval_inline_preview` is off.
-Turning the setting on or off always needs the owner's own approval.
+With `assistant.orchestration_policy` on `autonomous`, a message sent as the
+owner—through a gated command or `message_send`—still waits for the owner's
+card. `assistant.outbound_user_confirm` is that rule, and it is on by default.
+With it off, a gated command that is exactly one send or reply whose whole text
+the card could show, or a `message_send` with a unique enabled personal (`user`)
+sender, goes through the same autonomous checks (trusted caller, privacy
+screening, privacy space, voice hard blocks, login links) and is listed in the
+sent-as-user ledger and autonomous audit. Everything else still asks: scripts,
+several calls in one command, text past the preview limit, mentions of everyone,
+`bot_invite`, ambiguous multi-account senders, comments, mail, reactions, and
+other outward writes. So does every message while
+`assistant.approval_inline_preview` is off. Turning the setting on or off always
+needs the owner's own approval.
 
 When the lark-cli connector is absent or switched off, `message_send` can offer
 the paired bot for a group enabled under **Topic groups**. The bot must be
@@ -454,7 +457,7 @@ for limits and how to clear the list.
 
 It also exposes a two-tier `orchestration_policy`: `guided` (Default) and opt-in `autonomous` (full autonomy), available in Web Settings › Automation, Android Settings (Glass, Brief, and Board styles) and the iOS Agent Follow-Up page, and readable/writable via `persona_settings` as `assistant.orchestration_policy`. `guided` keeps the step-by-step workflow instructions and strict ceremony checks; a trusted caller still makes strictly internal, reversible changes there without a card, each recorded first: the settings, model presets, and plan starts listed under `assistant.internal_fleet_autonomy` in `docs/operations/config.md`, a plain `todo_reopen` (`docs/assistant/todos.md`), and an extension's declared scalar settings (`docs/extensions/extensions.md`). `autonomous` keeps every safety, approval, ownership, delivery-gate, and anti-runaway guardrail intact while replacing tactical supervision scripts with concise principles, turning non-safety plan/review ceremony refusals into structured advisories, surfacing open unstarted backlog and direction capacity on task closeout, and attaching a bounded read-only `<persona-work-queue>` block to scheduled rounds. Enabling `autonomous` always requires explicit owner confirmation: either `confirm_autonomous: true` on authenticated full-role `PUT`/`PATCH /api/v1/assistant` with an explicit matching manager (returning HTTP `400` with code `autonomous_confirmation_required` when omitted or false), or an explicit owner-only confirmation card (`DecisionInPerson`, `Tier3HardRedLine`) via `persona_settings` (single `set` or `batch`). No AI or MCP tool — including `persona_settings` (single or batch), an assistant already in `autonomous` mode, or audit rollback — can cardlessly self-escalate `orchestration_policy` to `autonomous`. Stepping down to `guided` via REST succeeds immediately without confirmation. `assistant.autopull_idle_directions` and `assistant.autopull_replenish_idle_directions` stay opt-in switches that take effect only under `autonomous`; their stored values are never rewritten. Details: `docs/assistant/todos.md`.
 
-The former balanced tier `model_led` is retired (RFC #29028): its behaviour is part of `autonomous`. A stored `model_led` (any case or spacing) reads as `guided` at once, and on start the manager rewrites it to `guided` once, changing only `orchestration_policy` and recording the move in the decision history (operation `migration.retire_model_led`); a second start changes nothing, and an older build reads the result as a valid `guided`. Until the next restart, `GET /api/v1/assistant` then carries `orchestration_policy_notice: "model_led_retired"`. A `PUT`/`PATCH` that writes `model_led` answers `200` with `orchestration_policy: "guided"` and the same notice; a `persona_settings` write of `model_led` is saved as `guided` with a note saying so, not refused. `GET /api/v1/assistant/settings/model-led-bundle` answers `404` and `POST` answers `410`, both with code `model_led_retired` and without reading or changing any setting, and `persona_settings` answers `assistant.model_led_bundle` with the same explanation.
+The former balanced tier `model_led` is retired (RFC #29028): its behaviour is part of `autonomous`. A stored `model_led` (any case or spacing) reads as `guided` at once, and on start the manager rewrites it to `guided` once, changing only `orchestration_policy` and recording the move in the decision history (operation `migration.retire_model_led`); a second start changes nothing, and an older build reads the result as a valid `guided`. Until the next restart, `GET /api/v1/assistant` then carries `orchestration_policy_notice: "model_led_retired"`. A `PUT`/`PATCH` that writes `model_led` answers `200` with `orchestration_policy: "guided"` and the same notice; a `persona_settings` write of `model_led` is saved as `guided` with a note saying so, not refused. The former `/api/v1/assistant/settings/model-led-bundle` preview/apply routes and the `assistant.model_led_bundle` setting key were removed in `v0.28.0`; older clients that still call them are below the client protocol floor and are rejected before the route, and a deleted route answers the same `404` the GET always used.
 
 To change the default, name the target explicitly with `X-Persona-Manager: <manager id>` or `?manager=<manager id>`, including the built-in `assistant`. Capture that id when opening the settings and use it for every read and save; do not read a later global page selection. Conflicting header and query targets, an omitted target, an unknown target, an invalid mode, an empty string or `null` are refused without saving mixed fields. Omitting the field preserves it; sending `default` restores ordinary approval mode. Existing role checks apply. Web and Android assistant/model configuration pages show the selected assistant and keep requests and responses scoped to it. Native runtime policy remains subject to node version and managed restrictions; a saved preference alone does not prove the next turn accepted it.
 

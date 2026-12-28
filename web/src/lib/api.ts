@@ -3,6 +3,7 @@ import { type SignOutDiagnostics, type SignOutReason, storedCredentials, storeCr
 
 import { MANAGER_HEADER, defaultManager, managerHeaderFor, shownManager } from "./manager-choice";
 import { BASE } from "./base";
+import { afterStartupSidebar, isMainFirstScreenPending } from "./first-screen-gate";
 import { clearEdgeAuthReloadLock, EDGE_AUTH_ERROR_CODE, edgeAuthStatus, hubAuthRejected, hubRequestId, intercepted, reloadForSignIn, responseContentType } from "./edge-auth";
 import { noteSignInRecovered } from "./sign-in-preservation";
 import { requestCrumb } from "./error-hook";
@@ -396,7 +397,7 @@ const BACKGROUND_READ_LIMIT = 2;
 let activeBackgroundReads = 0;
 const pendingBackgroundReads = new Set<() => void>();
 
-function queueBackgroundRead<T>(signal: AbortSignal | null | undefined, run: () => Promise<T>): Promise<T> {
+function queueBackgroundRead<T>(signal: AbortSignal | null | undefined, run: () => Promise<T>, discovery: boolean): Promise<T> {
   if (signal?.aborted) return Promise.reject(abortError(signal.reason));
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => {
@@ -416,15 +417,20 @@ function queueBackgroundRead<T>(signal: AbortSignal | null | undefined, run: () 
         pendingBackgroundReads.values().next().value?.();
       }
     };
-    if (activeBackgroundReads < BACKGROUND_READ_LIMIT) void start();
-    else {
-      pendingBackgroundReads.add(start);
-      signal?.addEventListener("abort", onAbort, { once: true });
-    }
+    const enqueue = () => {
+      if (signal?.aborted) return;
+      if (activeBackgroundReads < BACKGROUND_READ_LIMIT) void start();
+      else pendingBackgroundReads.add(start);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    // Priority cannot take a connection back from an in-flight discovery
+    // read. Let the first task windows and transcript catch-up dispatch first.
+    if (discovery) void afterStartupSidebar().then(() => setTimeout(enqueue, 0));
+    else enqueue();
   });
 }
 
-function backgroundContext(path: string, init: ApiOptions) {
+function backgroundContext(path: string, init: ApiOptions, discovery: boolean) {
   const owner = credentialOwner();
   const shown = shownManager();
   const fallback = defaultManager();
@@ -439,6 +445,7 @@ function backgroundContext(path: string, init: ApiOptions) {
   if (route) init.headers.set(MANAGER_HEADER, route);
   init.skipManagerSelection = true;
   return {
+    discovery,
     managers: [shown, fallback],
     check() {
       // Fence both the ambient login and the effective route, including a changed conversation pin.
@@ -500,6 +507,30 @@ export function apiBlob(path: string, init: CallOptions = {}): Promise<Blob> {
   return call<Blob>(path, init, true);
 }
 
+// Discovery shares the existing two background slots only while the main
+// conversation is waiting for its first page. An explicit priority wins.
+const startupDiscovery = new Set([
+  "/agents/prefs", "/channels", "/execution/channels", "/assistant/directions/tree",
+  "/launchers", "/extensions/-/ui", "/plugins/-/ui",
+]);
+
+function isStartupDiscovery(path: string): boolean {
+  const query = path.indexOf("?");
+  const endpoint = query < 0 ? path : path.slice(0, query);
+  return startupDiscovery.has(endpoint) || /^[/]machines[/][^/]+[/]launchers$/.test(endpoint);
+}
+
+function liveWindow(path: string): boolean {
+  if (!path.startsWith("/tasks?") && !/^\/sessions\/[^/]+\/[^/]+\/items\?/.test(path)) return false;
+  const q = new URLSearchParams(path.slice(path.indexOf("?") + 1));
+  if (path.startsWith("/tasks?")) {
+    return q.get("include") === "owner_rows" && !q.has("cursor") && !q.has("q")
+      && (q.get("filter") === "active" || q.get("filter") === "closed");
+  }
+  if (q.has("before_seq") || q.has("from_seq") || q.has("through_seq")) return false;
+  return q.has("after_seq") || q.get("user_inputs") === "1" || q.get("turns") === "2";
+}
+
 async function call<T>(path: string, init: CallOptions, binary: boolean): Promise<T> {
   const { timeout, dedupe, lane, query, ...rest } = init;
   const requestPath = withQuery(path, query);
@@ -512,11 +543,13 @@ async function call<T>(path: string, init: CallOptions, binary: boolean): Promis
   const limit = timeout ?? (read ? READ_TIMEOUT_MS : 0);
   if (init.passiveReport) return runRequest<T>(requestPath, rest, binary, false, limit);
   const canDedupe = !binary && read && dedupe !== false && init.body === undefined && init.json === undefined && !init.isAuthContextCurrent;
-  const context = read && lane === "background" ? backgroundContext(requestPath, rest) : undefined;
+  const discovery = read && !binary && !rest.priority && isMainFirstScreenPending() && isStartupDiscovery(requestPath);
+  const context = read && (lane === "background" || discovery) ? backgroundContext(requestPath, rest, discovery) : undefined;
   if (context) rest.priority ??= "low";
+  else if (read && !binary && !rest.priority && liveWindow(requestPath)) rest.priority = "high";
   if (canDedupe) return callSharedGet<T>(requestPath, rest, limit, context);
   const run = () => runRequest<T>(requestPath, rest, binary, read, limit, context?.check);
-  return context ? queueBackgroundRead(rest.signal, run) : run();
+  return context ? queueBackgroundRead(rest.signal, run, context.discovery) : run();
 }
 
 async function runRequest<T>(path: string, init: ApiOptions, binary: boolean, read: boolean, limit: number, checkContext?: () => void): Promise<T> {
@@ -587,7 +620,7 @@ function callSharedGet<T>(path: string, init: ApiOptions, limit: number, context
     };
     if (context) {
       created.startWaiters = new Set();
-      created.promise = queueBackgroundRead(controller.signal, run);
+      created.promise = queueBackgroundRead(controller.signal, run, context.discovery);
     } else created.promise = run();
     // Prevent unhandled rejections if all waiters leave and cancel the shared controller.
     created.promise.catch(() => {});

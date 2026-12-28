@@ -19,6 +19,7 @@
 
 | Item | Priority | Kind | Server | Web | iOS | Android | Harmony |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [inbox-twin-computer-and-retry](#inbox-twin-computer-and-retry) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
 | [workspace-project-groups](#workspace-project-groups) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
 | [orca-bot-rows](#orca-bot-rows) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `gap` |
 | [reply-visualizations](#reply-visualizations) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
@@ -95,8 +96,29 @@
 | [main-background-to-notifications](#main-background-to-notifications) | `P1` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `experiment` |
 | [plan-owner-confirm-unverified](#plan-owner-confirm-unverified) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 | [queued-model-change](#queued-model-change) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
+| [decision-reply-images](#decision-reply-images) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
 
 ## Item profiles
+
+### inbox-twin-computer-and-retry
+
+**Title:** Choose a computer for the AI twin and retry failed Inbox items · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Offer a computer and its connection status in AI twin settings, with a choice to follow the assistant default.
+   - Show Retry failed only for failed items in view or in the selection. Keep requests scoped to their manager.
+2. **Impact**: People using multiple computers can keep Inbox processing available and recover failed items together.
+3. **Rollout**: An unset computer follows the assistant default. Older clients can still retry individual items.
+4. **Client status**:
+   - **Server** (`shipped`): PR 1a adds live settings, owner confirmation, physical failover and visibility-checked bulk retry.
+   - **Web** (`shipped`): PR 1a adds the computer selector and contextual retry actions.
+   - **iOS** (`gap`): PR 1b will add native settings and retry actions with the existing bulk confirmation threshold.
+   - **Android** (`gap`): A follow-up slice will add native settings and bulk retry.
+   - **Harmony** (`gap`): A follow-up slice will add native settings and bulk retry.
+5. **Exit bar**: Each client can select or reset the computer and retry only eligible failed items.
+6. **Evidence**:
+   - Issues: [#45607](https://github.com/nwverse/persona/issues/45607)
+   - Paths: `server/internal/extmgr/inbox_twin_settings.go`, `server/internal/assistant/inbox_bulk.go`, `web/src/views/settings/InboxTwinSettings.tsx`, `web/src/views/inbox/InboxList.tsx`
 
 ### workspace-project-groups
 
@@ -1663,3 +1685,24 @@
 6. **Evidence**:
    - Issues: [#38181](https://github.com/nwverse/persona/issues/38181), [#38215](https://github.com/nwverse/persona/issues/38215), [#38280](https://github.com/nwverse/persona/issues/38280), [#38346](https://github.com/nwverse/persona/issues/38346), [#38360](https://github.com/nwverse/persona/issues/38360), [#38384](https://github.com/nwverse/persona/issues/38384)
    - Paths: `integrations/antigravity/src/pending-model.ts`, `server/internal/node/runtimes_events.go`, `web/src/lib/session-panel.ts`, `web/src/lib/session-models.ts`, `apple/Persona/Views/Chat/SessionModes.swift`, `apple/Persona/App/AppModel+QueuedModel.swift`, `harmony/entry/src/main/ets/core/QueuedModelChange.ts`, `harmony/entry/src/main/ets/models/SessionComposerModes.ets`, `harmony/entry/src/main/ets/components/SessionComposerModeChip.ets`, `harmony/entry/src/main/ets/components/AssistantModelSheet.ets`, `harmony/tests/wave108-queue.mjs`
+
+### decision-reply-images
+
+**Title:** Support image attachments in Needs-you decision custom replies · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Check `hello.features` for `decision_reply_images` before offering image attachments in a Needs-you decision custom reply composer.
+   - Send validated, scaled `images` (`[{mime, data, name?}]`) on `POST /api/v1/todos/{id}/asks/{ask}/answer` (or `/tasks/{id}/asks/{ask}/answer` / `POST /api/v1/assistant/conversations/{id}/route`), supporting image-only or text+image replies.
+   - Show thumbnail preview, preparing state, and removal before send, and retain draft + images on recoverable failures.
+2. **Impact**: People answering a Needs-you decision card in their own words can attach screenshots or reference images directly without leaving the card.
+3. **Rollout**: Gated on `decision_reply_images` advertised by the Hub when all connected managers support it. Older managers reject image-bearing replies fail-closed with `501 decision_reply_images_unsupported` (`delivered: "none"`); image-less replies stay unchanged.
+4. **Client status**:
+   - **Server** (`shipped`): Accepts `images` on `TodoAskAnswer` and conversation route decision answers, validates against Hub image limits, persists in `decision_images` under the `reply:` namespace, enforces replay digest matching, and forwards images to live/resumed/successor Agents and supervisor handoffs (#45841).
+   - **Web** (`shipped`): Supports clipboard paste, drag-and-drop, opt-in file picker (`core/conversation.decision-reply-images`, default hidden), thumbnail preview/removal, and image-only or text+image sends in `DecisionReply.tsx` (#45841).
+   - **iOS** (`gap`): Decision custom reply UI still accepts text only; generated `TodoAskAnswer.images` wire field is available.
+   - **Android** (`gap`): Decision custom reply UI still accepts text only; generated `TodoAskAnswer.images` wire field is available.
+   - **Harmony** (`gap`): Decision custom reply UI still accepts text only; generated `TodoAskAnswer.images` wire field is available.
+5. **Exit bar**: Every client supporting Needs-you custom replies allows attaching scaled images when `decision_reply_images` is advertised.
+6. **Evidence**:
+   - Issues: [#45841](https://github.com/nwverse/persona/issues/45841)
+   - Paths: `schema/wire/todo-view.schema.json`, `server/internal/assistant/task/taskapp/decision_reply_images.go`, `server/internal/hub/httpauth/side_images.go`, `web/src/views/assistant/DecisionReply.tsx`, `web/src/views/assistant/DecisionReply.images.test.tsx`

@@ -93,7 +93,8 @@ type pending struct {
 	// graceEnded: its grace period ran out (orphanLocked) and it is being ended: a hook back now hands over.
 	graceEnded bool
 	// expired: it ended because its time ran out, unanswered (await); finished() reads it.
-	expired bool
+	expired    bool
+	inTerminal bool // dismissed as answered in the terminal: finished() reads the screen again. Guarded by fleet.mu
 	// endedBy is who gave the answer claimed on it, for the history (interactions.ended_by, recordEndBy): a device,
 	// the assistant, a kept "Always"… "" while none is claimed, or when the way it came does not say.
 	endedBy string
@@ -351,7 +352,7 @@ func (f *fleetBook) completeSnapshot(p *pending) (proto.Interaction, fleetstate.
 		snap = fleetstate.NewInteractionSnapshot(ix, fleetstate.NewInteractionFinish(
 			p.expired, p.claimed, p.local != nil,
 			p.answeredBy, p.answeredReason, p.answeredWith, p.answerDelivery.Code(),
-		))
+		).EndedInTerminal(p.inTerminal))
 	})
 	return ix, snap
 }
@@ -1856,14 +1857,10 @@ func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Re
 			s.fleet.removeCardByIDLocked(id, cur) // claimed: a second answer to the same card is not pending any more
 			if cur.ix.Kind == proto.IxScreen && !r.Dismiss {
 				// Marked before the keys go: the node's next list may come while they are on the way (#4391).
-				if s.fleet.screenAnswered == nil {
-					s.fleet.screenAnswered = map[string]answeredScreen{}
-				}
-				s.fleet.screenAnswered[id] = answeredScreen{machine: cur.ix.MachineID, session: cur.ix.SessionID, screen: cur.screen,
-					createdAt: cur.ix.CreatedAt}
+				s.fleet.screen.MarkAnswered(id, cur.ix.MachineID, cur.ix.SessionID, cur.screen, cur.ix.CreatedAt)
 			} else if cur.ix.Kind == proto.IxScreen {
 				// Handed back to the computer: no key goes, the dialog stays, and the next list must not ask it again.
-				s.handBackScreenLocked(cur.ix, cur.screen)
+				s.fleet.screen.HandBack(cur.ix.ID, cur.ix.MachineID, cur.ix.SessionID, cur.screen, time.Now())
 			}
 		} else {
 			cur.claimed = true
@@ -2108,12 +2105,9 @@ func (s *Service) finished(p *pending) {
 	s.publishSessions(ix.MachineID)
 	s.cardStateChanged(ix)
 	if resyncScreen {
-		s.fleet.mu.Lock() // the owner had it: so has its terminal dialog's card (#38697)
-		if c, ok := s.askUp.escalated[ix.ID]; ok && time.Since(c.at) <= escalatedKeep {
-			if s.askUp.fingerprints == nil { // an escalation recorded in the app only (card_wake.go) made none yet
-				s.askUp.fingerprints = map[string]time.Time{}
-			}
-			s.askUp.fingerprints[hookOwnerKey(ix.MachineID, ix.SessionID)] = time.Now()
+		s.fleet.mu.Lock() // the owner had an expired card: so has its terminal dialog's card (#38697). After a terminal answer that dialog can be a new one
+		if c, ok := s.askUp.escalated[ix.ID]; ok && completion.Expired() && time.Since(c.at) <= escalatedKeep {
+			cardburst.MarkFingerprint(&s.askUp.fingerprints, hookOwnerKey(ix.MachineID, ix.SessionID), time.Now())
 		}
 		s.fleet.mu.Unlock()
 		s.syncScreenAfterHookExpiry(ix.MachineID, ix.SessionID)
@@ -2283,7 +2277,7 @@ func (s *Service) expireLocalInteractions(now time.Time) {
 			}
 		}
 	})
-	for at := range s.fleet.screenProbes.Due(terminals, now) {
+	for at := range s.fleet.screen.Due(terminals, now) {
 		s.syncScreenAfterHookExpiry(at[0], at[1]) // the row can stay as it is while its dialog goes (screencard.Look)
 	}
 	for _, p := range withdrawn {
@@ -2640,10 +2634,7 @@ func (s *Service) cancelMachineInteractions(machineID string) {
 			if p.ix.MachineID == machineID && !p.ix.Resumable {
 				ids = append(ids, id)
 				if p.ix.Kind == proto.IxScreen { // its dialog may still be there when the node is back (screencard.Back)
-					if s.fleet.screenDetached == nil {
-						s.fleet.screenDetached = map[string]screencard.Gone{}
-					}
-					s.fleet.screenDetached[id] = screencard.NewGone(machineID, p.ix.SessionID, now, nil, p.announced, p.told)
+					s.fleet.screen.NoteDetached(id, machineID, p.ix.SessionID, now, p.announced, p.told)
 				}
 			}
 		}

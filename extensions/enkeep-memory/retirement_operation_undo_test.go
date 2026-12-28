@@ -1459,3 +1459,1396 @@ func TestCrossStorePhase3FinalizeRetryIdempotency(t *testing.T) {
 		t.Fatalf("Phase 2 resume did not block claim for deleted rule: %+v", resB)
 	}
 }
+
+func TestBatchConflictSharedUnlinkedClaimPartialUndoPreservesBlockedLoser(t *testing.T) {
+	setupFixture := func(t *testing.T) (*app, string, string) {
+		t.Helper()
+		a := newV06PR2App(t)
+		const (
+			winText    = "Keep greenhouse benches organized by crop"
+			loser1Text = "Water ferns only at noon"
+			loser2Text = "Mist orchids only at midnight"
+			sharedText = "Value steady seasonal rhythms across fern watering and orchid misting"
+		)
+		seedBackingOwnerQuoteEntries(a, map[string]string{
+			"ev-win": "Keep greenhouse benches organized by crop",
+			"ev-l1":  "Water ferns only at noon",
+			"ev-l2":  "Mist orchids only at midnight",
+		})
+		// Seed a real backing Persona entry carrying both loser evidence IDs as Members so
+		// portrait:refresh genuinely rebuilds claimShared from store.State without explicit LedgerRef.
+		a.c.St.Lock()
+		a.c.St.S.Entries["ev-shared-belief"] = &entry.Entry{
+			ID:      "ev-shared-belief",
+			Facet:   entry.Persona,
+			Grain:   entry.Class,
+			Type:    "values",
+			Text:    sharedText,
+			Status:  entry.Stable,
+			Count:   2,
+			Last:    "2026-12-01",
+			Origin:  entry.Behavior,
+			Members: []string{"ev-l1", "ev-l2"},
+			Evidence: []entry.Evidence{{
+				Source:    entry.SrcAssistant,
+				Ref:       "chats/persona-shared-belief",
+				Day:       "2026-12-01",
+				Who:       entry.WhoSelf,
+				Role:      "user",
+				Quote:     sharedText,
+				Authority: entry.AuthDirectSelfStatement,
+			}},
+		}
+		a.c.St.Unlock()
+
+		claimOnly1 := portrait.ClaimID(entry.PortraitDimGuardrails, loser1Text)
+		claimShared := portrait.ClaimID(entry.PortraitDimValuesBeliefs, sharedText)
+
+		if err := a.led.Update(func(ls *ledger.State) (bool, error) {
+			ls.Rules["lr-winner"] = &ledger.LedgerRule{
+				ID: "lr-winner", Kind: ledger.KindGuardrail, Scope: "global",
+				Text: winText, CompactText: winText, Status: ledger.StatusActive,
+				Origin: ledger.OriginUserAuthored, ConfirmedBy: "user", ConfirmedAt: "2026-12-01",
+				GuardrailExempt: true, EvidenceIDs: []string{"ev-win"}, EvidenceCount: 1,
+				FirstSeen: "2026-12-01", LastEvidenceAt: "2026-12-01",
+			}
+			ls.Rules["lr-loser-1"] = &ledger.LedgerRule{
+				ID: "lr-loser-1", Kind: ledger.KindGuardrail, Scope: "global",
+				Text: loser1Text, CompactText: loser1Text, Status: ledger.StatusActive,
+				Origin: ledger.OriginUserAuthored, ConfirmedBy: "user", ConfirmedAt: "2026-12-01",
+				GuardrailExempt: true, EvidenceIDs: []string{"ev-l1"}, EvidenceCount: 1,
+				FirstSeen: "2026-12-01", LastEvidenceAt: "2026-12-01",
+			}
+			ls.Rules["lr-loser-2"] = &ledger.LedgerRule{
+				ID: "lr-loser-2", Kind: ledger.KindGuardrail, Scope: "global",
+				Text: loser2Text, CompactText: loser2Text, Status: ledger.StatusActive,
+				Origin: ledger.OriginUserAuthored, ConfirmedBy: "user", ConfirmedAt: "2026-12-01",
+				GuardrailExempt: true, EvidenceIDs: []string{"ev-l2"}, EvidenceCount: 1,
+				FirstSeen: "2026-12-01", LastEvidenceAt: "2026-12-01",
+			}
+			return true, nil
+		}); err != nil {
+			t.Fatalf("seed ledger: %v", err)
+		}
+
+		pt := portrait.New("en")
+		pt.GeneratedAt = "2026-12-01T08:00:00Z"
+		pt.DataThrough = "2026-12-01"
+		secG, _ := pt.Section(entry.PortraitDimGuardrails)
+		secG.Claims = append(secG.Claims, portrait.PortraitClaim{
+			ID: claimOnly1, Dimension: entry.PortraitDimGuardrails, Text: loser1Text,
+			Status: entry.PortraitStatusConfirmed, SourceKind: portrait.SourceLedgerSynced,
+			Confidence: portrait.ConfidenceHigh, GuardrailExempt: true,
+			LedgerRef: "lr-loser-1", EvidenceIDs: []string{"lr-loser-1", "ev-l1"},
+			UpdatedAt: "2026-12-01T08:00:00Z",
+		})
+		// Unlinked shared claim (LedgerRef == "") backed by evidence from BOTH losers.
+		secV, _ := pt.Section(entry.PortraitDimValuesBeliefs)
+		secV.Claims = append(secV.Claims, portrait.PortraitClaim{
+			ID: claimShared, Dimension: entry.PortraitDimValuesBeliefs, Text: sharedText,
+			Status: entry.PortraitStatusConfirmed, SourceKind: portrait.SourceSelfStatement,
+			Confidence:  portrait.ConfidenceHigh,
+			EvidenceIDs: []string{"ev-shared-belief", "ev-l1", "ev-l2"},
+			UpdatedAt:   "2026-12-01T08:00:00Z",
+		})
+		pt.Normalize()
+		if err := portrait.Save(a.c.St.Dir, pt); err != nil {
+			t.Fatalf("save portrait: %v", err)
+		}
+		a.setPortrait(pt)
+		return a, claimOnly1, claimShared
+	}
+
+	for _, tc := range []struct {
+		name     string
+		blockL2  func(t *testing.T, a *app)
+		wantL2Rs string
+	}{
+		{
+			name: "second_loser_deleted",
+			blockL2: func(t *testing.T, a *app) {
+				if err := a.led.Update(func(ls *ledger.State) (bool, error) {
+					delete(ls.Rules, "lr-loser-2")
+					return true, nil
+				}); err != nil {
+					t.Fatalf("delete lr-loser-2: %v", err)
+				}
+			},
+			wantL2Rs: ledger.ConflictDeleted,
+		},
+		{
+			name: "second_loser_re_retired",
+			blockL2: func(t *testing.T, a *app) {
+				if _, err := a.retireLedgerRuleOp("lr-loser-2", trOf("en", "en")); err != nil {
+					t.Fatalf("re-retire lr-loser-2: %v", err)
+				}
+			},
+			wantL2Rs: ledger.ConflictReRetired,
+		},
+		{
+			name: "second_loser_edited_while_retired",
+			blockL2: func(t *testing.T, a *app) {
+				if err := a.led.Update(func(ls *ledger.State) (bool, error) {
+					if !ls.EditRuleText("lr-loser-2", "Mist orchids only on humid nights", "2026-12-05") {
+						t.Fatal("EditRuleText(lr-loser-2) failed")
+					}
+					return true, nil
+				}); err != nil {
+					t.Fatalf("edit lr-loser-2: %v", err)
+				}
+			},
+			wantL2Rs: ledger.ConflictEdited,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, claimOnly1, claimShared := setupFixture(t)
+			op, err := a.retireConflictRulesOp("lr-winner", []string{"lr-loser-1", "lr-loser-2"}, "conflict_retire", "batch_conflict")
+			if err != nil {
+				t.Fatalf("retireConflictRulesOp: %v", err)
+			}
+			waitWarmMemoryPool(t, a)
+
+			// Verify persisted ClaimOpRecord captured both matched loser refs and single revision bump.
+			foundSharedOp := false
+			for _, rec := range op.Claims {
+				if rec.ClaimID == claimShared {
+					foundSharedOp = true
+					if !slices.Equal(rec.MatchedLedgerRefs, []string{"lr-loser-1", "lr-loser-2"}) {
+						t.Fatalf("shared claim MatchedLedgerRefs = %v, want [lr-loser-1 lr-loser-2]", rec.MatchedLedgerRefs)
+					}
+					if rec.After.Revision != rec.Before.Revision+1 {
+						t.Fatalf("shared claim revision bumped more than once: before=%d after=%d", rec.Before.Revision, rec.After.Revision)
+					}
+				}
+			}
+			if !foundSharedOp {
+				t.Fatalf("shared claim %s missing from op.Claims: %+v", claimShared, op.Claims)
+			}
+
+			tc.blockL2(t, a)
+			waitWarmMemoryPool(t, a)
+
+			res, err := a.undoRetirementOperation(context.Background(), op.ID)
+			if err != nil {
+				t.Fatalf("undoRetirementOperation: %v", err)
+			}
+			if !slices.Contains(res.RestoredRules, "lr-loser-1") {
+				t.Fatalf("lr-loser-1 should restore: %+v", res)
+			}
+			if !slices.Contains(res.RestoredClaims, claimOnly1) {
+				t.Fatalf("unblocked claimOnly1 should restore: %+v", res)
+			}
+			if slices.Contains(res.RestoredClaims, claimShared) {
+				t.Fatalf("shared claim %s was falsely reported restored while second loser lr-loser-2 is blocked: %+v", claimShared, res)
+			}
+			foundRuleConflict := false
+			foundClaimConflict := false
+			for _, c := range res.Conflicts {
+				if c.Kind == "rule" && c.ID == "lr-loser-2" && c.Reason == tc.wantL2Rs {
+					foundRuleConflict = true
+				}
+				if c.Kind == "claim" && c.ID == claimShared && c.Reason == ledger.ConflictLinkedRuleConflict {
+					foundClaimConflict = true
+				}
+			}
+			if !foundRuleConflict || !foundClaimConflict {
+				t.Fatalf("expected lr-loser-2 (%s) and shared claim linked_rule_conflict, got %+v", tc.wantL2Rs, res.Conflicts)
+			}
+
+			ptAfter := a.portraitLoadedSnapshot()
+			if cl1, ok := ptAfter.FindClaim(claimOnly1); !ok || cl1.Status != entry.PortraitStatusConfirmed {
+				t.Fatalf("claimOnly1 not restored: ok=%v cl=%+v", ok, cl1)
+			}
+			if clS, ok := ptAfter.FindClaim(claimShared); !ok || clS.Status != entry.PortraitStatusRejected {
+				t.Fatalf("shared claim did not remain rejected: ok=%v cl=%+v", ok, clS)
+			}
+
+			// Refresh rebuilds both claimOnly1 and claimShared from store.State; claimOnly1 must stay
+			// confirmed and claimShared must stay rejected under lr-loser-2's surviving tombstone.
+			if _, handled, err := a.v4Action(context.Background(), &page{Open: "portrait"}, "portrait:refresh", nil, trOf("en", "en")); !handled || err != nil {
+				t.Fatalf("portrait:refresh: handled=%v err=%v", handled, err)
+			}
+			waitWarmMemoryPool(t, a)
+			ptRefreshed := a.portraitLoadedSnapshot()
+			if cl1, ok := ptRefreshed.FindClaim(claimOnly1); !ok || cl1.Status != entry.PortraitStatusConfirmed {
+				t.Fatalf("claimOnly1 regressed after refresh: ok=%v cl=%+v", ok, cl1)
+			}
+			if clS, ok := ptRefreshed.FindClaim(claimShared); !ok || clS.Status != entry.PortraitStatusRejected {
+				t.Fatalf("shared claim flipped after refresh: ok=%v cl=%+v", ok, clS)
+			}
+		})
+	}
+
+	t.Run("all_losers_unblocked_restores_shared_claim", func(t *testing.T) {
+		a, claimOnly1, claimShared := setupFixture(t)
+		op, err := a.retireConflictRulesOp("lr-winner", []string{"lr-loser-1", "lr-loser-2"}, "conflict_retire", "batch_conflict")
+		if err != nil {
+			t.Fatalf("retireConflictRulesOp: %v", err)
+		}
+		waitWarmMemoryPool(t, a)
+
+		res, err := a.undoRetirementOperation(context.Background(), op.ID)
+		if err != nil {
+			t.Fatalf("undoRetirementOperation: %v", err)
+		}
+		if len(res.Conflicts) != 0 || !slices.Contains(res.RestoredClaims, claimOnly1) || !slices.Contains(res.RestoredClaims, claimShared) {
+			t.Fatalf("expected clean full restore including shared claim, got %+v", res)
+		}
+		if clS, ok := a.portraitLoadedSnapshot().FindClaim(claimShared); !ok || clS.Status != entry.PortraitStatusConfirmed {
+			t.Fatalf("shared claim not restored when all losers unblocked: ok=%v cl=%+v", ok, clS)
+		}
+
+		// Refresh keeps both restored claims confirmed when all losers were restored.
+		if _, handled, err := a.v4Action(context.Background(), &page{Open: "portrait"}, "portrait:refresh", nil, trOf("en", "en")); !handled || err != nil {
+			t.Fatalf("portrait:refresh: handled=%v err=%v", handled, err)
+		}
+		waitWarmMemoryPool(t, a)
+		ptRefreshed := a.portraitLoadedSnapshot()
+		if cl1, ok := ptRefreshed.FindClaim(claimOnly1); !ok || cl1.Status != entry.PortraitStatusConfirmed {
+			t.Fatalf("claimOnly1 regressed after full restore refresh: ok=%v cl=%+v", ok, cl1)
+		}
+		if clS, ok := ptRefreshed.FindClaim(claimShared); !ok || clS.Status != entry.PortraitStatusConfirmed {
+			t.Fatalf("claimShared regressed after full restore refresh: ok=%v cl=%+v", ok, clS)
+		}
+	})
+}
+
+func TestExplicitRestoreRetryReconcilesPortraitAfterMutatePortraitFailure(t *testing.T) {
+	injectPortraitTrap := func(t *testing.T, dir string) (restore func()) {
+		t.Helper()
+		ptPath := filepath.Join(dir, portrait.FileName)
+		backup, err := os.ReadFile(ptPath)
+		if err != nil {
+			t.Fatalf("read portrait.json: %v", err)
+		}
+		if err := os.Remove(ptPath); err != nil {
+			t.Fatalf("remove portrait.json: %v", err)
+		}
+		if err := os.Mkdir(ptPath, 0o700); err != nil {
+			t.Fatalf("mkdir portrait.json trap: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(ptPath, "lock.txt"), []byte("x"), 0o600); err != nil {
+			t.Fatalf("write trap file: %v", err)
+		}
+		return func() {
+			if err := os.RemoveAll(ptPath); err != nil {
+				t.Fatalf("remove trap dir: %v", err)
+			}
+			if err := os.WriteFile(ptPath, backup, 0o600); err != nil {
+				t.Fatalf("restore portrait.json: %v", err)
+			}
+		}
+	}
+
+	for _, tc := range []struct {
+		name        string
+		firstAction string
+		retryAction string
+		wantStatus  ledger.RuleStatus
+	}{
+		{name: "confirm_retry", firstAction: "ledger:confirm:lr-rule-a", retryAction: "ledger:confirm:lr-rule-a", wantStatus: ledger.StatusActive},
+		{name: "promote_retry", firstAction: "ledger:promote:lr-rule-a", retryAction: "ledger:promote:lr-rule-a", wantStatus: ledger.StatusHard},
+		{name: "confirm_fail_then_promote_retry", firstAction: "ledger:confirm:lr-rule-a", retryAction: "ledger:promote:lr-rule-a", wantStatus: ledger.StatusHard},
+		{name: "promote_fail_then_confirm_retry", firstAction: "ledger:promote:lr-rule-a", retryAction: "ledger:confirm:lr-rule-a", wantStatus: ledger.StatusHard},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newV06PR2App(t)
+			claimIDA, claimIDB := seedSharedEvidencePair(t, a, ledger.StatusActive, ledger.StatusActive, entry.PortraitStatusConfirmed, entry.PortraitStatusConfirmed)
+
+			if _, err := a.retireLedgerRuleOp("lr-rule-a", trOf("en", "en")); err != nil {
+				t.Fatalf("retire lr-rule-a: %v", err)
+			}
+			if _, err := a.retireLedgerRuleOp("lr-rule-b", trOf("en", "en")); err != nil {
+				t.Fatalf("retire lr-rule-b: %v", err)
+			}
+			waitWarmMemoryPool(t, a)
+
+			restoreTrap := injectPortraitTrap(t, a.c.St.Dir)
+			// First attempt commits ledger restore but fails mutatePortrait.
+			if _, handled, err := a.v4Action(context.Background(), &page{Open: "lr:lr-rule-a"}, tc.firstAction, nil, trOf("en", "en")); !handled || err == nil {
+				t.Fatalf("first %s expected portrait error, got handled=%v err=%v", tc.firstAction, handled, err)
+			}
+			waitWarmMemoryPool(t, a)
+
+			// Clear portrait trap and truly reopen ledger from disk (simulating process restart)
+			// to prove PendingPortraitRestore survived JSON persistence.
+			restoreTrap()
+			reopened, err := ledger.Open(a.c.St.Dir)
+			if err != nil {
+				t.Fatalf("ledger.Open: %v", err)
+			}
+			a.led = reopened
+			if a.ledgerSnapshot().Rules["lr-rule-a"].PendingPortraitRestore == nil {
+				t.Fatal("PendingPortraitRestore was not persisted to disk after failed mutatePortrait")
+			}
+
+			if _, handled, err := a.v4Action(context.Background(), &page{Open: "lr:lr-rule-a"}, tc.retryAction, nil, trOf("en", "en")); !handled || err != nil {
+				t.Fatalf("retry %s failed: handled=%v err=%v", tc.retryAction, handled, err)
+			}
+			waitWarmMemoryPool(t, a)
+
+			if got := a.ledgerSnapshot().Rules["lr-rule-a"].Status; got != tc.wantStatus {
+				t.Fatalf("ledger rule status after retry = %q, want %q", got, tc.wantStatus)
+			}
+			diskLed, err := ledger.LoadState(a.c.St.Dir)
+			if err != nil {
+				t.Fatalf("ledger.LoadState: %v", err)
+			}
+			if diskLed.Rules["lr-rule-a"].PendingPortraitRestore != nil {
+				t.Fatalf("PendingPortraitRestore was not cleared on disk after retry: %+v", diskLed.Rules["lr-rule-a"].PendingPortraitRestore)
+			}
+
+			ptAfter := a.portraitLoadedSnapshot()
+			if clA, ok := ptAfter.FindClaim(claimIDA); !ok || clA.Status != entry.PortraitStatusConfirmed {
+				t.Fatalf("retry %s failed to reconcile portrait claim A: ok=%v cl=%+v", tc.retryAction, ok, clA)
+			}
+			if clB, ok := ptAfter.FindClaim(claimIDB); !ok || clB.Status != entry.PortraitStatusRejected {
+				t.Fatalf("retry %s disturbed sibling claim B: ok=%v cl=%+v", tc.retryAction, ok, clB)
+			}
+			if ptAfter.IsLineageTombstoned("lr-rule-a", []string{"ev-only-a", "ev-shared"}, "Close vents in frost") {
+				t.Fatalf("retry %s left stale portrait tombstone for lr-rule-a: %+v", tc.retryAction, ptAfter.RejectedLineages)
+			}
+			if !ptAfter.IsLineageTombstoned("lr-rule-b", []string{"ev-only-b", "ev-shared"}, "Log soil temp weekly") {
+				t.Fatalf("retry %s cleared sibling lr-rule-b portrait tombstone: %+v", tc.retryAction, ptAfter.RejectedLineages)
+			}
+
+			// Portrait refresh must keep lr-rule-a confirmed and lr-rule-b rejected.
+			if _, handled, err := a.v4Action(context.Background(), &page{Open: "portrait"}, "portrait:refresh", nil, trOf("en", "en")); !handled || err != nil {
+				t.Fatalf("portrait:refresh: handled=%v err=%v", handled, err)
+			}
+			waitWarmMemoryPool(t, a)
+			if clA, ok := a.portraitLoadedSnapshot().FindClaim(claimIDA); !ok || clA.Status != entry.PortraitStatusConfirmed {
+				t.Fatalf("claim A re-ghosted after portrait:refresh: ok=%v cl=%+v", ok, clA)
+			}
+		})
+	}
+
+	t.Run("retry_after_edit_and_op_eviction_reconciles_portrait", func(t *testing.T) {
+		a := newV06PR2App(t)
+		claimIDA, _ := seedSharedEvidencePair(t, a, ledger.StatusActive, ledger.StatusActive, entry.PortraitStatusConfirmed, entry.PortraitStatusConfirmed)
+
+		opA, err := a.retireLedgerRuleOp("lr-rule-a", trOf("en", "en"))
+		if err != nil {
+			t.Fatalf("retire lr-rule-a: %v", err)
+		}
+		// Evict opA from RetirementOps by appending >MaxRetirementOps unrelated ops; its ledger
+		// tombstone still survives in RejectedLineages so RestoreRetiredRule captures opA.ID.
+		if err := a.led.Update(func(ls *ledger.State) (bool, error) {
+			for i := 0; i < ledger.MaxRetirementOps+5; i++ {
+				rid := "lr-evict-" + string(rune('a'+(i%26))) + "-" + strings.Repeat("x", 1) + string(rune('0'+(i/26)%10)) + string(rune('0'+(i/260)%10))
+				ls.Rules[rid] = &ledger.LedgerRule{
+					ID: rid, Kind: ledger.KindRule, Scope: "global", Text: "Evict rule " + rid,
+					Status: ledger.StatusActive, Origin: ledger.OriginUserAuthored,
+					FirstSeen: "2026-12-01", LastEvidenceAt: "2026-12-01",
+				}
+				ls.RetireRuleOperation(rid, "ledger_retire", "2026-12-05", "retired")
+			}
+			return true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, found := a.ledgerSnapshot().FindRetirementOp(opA.ID); found {
+			t.Fatalf("expected opA %s to be evicted from RetirementOps", opA.ID)
+		}
+
+		restoreTrap := injectPortraitTrap(t, a.c.St.Dir)
+		if _, handled, err := a.v4Action(context.Background(), &page{Open: "lr:lr-rule-a"}, "ledger:confirm:lr-rule-a", nil, trOf("en", "en")); !handled || err == nil {
+			t.Fatalf("first confirm expected portrait error, got handled=%v err=%v", handled, err)
+		}
+		restoreTrap()
+
+		// User edits the rule wording before retrying confirm.
+		if _, handled, err := a.v4Action(context.Background(), &page{Open: "lr:lr-rule-a"}, "ledger:edit:lr-rule-a", map[string]string{"text": "Always seal greenhouse vents during frost"}, trOf("en", "en")); !handled || err != nil {
+			t.Fatalf("ledger:edit before retry: handled=%v err=%v", handled, err)
+		}
+
+		if _, handled, err := a.v4Action(context.Background(), &page{Open: "lr:lr-rule-a"}, "ledger:confirm:lr-rule-a", nil, trOf("en", "en")); !handled || err != nil {
+			t.Fatalf("retry confirm after edit+eviction: handled=%v err=%v", handled, err)
+		}
+		waitWarmMemoryPool(t, a)
+
+		ptAfter := a.portraitLoadedSnapshot()
+		if clA, ok := ptAfter.FindClaim(claimIDA); !ok || clA.Status != entry.PortraitStatusConfirmed {
+			t.Fatalf("claim A not reconciled after op eviction + edit + retry: ok=%v cl=%+v", ok, clA)
+		}
+		for _, ts := range ptAfter.RejectedLineages {
+			if ts.OperationID == opA.ID {
+				t.Fatalf("evicted opA tombstone %s remained after retry: %+v", opA.ID, ptAfter.RejectedLineages)
+			}
+		}
+	})
+
+	t.Run("retry_does_not_override_subsequent_independent_portrait_reject", func(t *testing.T) {
+		a := newV06PR2App(t)
+		claimIDA, _ := seedSharedEvidencePair(t, a, ledger.StatusActive, ledger.StatusActive, entry.PortraitStatusConfirmed, entry.PortraitStatusConfirmed)
+
+		if _, err := a.retireLedgerRuleOp("lr-rule-a", trOf("en", "en")); err != nil {
+			t.Fatalf("retire lr-rule-a: %v", err)
+		}
+		waitWarmMemoryPool(t, a)
+
+		restoreTrap := injectPortraitTrap(t, a.c.St.Dir)
+		// Promote to hard while portrait fails (leaves pending portrait reconciliation marker).
+		if _, handled, err := a.v4Action(context.Background(), &page{Open: "lr:lr-rule-a"}, "ledger:promote:lr-rule-a", nil, trOf("en", "en")); !handled || err == nil {
+			t.Fatalf("first promote expected error, got handled=%v err=%v", handled, err)
+		}
+		restoreTrap()
+
+		// User independently rejects claim A in portrait (confirmed-hard rule stays hard; new portrait_reject op recorded).
+		opNew, isolated, err := a.rejectPortraitClaimOp(claimIDA, trOf("en", "en"))
+		if err != nil || !isolated {
+			t.Fatalf("independent portrait reject: isolated=%v err=%v", isolated, err)
+		}
+		waitWarmMemoryPool(t, a)
+
+		// Retrying ledger:promote or ledger:confirm must NOT wipe the newer portrait_reject!
+		if _, handled, err := a.v4Action(context.Background(), &page{Open: "lr:lr-rule-a"}, "ledger:promote:lr-rule-a", nil, trOf("en", "en")); !handled || err != nil {
+			t.Fatalf("promote retry: handled=%v err=%v", handled, err)
+		}
+		waitWarmMemoryPool(t, a)
+
+		ptAfter := a.portraitLoadedSnapshot()
+		if clA, ok := ptAfter.FindClaim(claimIDA); !ok || clA.Status != entry.PortraitStatusRejected {
+			t.Fatalf("retry overwrote subsequent independent portrait reject: ok=%v cl=%+v", ok, clA)
+		}
+		foundNewOp := false
+		for _, ts := range ptAfter.RejectedLineages {
+			if ts.OperationID == opNew.ID {
+				foundNewOp = true
+			}
+		}
+		if !foundNewOp {
+			t.Fatalf("retry deleted newer portrait_reject tombstone %s: %+v", opNew.ID, ptAfter.RejectedLineages)
+		}
+	})
+
+	t.Run("non_retired_hard_rule_confirm_never_restores_independent_portrait_reject", func(t *testing.T) {
+		a := newV06PR2App(t)
+		claimIDA, _ := seedSharedEvidencePair(t, a, ledger.StatusHard, ledger.StatusActive, entry.PortraitStatusConfirmed, entry.PortraitStatusConfirmed)
+		if err := a.led.Update(func(ls *ledger.State) (bool, error) {
+			ls.Rules["lr-rule-a"].HardReason = ledger.HardUserConfirmed
+			return true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// User rejects claim A on a live confirmed-hard rule (isolated).
+		if _, isolated, err := a.rejectPortraitClaimOp(claimIDA, trOf("en", "en")); err != nil || !isolated {
+			t.Fatalf("rejectPortraitClaimOp on hard rule: isolated=%v err=%v", isolated, err)
+		}
+		waitWarmMemoryPool(t, a)
+
+		// Clicking ledger:confirm or ledger:promote on the never-retired hard rule must keep claim A rejected.
+		if _, handled, err := a.v4Action(context.Background(), &page{Open: "lr:lr-rule-a"}, "ledger:confirm:lr-rule-a", nil, trOf("en", "en")); !handled || err != nil {
+			t.Fatalf("ledger:confirm on hard rule: handled=%v err=%v", handled, err)
+		}
+		if _, handled, err := a.v4Action(context.Background(), &page{Open: "lr:lr-rule-a"}, "ledger:promote:lr-rule-a", nil, trOf("en", "en")); !handled || err != nil {
+			t.Fatalf("ledger:promote on hard rule: handled=%v err=%v", handled, err)
+		}
+		waitWarmMemoryPool(t, a)
+
+		if clA, ok := a.portraitLoadedSnapshot().FindClaim(claimIDA); !ok || clA.Status != entry.PortraitStatusRejected {
+			t.Fatalf("confirm/promote on live hard rule overwrote independent portrait reject: ok=%v cl=%+v", ok, clA)
+		}
+	})
+
+	t.Run("pending_retry_skips_newer_direct_portrait_op_tombstone", func(t *testing.T) {
+		a := newV06PR2App(t)
+		claimIDA, _ := seedSharedEvidencePair(t, a, ledger.StatusActive, ledger.StatusActive, entry.PortraitStatusConfirmed, entry.PortraitStatusConfirmed)
+
+		op1, err := a.retireLedgerRuleOp("lr-rule-a", trOf("en", "en"))
+		if err != nil {
+			t.Fatalf("retire lr-rule-a: %v", err)
+		}
+		waitWarmMemoryPool(t, a)
+
+		restoreTrap := injectPortraitTrap(t, a.c.St.Dir)
+		if _, handled, err := a.v4Action(context.Background(), &page{Open: "lr:lr-rule-a"}, "ledger:confirm:lr-rule-a", nil, trOf("en", "en")); !handled || err == nil {
+			t.Fatalf("first confirm expected portrait error, got handled=%v err=%v", handled, err)
+		}
+		restoreTrap()
+
+		// Simulate a newer independent portrait rejection op written directly to portrait.json
+		// (e.g., if ledger pending flag had not been cleared yet).
+		if err := a.mutatePortrait(func(_ *store.State, pt *portrait.Portrait, now string) (bool, error) {
+			_, _, ok := pt.RejectClaimForOp("rop-newer-direct-001", claimIDA, "lr-rule-a", []string{"ev-only-a"}, []string{"ev-only-a"}, now, false)
+			return ok, nil
+		}); err != nil {
+			t.Fatalf("direct newer portrait reject: %v", err)
+		}
+
+		if _, handled, err := a.v4Action(context.Background(), &page{Open: "lr:lr-rule-a"}, "ledger:confirm:lr-rule-a", nil, trOf("en", "en")); !handled || err != nil {
+			t.Fatalf("retry confirm: handled=%v err=%v", handled, err)
+		}
+		waitWarmMemoryPool(t, a)
+
+		ptAfter := a.portraitLoadedSnapshot()
+		if clA, ok := ptAfter.FindClaim(claimIDA); !ok || clA.Status != entry.PortraitStatusRejected {
+			t.Fatalf("retry confirm overwrote claim covered by newer direct portrait op: ok=%v cl=%+v", ok, clA)
+		}
+		foundOldOp1, foundNewer := false, false
+		for _, ts := range ptAfter.RejectedLineages {
+			if ts.OperationID == op1.ID {
+				foundOldOp1 = true
+			}
+			if ts.OperationID == "rop-newer-direct-001" {
+				foundNewer = true
+			}
+		}
+		if foundOldOp1 {
+			t.Fatalf("retry confirm did not remove older allowed op1 tombstone %s: %+v", op1.ID, ptAfter.RejectedLineages)
+		}
+		if !foundNewer {
+			t.Fatalf("retry confirm deleted newer direct portrait op tombstone: %+v", ptAfter.RejectedLineages)
+		}
+		diskLed, err := ledger.LoadState(a.c.St.Dir)
+		if err != nil {
+			t.Fatalf("ledger.LoadState: %v", err)
+		}
+		if diskLed.Rules["lr-rule-a"].PendingPortraitRestore != nil {
+			t.Fatalf("PendingPortraitRestore not cleared after selective reconcile: %+v", diskLed.Rules["lr-rule-a"].PendingPortraitRestore)
+		}
+	})
+}
+
+func TestUnlinkedPortraitRejectRetiringMultipleRulesPartialUndoBlocksSharedClaim(t *testing.T) {
+	a := newV06PR2App(t)
+	const (
+		loser1Text = "Water ferns only at noon"
+		loser2Text = "Mist orchids only at midnight"
+		sharedText = "Value steady seasonal rhythms across fern watering and orchid misting"
+	)
+	seedBackingOwnerQuoteEntries(a, map[string]string{
+		"ev-l1": loser1Text,
+		"ev-l2": loser2Text,
+	})
+	a.c.St.Lock()
+	a.c.St.S.Entries["ev-shared-belief"] = &entry.Entry{
+		ID: "ev-shared-belief", Facet: entry.Persona, Grain: entry.Class, Type: "values",
+		Text: sharedText, Status: entry.Stable, Count: 2, Last: "2026-12-01", Origin: entry.Behavior,
+		Members: []string{"ev-l1", "ev-l2"},
+		Evidence: []entry.Evidence{{
+			Source: entry.SrcAssistant, Ref: "chats/persona-shared-unlinked", Day: "2026-12-01",
+			Who: entry.WhoSelf, Role: "user", Quote: sharedText, Authority: entry.AuthDirectSelfStatement,
+		}},
+	}
+	a.c.St.Unlock()
+
+	claimShared := portrait.ClaimID(entry.PortraitDimValuesBeliefs, sharedText)
+	if err := a.led.Update(func(ls *ledger.State) (bool, error) {
+		ls.Rules["lr-loser-1"] = &ledger.LedgerRule{
+			ID: "lr-loser-1", Kind: ledger.KindGuardrail, Scope: "global",
+			Text: loser1Text, CompactText: loser1Text, Status: ledger.StatusActive,
+			Origin: ledger.OriginUserAuthored, ConfirmedBy: "user", ConfirmedAt: "2026-12-01",
+			GuardrailExempt: true, EvidenceIDs: []string{"ev-l1"}, EvidenceCount: 1,
+			FirstSeen: "2026-12-01", LastEvidenceAt: "2026-12-01",
+		}
+		ls.Rules["lr-loser-2"] = &ledger.LedgerRule{
+			ID: "lr-loser-2", Kind: ledger.KindGuardrail, Scope: "global",
+			Text: loser2Text, CompactText: loser2Text, Status: ledger.StatusActive,
+			Origin: ledger.OriginUserAuthored, ConfirmedBy: "user", ConfirmedAt: "2026-12-01",
+			GuardrailExempt: true, EvidenceIDs: []string{"ev-l2"}, EvidenceCount: 1,
+			FirstSeen: "2026-12-01", LastEvidenceAt: "2026-12-01",
+		}
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	pt := portrait.New("en")
+	pt.GeneratedAt = "2026-12-01T08:00:00Z"
+	pt.DataThrough = "2026-12-01"
+	secV, _ := pt.Section(entry.PortraitDimValuesBeliefs)
+	secV.Claims = append(secV.Claims, portrait.PortraitClaim{
+		ID: claimShared, Dimension: entry.PortraitDimValuesBeliefs, Text: sharedText,
+		Status: entry.PortraitStatusConfirmed, SourceKind: portrait.SourceSelfStatement,
+		Confidence:  portrait.ConfidenceHigh,
+		EvidenceIDs: []string{"ev-shared-belief", "ev-l1", "ev-l2"},
+		UpdatedAt:   "2026-12-01T08:00:00Z",
+	})
+	pt.Normalize()
+	if err := portrait.Save(a.c.St.Dir, pt); err != nil {
+		t.Fatal(err)
+	}
+	a.setPortrait(pt)
+
+	// Rejecting unlinked claimShared retires both lr-loser-1 and lr-loser-2 and backfills MatchedLedgerRefs.
+	op, isolated, err := a.rejectPortraitClaimOp(claimShared, trOf("en", "en"))
+	if err != nil || isolated {
+		t.Fatalf("rejectPortraitClaimOp(unlinked): isolated=%v err=%v", isolated, err)
+	}
+	waitWarmMemoryPool(t, a)
+	if len(op.Claims) != 1 || !slices.Equal(op.Claims[0].MatchedLedgerRefs, []string{"lr-loser-1", "lr-loser-2"}) {
+		t.Fatalf("unlinked reject did not backfill MatchedLedgerRefs: %+v", op.Claims)
+	}
+
+	// Independently delete lr-loser-2, then undo op.
+	if err := a.led.Update(func(ls *ledger.State) (bool, error) {
+		delete(ls.Rules, "lr-loser-2")
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := a.undoRetirementOperation(context.Background(), op.ID)
+	if err != nil {
+		t.Fatalf("undoRetirementOperation: %v", err)
+	}
+	if !slices.Equal(res.RestoredRules, []string{"lr-loser-1"}) || len(res.RestoredClaims) != 0 {
+		t.Fatalf("unexpected undo restores: %+v", res)
+	}
+	foundClaimConflict := false
+	for _, c := range res.Conflicts {
+		if c.Kind == "claim" && c.ID == claimShared && c.Reason == ledger.ConflictLinkedRuleConflict {
+			foundClaimConflict = true
+		}
+	}
+	if !foundClaimConflict {
+		t.Fatalf("expected linked_rule_conflict for %s, got %+v", claimShared, res.Conflicts)
+	}
+	if clS, ok := a.portraitLoadedSnapshot().FindClaim(claimShared); !ok || clS.Status != entry.PortraitStatusRejected {
+		t.Fatalf("unlinked shared claim should remain rejected: ok=%v cl=%+v", ok, clS)
+	}
+
+	// Verify portrait tombstones did NOT leak ev-l1 onto restored live lr-loser-1, and portrait:refresh
+	// projects lr-loser-1 as confirmed while keeping claimShared rejected.
+	for _, ts := range a.sharedRejectedLineages() {
+		if ts.LedgerRef == "lr-loser-1" || (ts.LedgerRef == "" && slices.Contains(ts.EvidenceIDs, "ev-l1")) {
+			t.Fatalf("untargeted undo tombstone leaked ev-l1 / lr-loser-1: %+v", ts)
+		}
+	}
+	if _, handled, err := a.v4Action(context.Background(), &page{Open: "portrait"}, "portrait:refresh", nil, trOf("en", "en")); !handled || err != nil {
+		t.Fatalf("portrait:refresh after unlinked partial undo: handled=%v err=%v", handled, err)
+	}
+	waitWarmMemoryPool(t, a)
+	ptRefreshed := a.portraitLoadedSnapshot()
+	if cl1, ok := ptRefreshed.FindClaim(portrait.ClaimID(entry.PortraitDimGuardrails, loser1Text)); !ok || cl1.Status != entry.PortraitStatusConfirmed {
+		t.Fatalf("restored live lr-loser-1 was ghosted on refresh: ok=%v cl=%+v", ok, cl1)
+	}
+	if clS, ok := ptRefreshed.FindClaim(claimShared); !ok || clS.Status != entry.PortraitStatusRejected {
+		t.Fatalf("claimShared flipped on refresh after unlinked partial undo: ok=%v cl=%+v", ok, clS)
+	}
+}
+
+func TestUntargetedPortraitRejectScopesCollateralClaimRefsOnPartialUndo(t *testing.T) {
+	setupFixture := func(t *testing.T) (*app, string, string, string) {
+		t.Helper()
+		a := newV06PR2App(t)
+		const (
+			r1Text     = "Water ferns only at noon"
+			r2Text     = "Mist orchids only at midnight"
+			targetText = "Combine noon fern watering and midnight orchid misting routines"
+			c1Text     = "Noon watering keeps patio ferns thriving"
+			c2Text     = "Midnight misting shields indoor orchids from dry air"
+		)
+		seedBackingOwnerQuoteEntries(a, map[string]string{
+			"ev-a": r1Text,
+			"ev-b": r2Text,
+		})
+		a.c.St.Lock()
+		a.c.St.S.Entries["ev-target"] = &entry.Entry{
+			ID: "ev-target", Facet: entry.Persona, Grain: entry.Class, Type: "values",
+			Text: targetText, Status: entry.Stable, Count: 2, Last: "2026-12-01", Origin: entry.Behavior,
+			Members: []string{"ev-a", "ev-b"},
+			Evidence: []entry.Evidence{{
+				Source: entry.SrcAssistant, Ref: "chats/untargeted-target", Day: "2026-12-01",
+				Who: entry.WhoSelf, Role: "user", Quote: targetText, Authority: entry.AuthDirectSelfStatement,
+			}},
+		}
+		a.c.St.Unlock()
+
+		claimTarget := portrait.ClaimID(entry.PortraitDimValuesBeliefs, targetText)
+		claimC1 := portrait.ClaimID(entry.PortraitDimValuesBeliefs, c1Text)
+		claimC2 := portrait.ClaimID(entry.PortraitDimValuesBeliefs, c2Text)
+
+		if err := a.led.Update(func(ls *ledger.State) (bool, error) {
+			ls.Rules["lr-r1"] = &ledger.LedgerRule{
+				ID: "lr-r1", Kind: ledger.KindGuardrail, Scope: "global",
+				Text: r1Text, CompactText: r1Text, Status: ledger.StatusActive,
+				Origin: ledger.OriginUserAuthored, ConfirmedBy: "user", ConfirmedAt: "2026-12-01",
+				GuardrailExempt: true, EvidenceIDs: []string{"ev-a"}, EvidenceCount: 1,
+				FirstSeen: "2026-12-01", LastEvidenceAt: "2026-12-01",
+			}
+			ls.Rules["lr-r2"] = &ledger.LedgerRule{
+				ID: "lr-r2", Kind: ledger.KindGuardrail, Scope: "global",
+				Text: r2Text, CompactText: r2Text, Status: ledger.StatusActive,
+				Origin: ledger.OriginUserAuthored, ConfirmedBy: "user", ConfirmedAt: "2026-12-01",
+				GuardrailExempt: true, EvidenceIDs: []string{"ev-b"}, EvidenceCount: 1,
+				FirstSeen: "2026-12-01", LastEvidenceAt: "2026-12-01",
+			}
+			return true, nil
+		}); err != nil {
+			t.Fatalf("seed ledger: %v", err)
+		}
+
+		pt := portrait.New("en")
+		pt.GeneratedAt = "2026-12-01T08:00:00Z"
+		pt.DataThrough = "2026-12-01"
+		secV, _ := pt.Section(entry.PortraitDimValuesBeliefs)
+		secV.Claims = append(secV.Claims,
+			portrait.PortraitClaim{
+				ID: claimTarget, Dimension: entry.PortraitDimValuesBeliefs, Text: targetText,
+				Status: entry.PortraitStatusConfirmed, SourceKind: portrait.SourceSelfStatement,
+				Confidence:  portrait.ConfidenceHigh,
+				EvidenceIDs: []string{"ev-target", "ev-a", "ev-b"},
+				UpdatedAt:   "2026-12-01T08:00:00Z",
+			},
+			portrait.PortraitClaim{
+				ID: claimC1, Dimension: entry.PortraitDimValuesBeliefs, Text: c1Text,
+				Status: entry.PortraitStatusConfirmed, SourceKind: portrait.SourceUserEdited,
+				Confidence:  portrait.ConfidenceHigh,
+				UserEdit:    &entry.UserEdit{Text: c1Text, At: "2026-12-01T08:00:00Z"},
+				EvidenceIDs: []string{"ev-c1", "ev-a"},
+				UpdatedAt:   "2026-12-01T08:00:00Z",
+			},
+			portrait.PortraitClaim{
+				ID: claimC2, Dimension: entry.PortraitDimValuesBeliefs, Text: c2Text,
+				Status: entry.PortraitStatusConfirmed, SourceKind: portrait.SourceUserEdited,
+				Confidence:  portrait.ConfidenceHigh,
+				UserEdit:    &entry.UserEdit{Text: c2Text, At: "2026-12-01T08:00:00Z"},
+				EvidenceIDs: []string{"ev-c2", "ev-b"},
+				UpdatedAt:   "2026-12-01T08:00:00Z",
+			},
+		)
+		pt.Normalize()
+		if err := portrait.Save(a.c.St.Dir, pt); err != nil {
+			t.Fatalf("save portrait: %v", err)
+		}
+		a.setPortrait(pt)
+		return a, claimTarget, claimC1, claimC2
+	}
+
+	assertScopedClaimRefs := func(t *testing.T, op ledger.RetirementOperation, claimTarget, claimC1, claimC2 string) {
+		t.Helper()
+		byID := map[string]ledger.ClaimOpRecord{}
+		for _, rec := range op.Claims {
+			byID[rec.ClaimID] = rec
+		}
+		if len(byID) != 3 {
+			t.Fatalf("expected 3 rejected claims in op, got %d: %+v", len(byID), op.Claims)
+		}
+		if rec := byID[claimTarget]; rec.LedgerRef != "lr-r1" ||
+			!slices.Equal(rec.MatchedLedgerRefs, []string{"lr-r1", "lr-r2"}) ||
+			!slices.Equal(rec.EvidenceIDs, []string{"ev-a", "ev-b", "ev-target"}) {
+			t.Fatalf("target claim refs = (LedgerRef=%q, Matched=%v, Ev=%v), want (lr-r1, [lr-r1 lr-r2], [ev-a ev-b ev-target])",
+				rec.LedgerRef, rec.MatchedLedgerRefs, rec.EvidenceIDs)
+		}
+		if rec := byID[claimC1]; rec.LedgerRef != "lr-r1" ||
+			!slices.Equal(rec.MatchedLedgerRefs, []string{"lr-r1"}) ||
+			!slices.Equal(rec.EvidenceIDs, []string{"ev-a", "ev-c1"}) {
+			t.Fatalf("collateral C1 refs = (LedgerRef=%q, Matched=%v, Ev=%v), want (lr-r1, [lr-r1], [ev-a ev-c1])",
+				rec.LedgerRef, rec.MatchedLedgerRefs, rec.EvidenceIDs)
+		}
+		if rec := byID[claimC2]; rec.LedgerRef != "lr-r2" ||
+			!slices.Equal(rec.MatchedLedgerRefs, []string{"lr-r2"}) ||
+			!slices.Equal(rec.EvidenceIDs, []string{"ev-b", "ev-c2"}) {
+			t.Fatalf("collateral C2 refs = (LedgerRef=%q, Matched=%v, Ev=%v), want (lr-r2, [lr-r2], [ev-b ev-c2])",
+				rec.LedgerRef, rec.MatchedLedgerRefs, rec.EvidenceIDs)
+		}
+	}
+
+	for _, tc := range []struct {
+		name              string
+		blockRule         func(t *testing.T, a *app)
+		wantRestoredRule  string
+		wantRestoredEv    string
+		wantRestoredText  string
+		wantBlockedRule   string
+		wantBlockedReason string
+		wantRestoredClaim func(c1, c2 string) string
+		wantBlockedClaim  func(c1, c2 string) string
+	}{
+		{
+			name: "r2_edited_partial_undo_restores_c1_blocks_target_and_c2",
+			blockRule: func(t *testing.T, a *app) {
+				if err := a.led.Update(func(ls *ledger.State) (bool, error) {
+					if !ls.EditRuleText("lr-r2", "Mist orchids only on humid evenings", "2026-12-05") {
+						t.Fatal("EditRuleText(lr-r2) failed")
+					}
+					return true, nil
+				}); err != nil {
+					t.Fatalf("edit lr-r2: %v", err)
+				}
+			},
+			wantRestoredRule:  "lr-r1",
+			wantRestoredEv:    "ev-a",
+			wantRestoredText:  "Water ferns only at noon",
+			wantBlockedRule:   "lr-r2",
+			wantBlockedReason: ledger.ConflictEdited,
+			wantRestoredClaim: func(c1, _ string) string { return c1 },
+			wantBlockedClaim:  func(_, c2 string) string { return c2 },
+		},
+		{
+			name: "r2_re_retired_partial_undo_restores_c1_blocks_target_and_c2",
+			blockRule: func(t *testing.T, a *app) {
+				if _, err := a.retireLedgerRuleOp("lr-r2", trOf("en", "en")); err != nil {
+					t.Fatalf("re-retire lr-r2: %v", err)
+				}
+			},
+			wantRestoredRule:  "lr-r1",
+			wantRestoredEv:    "ev-a",
+			wantRestoredText:  "Water ferns only at noon",
+			wantBlockedRule:   "lr-r2",
+			wantBlockedReason: ledger.ConflictReRetired,
+			wantRestoredClaim: func(c1, _ string) string { return c1 },
+			wantBlockedClaim:  func(_, c2 string) string { return c2 },
+		},
+		{
+			name: "r1_deleted_partial_undo_restores_c2_blocks_target_and_c1",
+			blockRule: func(t *testing.T, a *app) {
+				if err := a.led.Update(func(ls *ledger.State) (bool, error) {
+					delete(ls.Rules, "lr-r1")
+					return true, nil
+				}); err != nil {
+					t.Fatalf("delete lr-r1: %v", err)
+				}
+			},
+			wantRestoredRule:  "lr-r2",
+			wantRestoredEv:    "ev-b",
+			wantRestoredText:  "Mist orchids only at midnight",
+			wantBlockedRule:   "lr-r1",
+			wantBlockedReason: ledger.ConflictDeleted,
+			wantRestoredClaim: func(_, c2 string) string { return c2 },
+			wantBlockedClaim:  func(c1, _ string) string { return c1 },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, claimTarget, claimC1, claimC2 := setupFixture(t)
+
+			op, isolated, err := a.rejectPortraitClaimOp(claimTarget, trOf("en", "en"))
+			if err != nil || isolated {
+				t.Fatalf("rejectPortraitClaimOp(target): isolated=%v err=%v", isolated, err)
+			}
+			waitWarmMemoryPool(t, a)
+			assertScopedClaimRefs(t, op, claimTarget, claimC1, claimC2)
+
+			// Verify persisted op on disk matches scoped refs too.
+			diskLed, err := ledger.LoadState(a.c.St.Dir)
+			if err != nil {
+				t.Fatalf("ledger.LoadState: %v", err)
+			}
+			persistedOp, ok := diskLed.FindRetirementOp(op.ID)
+			if !ok {
+				t.Fatalf("persisted op %s missing on disk", op.ID)
+			}
+			assertScopedClaimRefs(t, persistedOp, claimTarget, claimC1, claimC2)
+
+			tc.blockRule(t, a)
+			waitWarmMemoryPool(t, a)
+
+			res, err := a.undoRetirementOperation(context.Background(), op.ID)
+			if err != nil {
+				t.Fatalf("undoRetirementOperation: %v", err)
+			}
+			wantRestoredCl := tc.wantRestoredClaim(claimC1, claimC2)
+			wantBlockedCl := tc.wantBlockedClaim(claimC1, claimC2)
+
+			if !slices.Equal(res.RestoredRules, []string{tc.wantRestoredRule}) {
+				t.Fatalf("RestoredRules = %v, want [%s]", res.RestoredRules, tc.wantRestoredRule)
+			}
+			if !slices.Equal(res.RestoredClaims, []string{wantRestoredCl}) {
+				t.Fatalf("RestoredClaims = %v, want [%s] (conflicts=%+v)", res.RestoredClaims, wantRestoredCl, res.Conflicts)
+			}
+			hasRuleConflict := false
+			hasTargetConflict := false
+			hasBlockedClaimConflict := false
+			for _, c := range res.Conflicts {
+				switch {
+				case c.Kind == "rule" && c.ID == tc.wantBlockedRule && c.Reason == tc.wantBlockedReason:
+					hasRuleConflict = true
+				case c.Kind == "claim" && c.ID == claimTarget && c.Reason == ledger.ConflictLinkedRuleConflict:
+					hasTargetConflict = true
+				case c.Kind == "claim" && c.ID == wantBlockedCl && c.Reason == ledger.ConflictLinkedRuleConflict:
+					hasBlockedClaimConflict = true
+				default:
+					t.Fatalf("unexpected conflict %+v in %+v", c, res.Conflicts)
+				}
+			}
+			if !hasRuleConflict || !hasTargetConflict || !hasBlockedClaimConflict {
+				t.Fatalf("missing expected conflicts: rule=%v target=%v blockedClaim=%v all=%+v",
+					hasRuleConflict, hasTargetConflict, hasBlockedClaimConflict, res.Conflicts)
+			}
+
+			ptAfter := a.portraitLoadedSnapshot()
+			if cl, ok := ptAfter.FindClaim(wantRestoredCl); !ok || cl.Status != entry.PortraitStatusConfirmed {
+				t.Fatalf("unblocked collateral claim did not restore: ok=%v cl=%+v", ok, cl)
+			}
+			if cl, ok := ptAfter.FindClaim(claimTarget); !ok || cl.Status != entry.PortraitStatusRejected {
+				t.Fatalf("target claim should remain rejected: ok=%v cl=%+v", ok, cl)
+			}
+			if cl, ok := ptAfter.FindClaim(wantBlockedCl); !ok || cl.Status != entry.PortraitStatusRejected {
+				t.Fatalf("blocked collateral claim should remain rejected: ok=%v cl=%+v", ok, cl)
+			}
+
+			// Verify portrait:refresh preserves restored unlinked collateral claim (with its shared
+			// evidence intact) and restored rule without cross-rule contamination.
+			if _, handled, err := a.v4Action(context.Background(), &page{Open: "portrait"}, "portrait:refresh", nil, trOf("en", "en")); !handled || err != nil {
+				t.Fatalf("portrait:refresh: handled=%v err=%v", handled, err)
+			}
+			waitWarmMemoryPool(t, a)
+			ptRefreshed := a.portraitLoadedSnapshot()
+			clRestored, okRestored := ptRefreshed.FindClaim(wantRestoredCl)
+			if !okRestored || clRestored.Status != entry.PortraitStatusConfirmed {
+				t.Fatalf("restored collateral claim regressed after portrait:refresh: ok=%v cl=%+v", okRestored, clRestored)
+			}
+			if !slices.Contains(portrait.ClaimBaseEvidenceIDs(clRestored), tc.wantRestoredEv) {
+				t.Fatalf("restored collateral claim lost shared evidence %q after portrait:refresh: %v", tc.wantRestoredEv, clRestored.EvidenceIDs)
+			}
+			if cl, ok := ptRefreshed.FindClaim(portrait.ClaimID(entry.PortraitDimGuardrails, tc.wantRestoredText)); !ok || cl.Status != entry.PortraitStatusConfirmed {
+				t.Fatalf("restored rule guardrail claim regressed after portrait:refresh: ok=%v cl=%+v", ok, cl)
+			}
+			if cl, ok := ptRefreshed.FindClaim(claimTarget); !ok || cl.Status != entry.PortraitStatusRejected {
+				t.Fatalf("target claim flipped after portrait:refresh: ok=%v cl=%+v", ok, cl)
+			}
+			if cl, ok := ptRefreshed.FindClaim(wantBlockedCl); ok && cl.Status != entry.PortraitStatusRejected {
+				t.Fatalf("blocked collateral claim resurrected after portrait:refresh: ok=%v cl=%+v", ok, cl)
+			}
+		})
+	}
+
+	t.Run("duplicate_target_text_sibling_stays_blocked_on_partial_undo_and_refresh", func(t *testing.T) {
+		a, claimTarget, claimC1, claimC2 := setupFixture(t)
+		const targetText = "Combine noon fern watering and midnight orchid misting routines"
+		claimDup := portrait.ClaimID(entry.PortraitDimNonWorkInterests, targetText)
+		if err := a.mutatePortrait(func(_ *store.State, pt *portrait.Portrait, _ string) (bool, error) {
+			secN, _ := pt.Section(entry.PortraitDimNonWorkInterests)
+			secN.Claims = append(secN.Claims, portrait.PortraitClaim{
+				ID: claimDup, Dimension: entry.PortraitDimNonWorkInterests, Text: targetText,
+				Status: entry.PortraitStatusConfirmed, SourceKind: portrait.SourceUserEdited,
+				Confidence:  portrait.ConfidenceHigh,
+				UserEdit:    &entry.UserEdit{Text: targetText, At: "2026-12-01T08:00:00Z"},
+				EvidenceIDs: []string{"ev-dup", "ev-a"},
+				UpdatedAt:   "2026-12-01T08:00:00Z",
+			})
+			pt.Normalize()
+			return true, nil
+		}); err != nil {
+			t.Fatalf("seed duplicate-text sibling: %v", err)
+		}
+
+		op, isolated, err := a.rejectPortraitClaimOp(claimTarget, trOf("en", "en"))
+		if err != nil || isolated {
+			t.Fatalf("rejectPortraitClaimOp(target): isolated=%v err=%v", isolated, err)
+		}
+		waitWarmMemoryPool(t, a)
+
+		if err := a.led.Update(func(ls *ledger.State) (bool, error) {
+			if !ls.EditRuleText("lr-r2", "Mist orchids only on humid evenings", "2026-12-05") {
+				t.Fatal("EditRuleText(lr-r2) failed")
+			}
+			return true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		res, err := a.undoRetirementOperation(context.Background(), op.ID)
+		if err != nil {
+			t.Fatalf("undoRetirementOperation: %v", err)
+		}
+		if !slices.Equal(res.RestoredRules, []string{"lr-r1"}) || !slices.Equal(res.RestoredClaims, []string{claimC1}) {
+			t.Fatalf("unexpected restores: %+v", res)
+		}
+		foundDupConflict := false
+		for _, c := range res.Conflicts {
+			if c.Kind == "claim" && c.ID == claimDup && c.Reason == ledger.ConflictLinkedRuleConflict {
+				foundDupConflict = true
+			}
+		}
+		if !foundDupConflict {
+			t.Fatalf("duplicate-text sibling %s should report linked_rule_conflict alongside target, got %+v", claimDup, res.Conflicts)
+		}
+		ptAfter := a.portraitLoadedSnapshot()
+		if cl, ok := ptAfter.FindClaim(claimDup); !ok || cl.Status != entry.PortraitStatusRejected {
+			t.Fatalf("duplicate-text sibling should stay rejected: ok=%v cl=%+v", ok, cl)
+		}
+		if cl, ok := ptAfter.FindClaim(claimC1); !ok || cl.Status != entry.PortraitStatusConfirmed {
+			t.Fatalf("unrelated C1 should restore: ok=%v cl=%+v", ok, cl)
+		}
+		if cl, ok := ptAfter.FindClaim(claimC2); !ok || cl.Status != entry.PortraitStatusRejected {
+			t.Fatalf("C2 linked to lr-r2 should stay rejected: ok=%v cl=%+v", ok, cl)
+		}
+
+		if _, handled, err := a.v4Action(context.Background(), &page{Open: "portrait"}, "portrait:refresh", nil, trOf("en", "en")); !handled || err != nil {
+			t.Fatalf("portrait:refresh: handled=%v err=%v", handled, err)
+		}
+		waitWarmMemoryPool(t, a)
+		ptRefreshed := a.portraitLoadedSnapshot()
+		if cl, ok := ptRefreshed.FindClaim(claimC1); !ok || cl.Status != entry.PortraitStatusConfirmed {
+			t.Fatalf("C1 regressed after refresh: ok=%v cl=%+v", ok, cl)
+		}
+		if cl, ok := ptRefreshed.FindClaim(claimDup); ok && cl.Status != entry.PortraitStatusRejected {
+			t.Fatalf("claimDup resurrected after refresh: ok=%v cl=%+v", ok, cl)
+		}
+		if !ptRefreshed.IsLineageTombstoned("", nil, targetText) {
+			t.Fatalf("targetText tombstone missing after refresh: %+v", ptRefreshed.RejectedLineages)
+		}
+		if ptRefreshed.IsLineageTombstoned("", []string{"ev-a"}, "Noon watering keeps patio ferns thriving") {
+			t.Fatalf("ev-a leaked into tombstone after refresh: %+v", ptRefreshed.RejectedLineages)
+		}
+	})
+
+	t.Run("deleted_rule_matching_target_text_preserves_unlinked_collateral_claim_on_refresh", func(t *testing.T) {
+		a := newV06PR2App(t)
+		const (
+			r1Text = "Water ferns only at noon"
+			r2Text = "Mist orchids only at midnight"
+			c2Text = "Keep a dedicated midnight cadence for orchid misting"
+			c0Text = "Greenhouse journal tracks seasonal shifts"
+		)
+		seedBackingOwnerQuoteEntries(a, map[string]string{
+			"ev-a": r1Text,
+			"ev-b": r2Text,
+		})
+		a.c.St.Lock()
+		a.c.St.S.Entries["ev-target"] = &entry.Entry{
+			ID: "ev-target", Facet: entry.Persona, Grain: entry.Class, Type: "values",
+			Text: r1Text, Status: entry.Stable, Count: 2, Last: "2026-12-01", Origin: entry.Behavior,
+			Members: []string{"ev-a", "ev-b"},
+			Evidence: []entry.Evidence{{
+				Source: entry.SrcAssistant, Ref: "chats/untargeted-same-text", Day: "2026-12-01",
+				Who: entry.WhoSelf, Role: "user", Quote: r1Text, Authority: entry.AuthDirectSelfStatement,
+			}},
+		}
+		a.c.St.Unlock()
+
+		claimTarget := portrait.ClaimID(entry.PortraitDimValuesBeliefs, r1Text)
+		claimC2 := portrait.ClaimID(entry.PortraitDimValuesBeliefs, c2Text)
+		claimC0 := portrait.ClaimID(entry.PortraitDimValuesBeliefs, c0Text)
+
+		if err := a.led.Update(func(ls *ledger.State) (bool, error) {
+			ls.Rules["lr-r1"] = &ledger.LedgerRule{
+				ID: "lr-r1", Kind: ledger.KindGuardrail, Scope: "global",
+				Text: r1Text, CompactText: r1Text, Status: ledger.StatusActive,
+				Origin: ledger.OriginUserAuthored, ConfirmedBy: "user", ConfirmedAt: "2026-12-01",
+				GuardrailExempt: true, EvidenceIDs: []string{"ev-a"}, EvidenceCount: 1,
+				FirstSeen: "2026-12-01", LastEvidenceAt: "2026-12-01",
+			}
+			ls.Rules["lr-r2"] = &ledger.LedgerRule{
+				ID: "lr-r2", Kind: ledger.KindGuardrail, Scope: "global",
+				Text: r2Text, CompactText: r2Text, Status: ledger.StatusActive,
+				Origin: ledger.OriginUserAuthored, ConfirmedBy: "user", ConfirmedAt: "2026-12-01",
+				GuardrailExempt: true, EvidenceIDs: []string{"ev-b"}, EvidenceCount: 1,
+				FirstSeen: "2026-12-01", LastEvidenceAt: "2026-12-01",
+			}
+			return true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		pt := portrait.New("en")
+		pt.GeneratedAt = "2026-12-01T08:00:00Z"
+		pt.DataThrough = "2026-12-01"
+		secV, _ := pt.Section(entry.PortraitDimValuesBeliefs)
+		secV.Claims = append(secV.Claims,
+			portrait.PortraitClaim{
+				ID: claimTarget, Dimension: entry.PortraitDimValuesBeliefs, Text: r1Text,
+				Status: entry.PortraitStatusConfirmed, SourceKind: portrait.SourceSelfStatement,
+				Confidence: portrait.ConfidenceHigh, EvidenceIDs: []string{"ev-target", "ev-a", "ev-b"},
+				UpdatedAt: "2026-12-01T08:00:00Z",
+			},
+			portrait.PortraitClaim{
+				ID: claimC2, Dimension: entry.PortraitDimValuesBeliefs, Text: c2Text,
+				Status: entry.PortraitStatusConfirmed, SourceKind: portrait.SourceUserEdited,
+				Confidence:  portrait.ConfidenceHigh,
+				UserEdit:    &entry.UserEdit{Text: c2Text, At: "2026-12-01T08:00:00Z"},
+				EvidenceIDs: []string{"ev-c2", "ev-b"},
+				UpdatedAt:   "2026-12-01T08:00:00Z",
+			},
+			portrait.PortraitClaim{
+				ID: claimC0, Dimension: entry.PortraitDimValuesBeliefs, Text: c0Text,
+				Status: entry.PortraitStatusConfirmed, SourceKind: portrait.SourceUserEdited,
+				Confidence:  portrait.ConfidenceHigh,
+				UserEdit:    &entry.UserEdit{Text: c0Text, At: "2026-12-01T08:00:00Z"},
+				EvidenceIDs: []string{"ev-c0", "ev-target"},
+				UpdatedAt:   "2026-12-01T08:00:00Z",
+			},
+		)
+		pt.Normalize()
+		if err := portrait.Save(a.c.St.Dir, pt); err != nil {
+			t.Fatal(err)
+		}
+		a.setPortrait(pt)
+
+		op, isolated, err := a.rejectPortraitClaimOp(claimTarget, trOf("en", "en"))
+		if err != nil || isolated {
+			t.Fatalf("rejectPortraitClaimOp: isolated=%v err=%v", isolated, err)
+		}
+		waitWarmMemoryPool(t, a)
+
+		// Delete lr-r1 (whose text equals claimTarget.Text), then undo op.
+		if err := a.led.Update(func(ls *ledger.State) (bool, error) {
+			delete(ls.Rules, "lr-r1")
+			return true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		res, err := a.undoRetirementOperation(context.Background(), op.ID)
+		if err != nil {
+			t.Fatalf("undoRetirementOperation: %v", err)
+		}
+		if !slices.Equal(res.RestoredRules, []string{"lr-r2"}) ||
+			!slices.Contains(res.RestoredClaims, claimC2) ||
+			!slices.Contains(res.RestoredClaims, claimC0) ||
+			len(res.RestoredClaims) != 2 {
+			t.Fatalf("unexpected undo restores: %+v", res)
+		}
+
+		if _, handled, err := a.v4Action(context.Background(), &page{Open: "portrait"}, "portrait:refresh", nil, trOf("en", "en")); !handled || err != nil {
+			t.Fatalf("portrait:refresh: handled=%v err=%v", handled, err)
+		}
+		waitWarmMemoryPool(t, a)
+		ptRefreshed := a.portraitLoadedSnapshot()
+		clC2, okC2 := ptRefreshed.FindClaim(claimC2)
+		if !okC2 || clC2.Status != entry.PortraitStatusConfirmed {
+			t.Fatalf("unlinked restored C2 was cross-infected on refresh after deleting rule with target text: ok=%v cl=%+v tombstones=%+v",
+				okC2, clC2, ptRefreshed.RejectedLineages)
+		}
+		if !slices.Contains(portrait.ClaimBaseEvidenceIDs(clC2), "ev-b") {
+			t.Fatalf("restored C2 lost shared evidence ev-b on refresh: %v", clC2.EvidenceIDs)
+		}
+		if clC0, okC0 := ptRefreshed.FindClaim(claimC0); !okC0 || clC0.Status != entry.PortraitStatusConfirmed {
+			t.Fatalf("portrait-only C0 sharing ev-target regressed on refresh after deleting rule with target text: ok=%v cl=%+v tombstones=%+v",
+				okC0, clC0, ptRefreshed.RejectedLineages)
+		}
+		if clT, okT := ptRefreshed.FindClaim(claimTarget); !okT || clT.Status != entry.PortraitStatusRejected {
+			t.Fatalf("claimTarget flipped after refresh: ok=%v cl=%+v", okT, clT)
+		}
+	})
+
+	t.Run("legacy_persisted_op_without_evidence_ids_undoes_cleanly", func(t *testing.T) {
+		a, claimTarget, claimC1, claimC2 := setupFixture(t)
+		op, isolated, err := a.rejectPortraitClaimOp(claimTarget, trOf("en", "en"))
+		if err != nil || isolated {
+			t.Fatalf("rejectPortraitClaimOp: isolated=%v err=%v", isolated, err)
+		}
+		waitWarmMemoryPool(t, a)
+
+		// Rewrite persisted ledger-state.json stripping "evidence_ids" from retirement_ops[].claims[]
+		// to simulate an operation persisted before EvidenceIDs was added.
+		statePath := filepath.Join(a.c.St.Dir, ledger.File)
+		raw, err := os.ReadFile(statePath)
+		if err != nil {
+			t.Fatalf("read ledger-state.json: %v", err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("unmarshal ledger-state.json: %v", err)
+		}
+		opsAny, _ := doc["retirement_ops"].([]any)
+		if len(opsAny) == 0 {
+			t.Fatal("expected retirement_ops in persisted JSON")
+		}
+		for _, item := range opsAny {
+			m, _ := item.(map[string]any)
+			claimsAny, _ := m["claims"].([]any)
+			for _, ci := range claimsAny {
+				cm, _ := ci.(map[string]any)
+				delete(cm, "evidence_ids")
+			}
+		}
+		rewritten, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatalf("marshal legacy ledger-state.json: %v", err)
+		}
+		if err := os.WriteFile(statePath, rewritten, 0o600); err != nil {
+			t.Fatalf("write legacy ledger-state.json: %v", err)
+		}
+		reopened, err := ledger.Open(a.c.St.Dir)
+		if err != nil {
+			t.Fatalf("ledger.Open: %v", err)
+		}
+		a.led = reopened
+
+		res, err := a.undoRetirementOperation(context.Background(), op.ID)
+		if err != nil {
+			t.Fatalf("undoRetirementOperation on legacy persisted op: %v", err)
+		}
+		if len(res.Conflicts) != 0 ||
+			!slices.Equal(res.RestoredRules, []string{"lr-r1", "lr-r2"}) ||
+			len(res.RestoredClaims) != 3 ||
+			!slices.Contains(res.RestoredClaims, claimTarget) ||
+			!slices.Contains(res.RestoredClaims, claimC1) ||
+			!slices.Contains(res.RestoredClaims, claimC2) {
+			t.Fatalf("legacy persisted op undo mismatch: %+v", res)
+		}
+	})
+
+	t.Run("portrait_only_collateral_sharing_target_evidence_survives_refresh", func(t *testing.T) {
+		a, claimTarget, claimC1, _ := setupFixture(t)
+		const c0Text = "Greenhouse reflections belong in morning journals"
+		claimC0 := portrait.ClaimID(entry.PortraitDimValuesBeliefs, c0Text)
+		if err := a.mutatePortrait(func(_ *store.State, pt *portrait.Portrait, _ string) (bool, error) {
+			secV, _ := pt.Section(entry.PortraitDimValuesBeliefs)
+			secV.Claims = append(secV.Claims, portrait.PortraitClaim{
+				ID: claimC0, Dimension: entry.PortraitDimValuesBeliefs, Text: c0Text,
+				Status: entry.PortraitStatusConfirmed, SourceKind: portrait.SourceUserEdited,
+				Confidence:  portrait.ConfidenceHigh,
+				UserEdit:    &entry.UserEdit{Text: c0Text, At: "2026-12-01T08:00:00Z"},
+				EvidenceIDs: []string{"ev-c0", "ev-target"},
+				UpdatedAt:   "2026-12-01T08:00:00Z",
+			})
+			pt.Normalize()
+			return true, nil
+		}); err != nil {
+			t.Fatalf("seed claimC0: %v", err)
+		}
+
+		op, isolated, err := a.rejectPortraitClaimOp(claimTarget, trOf("en", "en"))
+		if err != nil || isolated {
+			t.Fatalf("rejectPortraitClaimOp(target): isolated=%v err=%v", isolated, err)
+		}
+		waitWarmMemoryPool(t, a)
+		for _, rec := range op.Claims {
+			if rec.ClaimID == claimC0 && (rec.LedgerRef != "" || len(rec.MatchedLedgerRefs) != 0) {
+				t.Fatalf("portrait-only collateral claimC0 should have no ledger refs, got %+v", rec)
+			}
+		}
+
+		if err := a.led.Update(func(ls *ledger.State) (bool, error) {
+			if !ls.EditRuleText("lr-r2", "Mist orchids only on humid evenings", "2026-12-05") {
+				t.Fatal("EditRuleText(lr-r2) failed")
+			}
+			return true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		res, err := a.undoRetirementOperation(context.Background(), op.ID)
+		if err != nil {
+			t.Fatalf("undoRetirementOperation: %v", err)
+		}
+		if !slices.Contains(res.RestoredClaims, claimC0) || !slices.Contains(res.RestoredClaims, claimC1) {
+			t.Fatalf("expected claimC0 and claimC1 restored, got %+v", res)
+		}
+
+		// portrait:refresh must NOT enrich claimTarget's text-only tombstone with ev-target and re-reject claimC0.
+		if _, handled, err := a.v4Action(context.Background(), &page{Open: "portrait"}, "portrait:refresh", nil, trOf("en", "en")); !handled || err != nil {
+			t.Fatalf("portrait:refresh: handled=%v err=%v", handled, err)
+		}
+		waitWarmMemoryPool(t, a)
+		ptRefreshed := a.portraitLoadedSnapshot()
+		if cl0, ok := ptRefreshed.FindClaim(claimC0); !ok || cl0.Status != entry.PortraitStatusConfirmed {
+			t.Fatalf("portrait-only collateral claimC0 regressed after portrait:refresh: ok=%v cl=%+v tombstones=%+v",
+				ok, cl0, ptRefreshed.RejectedLineages)
+		}
+		if ptRefreshed.IsLineageTombstoned("", []string{"ev-target"}, c0Text) {
+			t.Fatalf("ev-target leaked into tombstone on portrait:refresh: %+v", ptRefreshed.RejectedLineages)
+		}
+	})
+
+	t.Run("restored_kind_rule_and_collateral_claim_survive_refresh_without_tombstone_leak", func(t *testing.T) {
+		a := newV06PR2App(t)
+		const (
+			r1Text     = "Water ferns only at noon"
+			r2Text     = "Mist orchids only at midnight"
+			targetText = "Combine noon fern watering and midnight orchid misting routines"
+			c1Text     = "Noon watering keeps patio ferns thriving"
+		)
+		a.c.St.Lock()
+		a.c.St.S.Entries["ev-a"] = &entry.Entry{
+			ID: "ev-a", Facet: entry.Persona, Grain: entry.Class, Type: "values",
+			Text: targetText, Status: entry.Stable, Count: 2, Last: "2026-12-01", Origin: entry.Behavior,
+			Evidence: []entry.Evidence{{
+				Source: entry.SrcAssistant, Ref: "chats/kind-rule-ev-a", Day: "2026-12-01",
+				Who: entry.WhoSelf, Role: "user", Quote: targetText, Authority: entry.AuthDirectSelfStatement,
+			}},
+		}
+		a.c.St.S.Entries["ev-b"] = &entry.Entry{
+			ID: "ev-b", Facet: entry.Judgement, Grain: entry.Action, Type: "decision",
+			Text: r2Text, Status: entry.Candidate, Count: 1, Last: "2026-12-01",
+			Evidence: []entry.Evidence{{
+				Source: entry.SrcAssistant, Ref: "chats/kind-rule-ev-b", Day: "2026-12-01",
+				Who: entry.WhoSelf, Role: "user", Quote: r2Text, Authority: entry.AuthDirectSelfStatement,
+			}},
+		}
+		a.c.St.Unlock()
+
+		claimTarget := portrait.ClaimID(entry.PortraitDimValuesBeliefs, targetText)
+		claimC1 := portrait.ClaimID(entry.PortraitDimValuesBeliefs, c1Text)
+
+		if err := a.led.Update(func(ls *ledger.State) (bool, error) {
+			ls.Rules["lr-r1"] = &ledger.LedgerRule{
+				ID: "lr-r1", Kind: ledger.KindRule, Scope: "global",
+				Text: r1Text, CompactText: r1Text, Status: ledger.StatusActive,
+				Origin: ledger.OriginUserAuthored, ConfirmedBy: "user", ConfirmedAt: "2026-12-01",
+				EvidenceIDs: []string{"ev-a"}, EvidenceCount: 1,
+				FirstSeen: "2026-12-01", LastEvidenceAt: "2026-12-01",
+			}
+			ls.Rules["lr-r2"] = &ledger.LedgerRule{
+				ID: "lr-r2", Kind: ledger.KindRule, Scope: "global",
+				Text: r2Text, CompactText: r2Text, Status: ledger.StatusActive,
+				Origin: ledger.OriginUserAuthored, ConfirmedBy: "user", ConfirmedAt: "2026-12-01",
+				EvidenceIDs: []string{"ev-b"}, EvidenceCount: 1,
+				FirstSeen: "2026-12-01", LastEvidenceAt: "2026-12-01",
+			}
+			return true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		pt := portrait.New("en")
+		pt.GeneratedAt = "2026-12-01T08:00:00Z"
+		pt.DataThrough = "2026-12-01"
+		secV, _ := pt.Section(entry.PortraitDimValuesBeliefs)
+		secV.Claims = append(secV.Claims,
+			portrait.PortraitClaim{
+				ID: claimTarget, Dimension: entry.PortraitDimValuesBeliefs, Text: targetText,
+				Status: entry.PortraitStatusConfirmed, SourceKind: portrait.SourceSelfStatement,
+				Confidence: portrait.ConfidenceHigh, EvidenceIDs: []string{"ev-a", "ev-b"},
+				UpdatedAt: "2026-12-01T08:00:00Z",
+			},
+			portrait.PortraitClaim{
+				ID: claimC1, Dimension: entry.PortraitDimValuesBeliefs, Text: c1Text,
+				Status: entry.PortraitStatusConfirmed, SourceKind: portrait.SourceUserEdited,
+				Confidence:  portrait.ConfidenceHigh,
+				UserEdit:    &entry.UserEdit{Text: c1Text, At: "2026-12-01T08:00:00Z"},
+				EvidenceIDs: []string{"ev-c1", "ev-a"},
+				UpdatedAt:   "2026-12-01T08:00:00Z",
+			},
+		)
+		pt.Normalize()
+		if err := portrait.Save(a.c.St.Dir, pt); err != nil {
+			t.Fatal(err)
+		}
+		a.setPortrait(pt)
+
+		op, isolated, err := a.rejectPortraitClaimOp(claimTarget, trOf("en", "en"))
+		if err != nil || isolated {
+			t.Fatalf("rejectPortraitClaimOp(target): isolated=%v err=%v", isolated, err)
+		}
+		waitWarmMemoryPool(t, a)
+
+		if err := a.led.Update(func(ls *ledger.State) (bool, error) {
+			if !ls.EditRuleText("lr-r2", "Mist orchids only on humid evenings", "2026-12-05") {
+				t.Fatal("EditRuleText(lr-r2) failed")
+			}
+			return true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		res, err := a.undoRetirementOperation(context.Background(), op.ID)
+		if err != nil {
+			t.Fatalf("undoRetirementOperation: %v", err)
+		}
+		if !slices.Equal(res.RestoredRules, []string{"lr-r1"}) || !slices.Equal(res.RestoredClaims, []string{claimC1}) {
+			t.Fatalf("unexpected KindRule partial undo result: %+v", res)
+		}
+
+		if _, handled, err := a.v4Action(context.Background(), &page{Open: "portrait"}, "portrait:refresh", nil, trOf("en", "en")); !handled || err != nil {
+			t.Fatalf("portrait:refresh: handled=%v err=%v", handled, err)
+		}
+		waitWarmMemoryPool(t, a)
+		ptRefreshed := a.portraitLoadedSnapshot()
+		if cl1, ok := ptRefreshed.FindClaim(claimC1); !ok || cl1.Status != entry.PortraitStatusConfirmed {
+			t.Fatalf("KindRule collateral claimC1 regressed after portrait:refresh: ok=%v cl=%+v tombstones=%+v",
+				ok, cl1, ptRefreshed.RejectedLineages)
+		}
+		for _, ts := range a.sharedRejectedLineages() {
+			if ts.LedgerRef == "" && slices.Contains(ts.EvidenceIDs, "ev-a") {
+				t.Fatalf("portrait:refresh leaked ev-a into sharedRejectedLineages, ghosting KindRule lr-r1: %+v", ts)
+			}
+		}
+	})
+}
