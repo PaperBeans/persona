@@ -484,7 +484,7 @@ func TestUserCheckAmongOtherWriters(t *testing.T) {
 	})
 }
 
-// Orders that failed once, kept as they were found.
+// Fixed orders beside the random ones. Each goes wrong when the projection does not know of the owner's check.
 func TestUserCheckKnownOrders(t *testing.T) {
 	for _, tc := range []struct {
 		seats, rework bool
