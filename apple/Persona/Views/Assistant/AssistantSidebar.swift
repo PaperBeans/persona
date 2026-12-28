@@ -807,11 +807,14 @@ struct AssistantSidebar: View {
     @Environment(\.shell) private var shell
     #if os(iOS)
     @Environment(\.duoRegularWindow) private var duoRegularWindow
+    @Environment(\.duoExpandedSafeBottom) private var duoExpandedSafeBottom
     /// True only when rendered as a regular-width sidebar column (unfolded Duo / iPad); strictly false on compact
     /// phone drawers and Duo outer folded cover screens so compact keeps `origin/main` verbatim.
     private var isDuoRegularSidebar: Bool { duoRegularWindow && drawer == nil }
+    private var duoLandscapeSafeBottom: CGFloat? { isDuoRegularSidebar ? duoExpandedSafeBottom : nil }
     #else
     private var isDuoRegularSidebar: Bool { false }
+    private var duoLandscapeSafeBottom: CGFloat? { nil }
     #endif
     var current: SessionKey?
     var open: (SessionKey) -> Void
@@ -1226,7 +1229,7 @@ struct AssistantSidebar: View {
                 duoGridMoreMenu(knowledgeInGrid: showsKnowledgeInGrid)
             }
             .padding(.horizontal, Theme.Space.xxs)
-            .padding(.top, Theme.Space.xxs)
+            .padding(.top, Theme.Space.xs)
             .padding(.bottom, Theme.Space.s)
             Divider()
                 .padding(.horizontal, Theme.Space.s)
@@ -1246,28 +1249,21 @@ struct AssistantSidebar: View {
             action()
         } label: {
             VStack(spacing: Theme.Space.xxs) {
-                ZStack(alignment: .topTrailing) {
-                    Theme.Icon.image(symbol)
-                        .resizable()
-                        .scaledToFit()
-                        .fontWeight(.regular)
-                        .foregroundStyle(selected ? Color.primary : Color.secondary)
-                        .scaledFrame(width: Theme.Size.iconXS, height: Theme.Size.iconXS)
-                        .padding(.horizontal, Theme.Space.xs)
-                        .padding(.top, Theme.Space.xxs)
-                    if let badge, badge > 0 {
-                        Text("\(badge)")
-                            .font(Theme.Font.labelStrong)
-                            .monospacedDigit()
-                            .foregroundStyle(Theme.accent)
-                            .padding(.horizontal, Theme.Space.xs)
-                            .padding(.vertical, Theme.Space.xxs)
-                            .scaledFrame(minWidth: Theme.Size.badge)
-                            .background(Theme.accentTint, in: Capsule())
-                            .overlay(Capsule().stroke(UnifiedSidebar.columnColor, lineWidth: Theme.Size.lineMedium))
-                            .offset(x: Theme.Space.s, y: -Theme.Space.xs)
+                Theme.Icon.image(symbol)
+                    .resizable()
+                    .scaledToFit()
+                    .fontWeight(.regular)
+                    .foregroundStyle(selected ? Color.primary : Color.secondary)
+                    .scaledFrame(width: Theme.Size.iconXS, height: Theme.Size.iconXS)
+                    .scaledFrame(width: Theme.Size.well, height: Theme.Size.iconL, alignment: .bottom)
+                    .overlay(alignment: .topTrailing) {
+                        if let badge, badge > 0 {
+                            TabBarCount(count: badge, ring: UnifiedSidebar.columnColor)
+                                .tabBarBadgeSpot()
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
                     }
-                }
                 Text(title)
                     .font(selected ? Theme.Font.labelMedium : Theme.Font.label)
                     .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.75))
@@ -1275,7 +1271,8 @@ struct AssistantSidebar: View {
                     .minimumScaleFactor(0.75)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, Theme.Space.xs)
+            .padding(.top, Theme.Space.s)
+            .padding(.bottom, Theme.Space.xs)
             .scaledFrame(minHeight: Theme.Sidebar.row)
             .background {
                 if selected {
@@ -3379,7 +3376,7 @@ extension AssistantSidebar {
             .lineLimit(1)
             .fixedSize()
             .padding(.horizontal, isDuoRegularSidebar ? Theme.Space.l : Theme.Space.xl)
-            .scaledFrame(height: isDuoRegularSidebar ? Theme.Size.avatar : Theme.Size.avatarL)
+            .scaledFrame(height: isDuoRegularSidebar ? Theme.Size.tapTarget : Theme.Size.avatarL)
             .background(Theme.accent, in: .capsule)
             .contentShape(.capsule)
     }
@@ -3390,7 +3387,7 @@ extension AssistantSidebar {
             ThemedIcon(symbol)
                 .font(Theme.Font.heading)
                 .foregroundStyle(ink)
-                .tapTargetFrame(drawn: Theme.Size.avatarL)
+                .tapTargetFrame(drawn: isDuoRegularSidebar ? Theme.Size.tapTarget : Theme.Size.avatarL)
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
@@ -3450,7 +3447,11 @@ extension AssistantSidebar {
             }
         }
         .padding(.horizontal, isDuoRegularSidebar ? Theme.Space.m : Theme.Space.xl)
-        .padding(.vertical, isDuoRegularSidebar ? Theme.Space.s : Theme.Space.m)
+        .padding(.top, isDuoRegularSidebar ? Theme.Space.s : Theme.Space.m)
+        .padding(.bottom, DuoExpandedBottomLayout.sidebarFooterBottomPadding(
+            duoLandscapeSafeBottom: duoLandscapeSafeBottom,
+            isDuoRegularSidebar: isDuoRegularSidebar
+        ))
     }
 }
 

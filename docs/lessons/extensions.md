@@ -86,6 +86,12 @@
   a missing interior hour and a repeated local hour with two offsets.
   Recheck elapsed time on a cache hit.
 
+- A sensor can report many updates during a short period (#45391).
+  Weight valid readings by elapsed time. Carry neither the current
+  value into a missing past interval nor a different measurement unit
+  into an average. A fan changing state splits the overlap calculation
+  but leaves an uninterrupted excursion intact.
+
 - The driest opening at one stop can prevent every feasible arrival at
   the next (#45300). Retain the best prefix for each possible arrival,
   check transfers on the absolute timeline and preserve both local
@@ -119,6 +125,10 @@
   labels. Test both an explicit request and the same call on a text-only host.
   For a capped effort page, generate more projects than bars and compare the
   result to the original tasks. A grouped project must never become a false zero.
+
+- A budget ratio of 1 can still leave one token unspent (#45414). Subtract
+  whole counts before rounding and test both sides of local Monday midnight.
+  A model limit and the global limit can cover the same usage.
 
 - Checking alerts can rewrite the budget file even when nobody edits a limit (#42279).
   Reject unknown fields and duplicate model and span pairs before selecting reminders.
@@ -406,6 +416,11 @@
 
 - Keep hub calls outside the usage store lock (#42218). A pending notification or quota lookup
   can otherwise block a local card. In tests, have the fake hub wait for a local read before replying.
+
+- The leading model on one computer can trail in the overall ranking
+  (#45417). Select matching records before truncating and use the same
+  filter for the preceding period. An explicit empty launcher selects
+  terminal sessions, while an absent one includes every launcher.
 
 - Rank changes over the union of model names in both periods (#45095). A model missing
   from the recent records can explain the largest decline. Keep both signs even when they cancel.
