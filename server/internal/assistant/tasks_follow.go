@@ -868,16 +868,6 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 	}
 	cctx, cancel := s.tasks.turns.judging.Detach(ctx, 30*time.Second)
 	defer cancel()
-	// The computer named is the one of the run the receipt names (#10465), not of the session whose end set this off:
-	// with a task's Agents on two computers the two can differ.
-	run := last
-	if cut.SessionID != "" {
-		run = cut
-	}
-	name := cmp.Or(run.MachineID, machine)
-	if m, ok := s.device(cctx, name); ok {
-		name = m.Name
-	}
 	if !s.taskWorkCurrent(t.ID, since) || !s.taskRuntimeSettled(cctx, t) {
 		s.releaseReceipt(ctx, t.ID, machine, sid, reserved)
 		return settleLater
@@ -897,6 +887,16 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 		func(c proto.Session, its []proto.Item) string { e, _ := turnEndForSession(c, its); return e.Key }); held {
 		s.releaseReceipt(ctx, t.ID, machine, sid, reserved)
 		return settleLater
+	}
+	// The computer named is the one of the run the receipt names (#10465), not of the session whose end set this off,
+	// and it is read once the round's turn is chosen (SelectRoundTurn): either may be on another of two computers.
+	run := last
+	if cut.SessionID != "" {
+		run = cut
+	}
+	name := cmp.Or(run.MachineID, machine)
+	if m, ok := s.device(cctx, name); ok {
+		name = m.Name
 	}
 	end, named := turnEndForSession(last, items)
 	nativeInterrupted := read && taskapp.TurnEndInterrupted(items)
