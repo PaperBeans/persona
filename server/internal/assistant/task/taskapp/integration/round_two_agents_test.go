@@ -58,21 +58,24 @@ type roundModel struct {
 	working [2]bool // the agent is in a turn
 	clean   [2]bool // its last turn ended cleanly within the open round
 	cut     [2]bool // its last turn was interrupted within the open round
+	halted  [2]bool // its last turn was interrupted in a round that the other agent's clean end closed (can)
 	judged  int     // rounds judged since round 1
 	cuts    int     // interruptions so far
 	owed    bool    // an interruption was an open round's last word: the supervisor must have been told
 }
 
 // can reports whether op can happen now: an agent in a turn does not start one, one at rest ends none, and only a
-// judged round is sent back.
+// judged round is sent back. An agent that was interrupted in a round the other agent's clean end closed does not
+// start again here: what its next start opens is another question than which work a round is judged by (found by
+// the property below, as the manager was before #42817: no round opens), and this model does not answer it.
 func (m *roundModel) can(op rune) bool {
 	switch op {
 	case roundOpStartFirst:
-		return !m.working[0]
+		return !m.working[0] && !m.halted[0]
 	case roundOpEndFirst, roundOpCutFirst:
 		return m.working[0]
 	case roundOpStartSecond:
-		return !m.working[1]
+		return !m.working[1] && !m.halted[1]
 	case roundOpEndSecond, roundOpCutSecond, roundOpStopSecond, roundOpQuietSecond:
 		return m.working[1]
 	case roundOpRework:
@@ -97,6 +100,7 @@ func (m *roundModel) looked() {
 	case !m.open || m.working[0] || m.working[1]:
 	case m.clean[0] || m.clean[1]:
 		m.judged++
+		m.halted[0], m.halted[1] = m.halted[0] || m.cut[0], m.halted[1] || m.cut[1]
 		m.open, m.pending, m.clean, m.cut = false, true, [2]bool{}, [2]bool{}
 	case m.cut[0] || m.cut[1]:
 		m.owed = true
@@ -513,6 +517,7 @@ func TestARoundIsJudgedOnlyByWorkFromThatRoundKnownSequences(t *testing.T) {
 		{"abjA", "one is interrupted while the other works on: the clean end is judged"},
 		{"abAj", "the clean end first, then the other is interrupted: the round's clean end stands"},
 		{"abkA", "the same with the interrupted one's runtime gone"},
+		{"abBi", "the clean end first, then the first agent is interrupted (found by the property below)"},
 		{"ai", "the first agent itself is interrupted in the next round"},
 		{"aibB", "and the second agent finishes it"},
 		{"bkx", "a restart after the interruption: the next manager does not judge the round either"},
