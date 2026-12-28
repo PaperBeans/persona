@@ -62,6 +62,10 @@ type roundModel struct {
 	judged  int     // rounds judged since round 1
 	cuts    int     // interruptions so far
 	owed    bool    // an interruption was an open round's last word: the supervisor must have been told
+	// unseen: the open round's interruption is that of an agent left alone (the other one was halted, and is no
+	// agent of the task's rounds any more) whose runtime ended with nobody hearing it. No older agent's turn stands
+	// beside it, so nothing here says who is told: the round is held open, as it was before #42817.
+	unseen bool
 }
 
 // can reports whether op can happen now: an agent in a turn does not start one, one at rest ends none, and only a
@@ -85,7 +89,7 @@ func (m *roundModel) can(op rune) bool {
 }
 
 func (m *roundModel) starts(i int) {
-	m.open, m.pending, m.working[i], m.clean[i], m.cut[i] = true, false, true, false, false
+	m.open, m.pending, m.working[i], m.clean[i], m.cut[i], m.unseen = true, false, true, false, false, false
 }
 
 func (m *roundModel) ends(i int, clean bool) {
@@ -103,7 +107,7 @@ func (m *roundModel) looked() {
 		m.halted[0], m.halted[1] = m.halted[0] || m.cut[0], m.halted[1] || m.cut[1]
 		m.open, m.pending, m.clean, m.cut = false, true, [2]bool{}, [2]bool{}
 	case m.cut[0] || m.cut[1]:
-		m.owed = true
+		m.owed = m.owed || !m.unseen
 	}
 }
 
@@ -451,6 +455,7 @@ func playRounds(t *testing.T, judge *roundJudge, ops, machine string, skew time.
 				w.ends(1, true, false, op == roundOpEndSecond)
 			case roundOpCutSecond, roundOpStopSecond:
 				m.ends(1, false)
+				m.unseen = op == roundOpStopSecond && m.halted[0]
 				w.ends(1, false, op == roundOpStopSecond, op == roundOpCutSecond)
 			case roundOpRework:
 				m.pending = false
@@ -518,6 +523,9 @@ func TestARoundIsJudgedOnlyByWorkFromThatRoundKnownSequences(t *testing.T) {
 		{"abAj", "the clean end first, then the other is interrupted: the round's clean end stands"},
 		{"abkA", "the same with the interrupted one's runtime gone"},
 		{"abBi", "the clean end first, then the first agent is interrupted (found by the property below)"},
+		{"abBibk", "the first agent is no agent of the next round: the second one, alone, is held open (found by the property below)"},
+		{"abBibj", "the same, heard, with the second agent left open: told"},
+		{"abBibkbB", "and the second agent's own end after it is judged"},
 		{"ai", "the first agent itself is interrupted in the next round"},
 		{"aibB", "and the second agent finishes it"},
 		{"bkx", "a restart after the interruption: the next manager does not judge the round either"},
