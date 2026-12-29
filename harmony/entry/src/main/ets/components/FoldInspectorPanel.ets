@@ -1119,21 +1119,25 @@ export struct FoldInspectorPanel {
           .fontColor(count > 0 ? Colors.ink : Colors.secondary)
           .maxLines(1)
       }
+      .alignItems(VerticalAlign.Center)
       Text(tr(labelKey))
         .fontSize(Tokens.typeSize('label', this.isCompactPane))
         .minFontScale(Tokens.typeMinScale('label'))
         .maxFontScale(Tokens.typeMaxScale('label'))
+        .minFontSize('9.5vp')
+        .maxFontSize(Tokens.cappedFontVp('label', this.env.fontScale, this.isCompactPane))
         .fontColor(Colors.secondary)
         .textAlign(TextAlign.Center)
-        .maxLines(2)
+        .maxLines(1)
+        .lineHeight(Tokens.typeLineHeightVp('label', this.env.fontScale, this.isCompactPane))
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .layoutWeight(1)
-    .alignSelf(ItemAlign.Stretch)
+    .align(Alignment.Top)
     .constraintSize(this.env.fontScale >= 1.25 ? { minHeight: 74 } : { minHeight: 58 })
     .justifyContent(FlexAlign.Start)
     .alignItems(HorizontalAlign.Center)
-    .padding({ left: 4, right: 4, top: Tokens.spaceS + 2, bottom: Tokens.spaceS + 2 })
+    .padding({ left: 4, right: 4, top: 10, bottom: 10 })
     .backgroundColor(count > 0 && tint === Colors.needs ? Colors.needsWash : Colors.control)
     .borderRadius(Tokens.radiusControl)
     .accessibilityGroup(true)
@@ -1267,30 +1271,33 @@ export struct FoldInspectorPanel {
       Button({ type: ButtonType.Capsule }) {
         SymbolGlyph(Symbols.collapse)
           .fontSize('12vp')
-          .fontColor([this.relayHasPending ? Colors.ink : Colors.secondary])
-          .opacity(this.relayHasPending ? 1 : (this.env.dark ? 0.78 : 0.72))
+          .fontColor([this.relayHasPending ? Colors.link : Colors.secondarySymbol(this.env.dark)])
       }
       .width(32)
       .height(28)
       .padding(0)
       .responseRegion(ButtonStyles.touchRegion(32))
-      .backgroundColor(Colors.control)
-      .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: Colors.divider, radius: Tokens.radiusCapsule })
-      .stateStyles({
-        normal: { .opacity(1) },
-        disabled: { .opacity(1) }
-      })
-      .enabled(this.relayHasPending)
-      .scale(ButtonStyles.springScale(this.pressedActionId === 'fold.relay.prev'))
+      .backgroundColor(this.relayHasPending ? Colors.selection : Colors.control)
+      .border({ width: 0.75, color: Colors.divider, radius: Tokens.radiusCapsule })
+      .focusable(this.relayHasPending)
+      .stateEffect(this.relayHasPending)
+      .scale(ButtonStyles.springScale(this.relayHasPending && this.pressedActionId === 'fold.relay.prev'))
       .animation(Motion.release(this.env.reduceMotion))
       .onTouch((event: TouchEvent) => {
+        if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+          if (this.pressedActionId === 'fold.relay.prev') this.pressedActionId = '';
+          return;
+        }
+        if (!this.relayHasPending) return;
         ButtonStyles.handlePressTouch(event, (pressed: boolean) => {
           this.pressedActionId = pressed ? 'fold.relay.prev' : '';
         });
       })
       .accessibilityText(tr('fold_relay_prev'))
+      .accessibilityStateDescription(this.relayHasPending ? '' : tr('fold_relay_clear'))
       .bindTips(tr('fold_relay_prev'))
       .onClick(() => {
+        if (!this.relayHasPending) return;
         Haptics.selection();
         this.onStepRelay(-1);
       })
@@ -1302,36 +1309,39 @@ export struct FoldInspectorPanel {
             .fontSize(Tokens.typeSize('label', this.isCompactPane))
             .minFontScale(Tokens.typeMinScale('label'))
             .maxFontScale(Tokens.typeMaxScale('label'))
-            .fontWeight(FontWeight.Medium)
+            .fontWeight(this.relayHasPending ? FontWeight.Bold : FontWeight.Medium)
             .fontColor(this.relayHasPending ? Colors.link : Colors.secondary)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           SymbolGlyph(Symbols.expand)
             .fontSize('11vp')
-            .fontColor([this.relayHasPending ? Colors.link : Colors.secondary])
+            .fontColor([this.relayHasPending ? Colors.link : Colors.secondarySymbol(this.env.dark)])
         }
-        .opacity(this.relayHasPending ? 1 : (this.env.dark ? 0.78 : 0.72))
       }
       .constraintSize({ minHeight: 28 })
       .padding({ left: 10, right: 9, top: 5, bottom: 5 })
       .responseRegion({ x: 0, y: -8, width: '100%', height: Tokens.controlBar })
-      .backgroundColor(this.relayActionableCount > 0 ? Colors.needsWash : Colors.control)
-      .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: Colors.divider, radius: Tokens.radiusCapsule })
-      .stateStyles({
-        normal: { .opacity(1) },
-        disabled: { .opacity(1) }
-      })
-      .enabled(this.relayHasPending)
-      .scale(ButtonStyles.springScale(this.pressedActionId === 'fold.relay.next'))
+      .backgroundColor(this.relayActionableCount > 0 ? Colors.needsWash : this.relayHasPending ? Colors.selection : Colors.control)
+      .border({ width: 0.75, color: Colors.divider, radius: Tokens.radiusCapsule })
+      .focusable(this.relayHasPending)
+      .stateEffect(this.relayHasPending)
+      .scale(ButtonStyles.springScale(this.relayHasPending && this.pressedActionId === 'fold.relay.next'))
       .animation(Motion.release(this.env.reduceMotion))
       .onTouch((event: TouchEvent) => {
+        if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+          if (this.pressedActionId === 'fold.relay.next') this.pressedActionId = '';
+          return;
+        }
+        if (!this.relayHasPending) return;
         ButtonStyles.handlePressTouch(event, (pressed: boolean) => {
           this.pressedActionId = pressed ? 'fold.relay.next' : '';
         });
       })
       .accessibilityText(tr('fold_relay_next'))
+      .accessibilityStateDescription(this.relayHasPending ? '' : tr('fold_relay_clear'))
       .bindTips(tr('fold_relay_next'))
       .onClick(() => {
+        if (!this.relayHasPending) return;
         Haptics.selection();
         this.onStepRelay(1);
       })
@@ -1391,11 +1401,15 @@ export struct FoldInspectorPanel {
         }
       }.width('100%')
 
-      Row({ space: Tokens.spaceSm }) {
+      Flex({
+        direction: FlexDirection.Row,
+        alignItems: ItemAlign.Stretch,
+        space: { main: LengthMetrics.vp(Tokens.spaceSm) }
+      }) {
         this.pulseCounterTile(this.cachedFleetCounts.needsYou, 'needs_you', Colors.needs, 'fold.inspector.count.needs')
         this.pulseCounterTile(this.cachedFleetCounts.working, 'working', Colors.working, 'fold.inspector.count.working')
         this.pulseCounterTile(this.cachedFleetCounts.unread, 'agent_group_unread', Colors.unread, 'fold.inspector.count.unread')
-      }.width('100%').alignItems(VerticalAlign.Top)
+      }.width('100%')
 
       if (!this.relayHasPending) {
         Row({ space: Tokens.spaceSm }) {
@@ -1459,7 +1473,7 @@ export struct FoldInspectorPanel {
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                   }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-                  SymbolGlyph(Symbols.expand).fontSize('11vp').fontColor([Colors.tertiary])
+                  SymbolGlyph(Symbols.expand).fontSize('11vp').fontColor([Colors.secondarySymbol(this.env.dark)])
                 }.width('100%').padding({ left: 10, right: 10, top: Tokens.spaceS, bottom: Tokens.spaceS })
               }
               .layoutWeight(1)
@@ -1581,7 +1595,7 @@ export struct FoldInspectorPanel {
 
         SymbolGlyph(Symbols.expand)
           .fontSize('12vp')
-          .fontColor([Colors.tertiary])
+          .fontColor([Colors.secondarySymbol(this.env.dark)])
       }
       .width('100%')
       .padding(14)
@@ -2394,7 +2408,7 @@ export struct FoldInspectorPanel {
             .id('fold.inspector.shortcuts')
           }
           Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.xmark')).fontSize('14vp').fontColor([Colors.secondary])
+            SymbolGlyph($r('sys.symbol.xmark')).fontSize('14vp').fontColor([Colors.secondarySymbol(this.env.dark)])
           }
           .width(Tokens.controlCompact)
           .height(Tokens.controlCompact)

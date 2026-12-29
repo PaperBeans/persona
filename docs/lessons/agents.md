@@ -23,6 +23,10 @@ An exact numeric ID can belong to Cursor or a light transcript. A reparse can ch
 the same record (#48734). Save the input generation before a rewrite. A changed time and identical words
 cannot distinguish another prompt from an append. The 4,000-code-point snapshot and omitted count check
 the displayed content only. Keep an unverified snapshot and never use a missing time as the epoch (#48781).
+Test a cached preview against a newer full read in both directions. An existing token must match, while
+an older compact star needs its own original time before the client can mark a numeric block (#48859).
+When an undated item has no generation, the loaded object can still own its pending Star feedback.
+Replace it with an identical row while the request is open and check that the spinner stays behind (#48930).
 
 ## A submitted Orca row can move after handover (#48621)
 
@@ -86,6 +90,12 @@ to the plain command in its private start file and respect explicit choices, inc
 The CLI can still refuse access and paint its usual footer. Look for the current warning before typing and while
 confirming an unacknowledged submission. A refused start and an uncertain paste need different recovery text.
 Never include the account diagnostic in that text.
+
+## A runtime launcher can have no shell command (#48874)
+
+Without `caps.check`, a health probe uses the login shell even when the runtime owns starts. A missing
+command can then exclude a working launcher from retries. Exercise the registered name with an authenticated
+model turn and check that the probe leaves no conversation, worker or active provider request behind.
 
 ## Run companion fixtures with and without the runtime package (#34520)
 
