@@ -112,11 +112,10 @@ func (w *scopeWorld) stopped(agent string, is bool) {
 	}
 }
 
-// resumes is the supervisor resuming agent, stopped, with a message: the words go with the start of its session.
+// resumes is the supervisor resuming agent, which its computer lists as stopped, with a message: the words go with
+// the start of its session. It runs again afterwards.
 func (w *scopeWorld) resumes(svc *assistant.Service, agent string) {
 	w.t.Helper()
-	w.stopped(agent, true)
-	w.lists(svc, 1)
 	raw, _ := json.Marshal(map[string]any{"machine": "server", "session_id": agent, "text": "Go on with the next step.", "resume": true, "resume_why": "The next step needs the existing context"})
 	if res := svc.Tool(w.t.Context(), assistant.ToolCall{MachineID: "server", SessionID: rewoundChat, Name: "agent_send", Arguments: raw}); res.IsError {
 		w.t.Fatal(toolResultText(res))

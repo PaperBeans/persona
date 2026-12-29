@@ -241,7 +241,9 @@ func playScopes(t *testing.T, stopped bool, ops string) (err error) {
 				m.said = append(m.said, &scopeSaid{agent: -1, words: stopReason, waits: true, due: time.Now()})
 				w.passes(running(stopPass))
 			case scopeOpResumeA:
-				svc := running(stopStep)
+				svc := running(2 * stopStep)
+				w.stopped(stopAgent, true)
+				w.lists(svc, 1) // its computer lists it as stopped, which takes time: what was due in it went out before the message
 				m.dealt(0, false)
 				m.wrote[0] = true
 				if stop := m.stop(); stop != nil { // the model does not say what a resumed turn does to the task's stop
@@ -322,18 +324,19 @@ func TestWhatTwoAgentsSaidIsToldOnceLateAndResumedSequences(t *testing.T) {
 		ops     string
 		stopped bool
 	}{
-		{"pe", true},    // the first agent's stop was told: the second's earlier report is told
-		{"ape", true},   // its question and its stop were told
-		{"aph", false},  // the first agent's question was told: a stop nobody can place, from before, is told
-		{"bph", false},  // so it is after the second's blocked report
-		{"hpe", false},  // and the second's earlier report after that stop
-		{"Be", false},   // the supervisor wrote to the second since: its earlier report was dealt with
-		{"Ae", false},   // not when it wrote to the first
-		{"aR", false},   // a resume with a message deals with the first agent's question
-		{"abR", false},  // and leaves the second's blocked report
-		{"bR", true},    // also while the first one's stop waits
-		{"Ra", false},   // what the first says after it was resumed is told
-		{"aRxpe", true}, // a restart after the resume, then the second's earlier report
+		{"pe", true},      // the first agent's stop was told: the second's earlier report is told
+		{"ape", true},     // its question and its stop were told
+		{"aph", false},    // the first agent's question was told: a stop nobody can place, from before, is told
+		{"bph", false},    // so it is after the second's blocked report
+		{"hpe", false},    // and the second's earlier report after that stop
+		{"Be", false},     // the supervisor wrote to the second since: its earlier report was dealt with
+		{"Ae", false},     // not when it wrote to the first
+		{"aR", false},     // a resume with a message deals with the first agent's question
+		{"abR", false},    // and leaves the second's blocked report
+		{"bR", true},      // also while the first one's stop waits
+		{"Ra", false},     // what the first says after it was resumed is told
+		{"aRxpe", true},   // a restart after the resume, then the second's earlier report
+		{"atthbR", false}, // what was due before the resume went out before it (the model once said otherwise)
 	} {
 		name := strings.ReplaceAll(c.ops, "", " ")
 		if c.stopped {
