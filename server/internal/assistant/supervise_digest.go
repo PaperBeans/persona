@@ -1125,7 +1125,7 @@ func (s *Service) digestEntryForCurrentSignal(ctx context.Context, g superviseSi
 		}
 	}
 	e, ok, retry := s.digestEntryRecheck(ctx, g, web, false)
-	if !ok && g.Kind == sigAsk && s.hasInFlightWakeAsk(g.Todo, g.To) {
+	if !ok && g.Kind == sigAsk && s.fleet.cards.WakeInFlight(g.Todo, g.To) {
 		return prompts.SuperviseEntry{}, false, true
 	}
 	return e, ok, retry
@@ -1427,7 +1427,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		}
 	case sigNeedsYou:
 		if t.Quiet {
-			needs = supervisequeue.WaitingCards(s.fleet.activeCardViews(), time.Now(), func(machine, session string) bool {
+			needs = supervisequeue.WaitingCards(s.fleet.cards.Views(), time.Now(), func(machine, session string) bool {
 				_, linked := findActiveLinkedAgent(t, machine, session)
 				return linked
 			}, noticeAsk)
@@ -1914,7 +1914,7 @@ func (s *Service) originDisplayName(ctx context.Context, cfg Settings, id string
 			return title
 		}
 	}
-	if d := s.directionOf(id); d != nil {
+	if d := s.directions().Of(id); d != nil {
 		if name := strings.TrimSpace(d.Name); name != "" {
 			return name
 		}

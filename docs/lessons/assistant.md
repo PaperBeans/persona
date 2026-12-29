@@ -2244,3 +2244,19 @@ kept by task alone lets a message to one Agent take away another's question.
   session. A fallback moment must be the earliest one possible, never the clock after the work is done.
 - A property model finds only what its alphabet can say. Every report of the first model was made "now", so none
   was older than what had been told, and no late sibling could appear.
+
+## The cards have a lock of their own, before the session list's (#43445)
+
+- **Order.** To-do write, asked questions, relay queues, the cards (`cardbook.Book`), then the session list (`fleet.mu`) or
+  the screen cards' memory (`screencard.Book`). Never call `s.fleet.cards` while holding `fleet.mu`: the overdue tick holds
+  the cards and asks for the session list, so the other way round deadlocks. Tests are callers too; the ones that put cards
+  in the old map under `fleet.mu` had to drop that lock.
+- **A callback given to `cardbook` runs under its lock.** It may read a store or the session list, and must not call `Book`.
+- **Hold the pointer, not the ID.** A card ID recurs. Keep the `*cardbook.Card` you were given and let the operation compare
+  it: looked up again by ID after a wait, a newer card is ended by an older one's timer.
+- **A deadline that is "none" still needs a real timer.** `Stop` on a zero `time.Timer` panics; use a stopped one.
+- **Move an error value, never copy it.** The routes pick a status with `errors.Is`. When the refusals moved into `cardbook`
+  and the root kept its own values with the same text, a refused secret approval answered 502 instead of 403. Everything
+  compiled, and one of the four had no test. Delete the old value in the same change.
+- **A node's answer gets the card as the node listed it.** What was decided about the card since (its decision class) is
+  part of the burst pattern: read from the live card, a hand-back reset another pattern and the next ask was not pushed.
